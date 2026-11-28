@@ -654,20 +654,17 @@ pub fn name(kind: &str) -> String {
     tool(kind).map_or_else(|| kind.to_string(), |t| t.name.to_string())
 }
 
-/// The documented install command (shown, never run here), or the docs page when there is none.
+/// The documented install command (shown, never run here), the vendor's script line for this
+/// platform, or the docs page when there is none: the same offer the Enter key leads to.
 fn install_line(id: &str) -> String {
     let Some(t) = tool(id) else {
         return String::new();
     };
-    match t.install {
-        Some(argv) if t.install_needs_admin => {
-            format!(
-                "Needs administrator rights, run it yourself: {}",
-                quote_cmd(argv)
-            )
-        }
-        Some(argv) => format!("Install command: {}", quote_cmd(argv)),
-        None => format!("See {}", t.docs),
+    match install_offer(t) {
+        Offer::Run(argv) => format!("Install command: {}", quote_cmd(argv)),
+        Offer::Copy(cmd) => format!("Needs administrator rights, run it yourself: {cmd}"),
+        Offer::Script(line) => format!("Install with the vendor's script, run it yourself: {line}"),
+        Offer::None => format!("See {}", t.docs),
     }
 }
 
@@ -774,8 +771,15 @@ mod tests {
         let b = u.blocker(&s).unwrap();
         assert!(b.contains("No coding agent is installed"), "{b}");
         let t = tool("claude").unwrap();
-        let want = t.install.map_or(t.docs.to_string(), quote_cmd);
-        assert!(b.contains(&want), "{b}");
+        let line = crate::tui::install::script_line(t, cfg!(windows)).unwrap();
+        assert!(
+            b.contains(line),
+            "the box shows the same line Enter will offer: {b}"
+        );
+        assert!(
+            !b.contains(t.docs),
+            "no docs link when a script line exists: {b}"
+        );
         u.enter(&s);
         assert_eq!(u.builder, None, "a missing agent is never chosen as it is");
         assert_eq!(
