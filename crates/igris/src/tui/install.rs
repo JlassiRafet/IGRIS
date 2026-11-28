@@ -30,13 +30,18 @@ pub enum Offer {
     Run(&'static [&'static str]),
     /// It needs administrator rights: show it for the user to run (copied), never run it.
     Copy(String),
+    /// The vendor installs with a script piped into a shell: show the line for the user to run
+    /// themselves, never run it.
+    Script(String),
     /// No verified command.
     None,
 }
 
 pub fn install_offer(t: &Tool) -> Offer {
     match t.install {
-        None => Offer::None,
+        None => t
+            .install_line
+            .map_or(Offer::None, |l| Offer::Script(l.to_string())),
         Some(argv) if t.install_needs_admin => Offer::Copy(quote_cmd(argv)),
         Some(argv) => Offer::Run(argv),
     }
@@ -79,6 +84,13 @@ pub fn offer(s: &mut State, t: &Tool) -> Effect {
                 t.name
             ));
             return Effect::Copy(cmd);
+        }
+        Offer::Script(line) => {
+            s.toast = Some(format!(
+                "{} installs with a script: run this yourself, then press r.",
+                t.name
+            ));
+            return Effect::Copy(line);
         }
         Offer::None if t.docs.is_empty() => {
             s.toast = Some(format!(
@@ -546,6 +558,32 @@ mod tests {
     }
 
     #[test]
+    fn a_piped_script_is_copied_never_run() {
+        let t = tool("claude").unwrap();
+        match install_offer(t) {
+            Offer::Script(line) => {
+                assert_eq!(line, "curl -fsSL https://claude.ai/install.sh | bash")
+            }
+            other => panic!("{other:?}"),
+        }
+        let mut s = herdr_missing();
+        match offer(&mut s, t) {
+            Effect::Copy(c) => assert!(c.starts_with("curl ")),
+            _ => panic!("expected a copy"),
+        }
+        assert!(s.toast.unwrap().contains("script"));
+        assert!(s.overlay.is_none());
+    }
+
+    #[test]
+    fn an_npm_install_runs_after_a_yes() {
+        assert_eq!(
+            install_offer(tool("codex").unwrap()),
+            Offer::Run(&["npm", "install", "-g", "@openai/codex"])
+        );
+    }
+
+    #[test]
     fn a_dimmed_tool_with_a_verified_install_offers_it_after_a_yes() {
         let mut s = herdr_missing();
         assert_eq!(
@@ -600,6 +638,8 @@ mod tests {
         name: "Fake Admin",
         groups: &[],
         install: Some(&["apt-get", "install", "fake admin"]),
+        install_line: None,
+        install_source: None,
         install_needs_admin: true,
         check: None,
         methods: &[],
@@ -628,7 +668,7 @@ mod tests {
     #[test]
     fn a_tool_with_no_install_command_says_where_to_get_it() {
         let mut s = herdr_missing();
-        let t = tool("codex").unwrap();
+        let t = tool("kimi").unwrap();
         assert_eq!(install_offer(t), Offer::None);
         assert_eq!(offer(&mut s, t), Effect::None);
         assert!(s.toast.as_deref().unwrap().contains(t.docs));

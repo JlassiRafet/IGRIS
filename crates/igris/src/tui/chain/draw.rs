@@ -471,9 +471,12 @@ mod tests {
 
     #[test]
     fn a_missing_agent_says_how_to_install_it_in_the_call_to_action() {
-        let s = snap(&[("claude", false, LoggedIn), ("codex", false, LoggedIn)]);
+        let s = snap(&[("kimi", false, LoggedIn), ("devin", false, LoggedIn)]);
         let rows = render(&at_builder(&s), &s, Glyphs::Unicode, 120, 36).join("\n");
-        assert!(rows.contains("Enter  How to install Claude Code"), "{rows}");
+        assert!(rows.contains("Enter  How to install"), "{rows}");
+        let s = snap(&[("codex", false, LoggedIn)]);
+        let rows = render(&at_builder(&s), &s, Glyphs::Unicode, 120, 36).join("\n");
+        assert!(rows.contains("Enter  Install Codex"), "{rows}");
         assert!(!rows.contains("comes in the next step"), "{rows}");
     }
 
@@ -872,22 +875,29 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_without_a_command_shows_its_docs_in_a_box_and_one_way_out() {
+    fn an_agent_without_a_command_says_so_in_a_box_and_has_one_way_out() {
+        let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let mut u = at_builder(&s);
+        u.cursor = u.choices(&s).iter().position(|c| c.id == "kimi").unwrap();
+        u.enter(&s);
+        let text = render(&u, &s, Glyphs::Unicode, 140, 36).join("\n");
+        assert!(text.contains("Install: Kimi is not installed"), "{text}");
+        assert!(text.contains('╭'), "{text}");
+        assert!(text.contains("Enter  Choose another agent"), "{text}");
+    }
+
+    #[test]
+    fn a_vendor_script_agent_shows_the_line_to_copy_and_never_runs_it() {
         let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut u = at_builder(&s);
         u.cursor = u.choices(&s).iter().position(|c| c.id == "claude").unwrap();
-        u.enter(&s);
-        let rows = render(&u, &s, Glyphs::Unicode, 140, 36);
-        let text = rows.join("\n");
+        assert_eq!(u.enter(&s), None, "nothing is run");
+        let text = render(&u, &s, Glyphs::Unicode, 160, 36).join("\n");
+        assert!(text.contains("Enter  Copy the command"), "{text}");
         assert!(
-            text.contains("Install: Claude Code is not installed"),
+            text.contains("curl -fsSL https://claude.ai/install.sh | bash"),
             "{text}"
         );
-        assert!(
-            text.contains("docs.anthropic.com") && text.contains('╭'),
-            "{text}"
-        );
-        assert!(text.contains("Enter  Choose another agent"), "{text}");
     }
 
     #[test]
