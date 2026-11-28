@@ -74,6 +74,9 @@ pub struct Tool {
     /// The vendor's install is a script piped into a shell: shown for the user to copy and run,
     /// never run by IGRIS. Always `None` when `install` is set.
     pub install_line: Option<&'static str>,
+    /// The same, for native Windows (PowerShell). A tool with only `install_line` has no install
+    /// offer on Windows: its line is for macOS, Linux and WSL.
+    pub install_line_windows: Option<&'static str>,
     /// Where `install` or `install_line` was read.
     pub install_source: Option<InstallSource>,
     /// The install needs administrator rights: shown for the user to run, never run by IGRIS.
@@ -209,9 +212,11 @@ mod tests {
             ids(|t| t.install.is_some()),
             ["codex", "copilot", "gemini", "herdr"]
         );
-        assert_eq!(
-            ids(|t| t.install_line.is_some()),
-            ["claude", "cursor", "opencode"]
+        assert_eq!(ids(|t| t.install_line.is_some()), ["claude", "opencode"]);
+        assert_eq!(ids(|t| t.install_line_windows.is_some()), ["claude"]);
+        assert!(
+            tool("cursor").unwrap().install_source.is_none(),
+            "Cursor's installer makes `agent`, not the `cursor` that detection looks for"
         );
         assert_eq!(
             tool("codex").unwrap().install,

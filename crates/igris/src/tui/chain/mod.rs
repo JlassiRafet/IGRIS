@@ -304,7 +304,11 @@ mod tests {
         assert!(st.tools.installs.is_empty());
         assert_eq!(
             update(&mut st, Action::Chain(Want::Copy("claude"))),
-            Effect::Copy("curl -fsSL https://claude.ai/install.sh | bash".into())
+            Effect::Copy(
+                crate::tui::install::script_line(tool("claude").unwrap(), cfg!(windows))
+                    .unwrap()
+                    .into()
+            )
         );
         assert_eq!(
             update(&mut st, Action::Chain(Want::Copy("herdr"))),

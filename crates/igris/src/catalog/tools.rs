@@ -1,11 +1,13 @@
 //! The catalog table. Claude Code, Codex, Herdr, Hermes, OpenClaw and llmfit carry commands, each
 //! checked against the tool's own `--help` or a real run on 2026-11-24 (see `verified`).
-//! Install commands (`install` runs after a yes, `install_line` is only copied) were read from the
-//! vendor's own page on the date in `install_source`, never from memory, and no installer was run
-//! by a test. Codex, Gemini CLI and Copilot CLI document `npm install -g`; Claude Code, Cursor and
-//! OpenCode document a script piped into a shell, which IGRIS shows and never runs. The other
-//! agents are names with no install command and a docs link left empty: nobody has read their
-//! install pages yet (#103 covers six agents first), and a command or link nobody read is a guess.
+//! Install commands (`install` runs after a yes, `install_line` and `install_line_windows` are only
+//! copied) were read from the vendor's own page on the date in `install_source`, never from memory,
+//! and no installer was run by a test. Codex, Gemini CLI and Copilot CLI document
+//! `npm install -g`; Claude Code (macOS, Linux, WSL and native Windows) and OpenCode (macOS, Linux,
+//! WSL) document a script piped into a shell, which IGRIS shows and never runs. The other agents,
+//! Cursor included, are names with no install command and a docs link left empty: nobody has read
+//! their install pages yet or checked that the installed program is the one IGRIS looks for
+//! (#103 covers five agents first), and a command or link nobody read is a guess.
 use super::{Group, InstallSource, Method, MethodKind, Tool, Verified};
 use crate::tui::fix::INSTALL_HERDR_ARGV;
 
@@ -29,6 +31,7 @@ const fn agent(id: &'static str, name: &'static str) -> Tool {
         groups: &[Group::Builder, Group::Reviewer],
         install: None,
         install_line: None,
+        install_line_windows: None,
         install_source: None,
         install_needs_admin: false,
         check: None,
@@ -127,6 +130,7 @@ pub static TOOLS: &[Tool] = &[
             date: DATE,
         }),
         install_line: Some("curl -fsSL https://claude.ai/install.sh | bash"),
+        install_line_windows: Some("irm https://claude.ai/install.ps1 | iex"),
         install_source: Some(InstallSource {
             url: "https://code.claude.com/docs/en/setup",
             read_on: READ_ON,
@@ -186,14 +190,9 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("gemini", "Gemini CLI")
     },
-    Tool {
-        install_line: Some("curl https://cursor.com/install -fsS | bash"),
-        install_source: Some(InstallSource {
-            url: "https://cursor.com/docs/cli/installation",
-            read_on: READ_ON,
-        }),
-        ..agent("cursor", "Cursor")
-    },
+    // No install yet: Cursor's installer makes `agent` and `cursor-agent`, but detection and
+    // Herdr's `cursor` kind look for `cursor`, so a finished install would not be found.
+    agent("cursor", "Cursor"),
     agent("devin", "Devin"),
     agent("agy", "agy"),
     agent("cline", "Cline"),

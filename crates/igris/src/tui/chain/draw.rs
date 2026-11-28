@@ -894,10 +894,9 @@ mod tests {
         assert_eq!(u.enter(&s), None, "nothing is run");
         let text = render(&u, &s, Glyphs::Unicode, 160, 36).join("\n");
         assert!(text.contains("Enter  Copy the command"), "{text}");
-        assert!(
-            text.contains("curl -fsSL https://claude.ai/install.sh | bash"),
-            "{text}"
-        );
+        let line =
+            crate::tui::install::script_line(tool("claude").unwrap(), cfg!(windows)).unwrap();
+        assert!(text.contains(line), "{text}");
     }
 
     #[test]

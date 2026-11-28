@@ -905,6 +905,7 @@ mod tests {
         groups: &[],
         install: Some(&["apt-get", "install", "fake admin"]),
         install_line: None,
+        install_line_windows: None,
         install_source: None,
         install_needs_admin: true,
         check: None,
@@ -957,7 +958,9 @@ mod tests {
         assert_eq!(labels(&u, &s), ["Copy the command", "Choose another agent"]);
         let b = u.blocker(&s).unwrap();
         assert!(
-            b.contains("curl -fsSL https://claude.ai/install.sh | bash") && b.contains("press r"),
+            b.contains(
+                crate::tui::install::script_line(tool("claude").unwrap(), cfg!(windows)).unwrap()
+            ) && b.contains("press r"),
             "{b}"
         );
     }

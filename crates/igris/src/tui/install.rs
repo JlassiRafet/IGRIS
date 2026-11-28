@@ -38,10 +38,23 @@ pub enum Offer {
 }
 
 pub fn install_offer(t: &Tool) -> Offer {
+    install_offer_for(t, cfg!(windows))
+}
+
+/// The line a vendor script is shown as on this platform: native Windows gets only its PowerShell
+/// line, everything else only the shell line. Never the other platform's line.
+pub fn script_line(t: &Tool, windows: bool) -> Option<&'static str> {
+    if windows {
+        t.install_line_windows
+    } else {
+        t.install_line
+    }
+}
+
+/// `install_offer` for a chosen platform, so both can be tested on one machine.
+pub fn install_offer_for(t: &Tool, windows: bool) -> Offer {
     match t.install {
-        None => t
-            .install_line
-            .map_or(Offer::None, |l| Offer::Script(l.to_string())),
+        None => script_line(t, windows).map_or(Offer::None, |l| Offer::Script(l.to_string())),
         Some(argv) if t.install_needs_admin => Offer::Copy(quote_cmd(argv)),
         Some(argv) => Offer::Run(argv),
     }
@@ -437,6 +450,11 @@ pub fn fit_line(report: &Report) -> String {
     }
 }
 
+/// Where the install command was read, falling back to the tool's docs link.
+fn install_source_url(t: &Tool) -> &'static str {
+    t.install_source.map_or(t.docs, |s| s.url)
+}
+
 /// The title and lines of the install and pull dialogs.
 pub fn dialog_text(c: &Confirm) -> (String, Vec<String>) {
     match c {
@@ -450,7 +468,7 @@ pub fn dialog_text(c: &Confirm) -> (String, Vec<String>) {
                 vec![
                     "This runs in the background; the app stays usable:".into(),
                     format!("  {cmd}"),
-                    format!("Source: {}", t.docs),
+                    format!("Source: {}", install_source_url(t)),
                     "Quitting stops it. Run it? (y / n)".into(),
                 ],
             )
@@ -576,6 +594,41 @@ mod tests {
     }
 
     #[test]
+    fn a_script_line_is_chosen_per_platform_and_never_crosses_over() {
+        let claude = tool("claude").unwrap();
+        assert_eq!(
+            install_offer_for(claude, false),
+            Offer::Script("curl -fsSL https://claude.ai/install.sh | bash".into())
+        );
+        assert_eq!(
+            install_offer_for(claude, true),
+            Offer::Script("irm https://claude.ai/install.ps1 | iex".into())
+        );
+        let opencode = tool("opencode").unwrap();
+        assert!(matches!(
+            install_offer_for(opencode, false),
+            Offer::Script(_)
+        ));
+        assert_eq!(
+            install_offer_for(opencode, true),
+            Offer::None,
+            "no Windows line was read, so Windows gets no install offer"
+        );
+    }
+
+    #[test]
+    fn the_install_dialog_shows_where_the_command_was_read() {
+        for id in ["gemini", "copilot", "codex"] {
+            let (_, lines) = dialog_text(&Confirm::InstallTool(id));
+            let url = tool(id).unwrap().install_source.unwrap().url;
+            assert!(
+                lines.iter().any(|l| l == &format!("Source: {url}")),
+                "{id}: {lines:?}"
+            );
+        }
+    }
+
+    #[test]
     fn an_npm_install_runs_after_a_yes() {
         assert_eq!(
             install_offer(tool("codex").unwrap()),
@@ -639,6 +692,7 @@ mod tests {
         groups: &[],
         install: Some(&["apt-get", "install", "fake admin"]),
         install_line: None,
+        install_line_windows: None,
         install_source: None,
         install_needs_admin: true,
         check: None,
