@@ -250,11 +250,14 @@ tmux send-keys -t "$CH" Up Enter; chain_wait "Reviewer: who checks" 5
 tmux send-keys -t "$CH" Enter; chain_wait "Connect: make Claude Code ready" 5
 tmux capture-pane -t "$CH" -p | grep -q "Log in" || chain_fail "the Connect question has no Log in"
 tmux send-keys -t "$CH" Down Down Down; chain_wait "Enter  Check Claude Code" 5
-tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 20
+tmux send-keys -t "$CH" Enter; chain_wait "Assistant: how do your requests" 20
 tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no latency line after the live check"
+tmux capture-pane -t "$CH" -p | grep -q "Decision" || chain_fail "no Decision line before the Assistant question"
+tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 5
+tmux capture-pane -t "$CH" -p | grep -q "CLI only" || chain_fail "the Assistant answer is not in the history"
 tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
-echo "ok  chain: Connect offers the login and a live check, and a passed check reaches the end"
+echo "ok  chain: Connect offers the login and a live check, and a passed check reaches the Assistant question and the end"
 
 # C: Herdr is not on PATH: its install is the one a runnable catalog command exists for. A fake `sh`
 #    that only sleeps stands in for the installer (nothing is downloaded), so the install shows as

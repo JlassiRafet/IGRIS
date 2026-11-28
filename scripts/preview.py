@@ -270,7 +270,7 @@ def login_shim(parent):
 
 
 def chain_screens(binary, out, scrub, chrome):
-    """The guided chain (IGRIS_CHAIN=1, slice 1): the Builder, Reviewer and end screens in the usual
+    """The guided chain (IGRIS_CHAIN=1, slices 1 to 3): the Builder, Reviewer, Assistant and end screens in the usual
     terminal, on a machine where the agents are logged in, in 16 colours and in an ASCII terminal."""
     repo, shim, git = demo_repo()
     private = tempfile.mkdtemp()
@@ -286,6 +286,8 @@ def chain_screens(binary, out, scrub, chrome):
             t.keys("Enter"); t.wait("Reviewer: who checks"); time.sleep(0.8)
             shots[f"chain-reviewer{name}"] = t.text(True)
             if name == "-logged-in":
+                t.keys("Enter"); t.wait("Assistant: how do your requests"); time.sleep(0.8)
+                shots["chain-assistant"] = t.text(True)
                 t.keys("Enter"); t.wait("This preview ends here"); time.sleep(0.8)
                 shots["chain-end"] = t.text(True)
         finally:

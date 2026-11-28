@@ -99,7 +99,7 @@ pub fn methods_for(t: &Tool, snap: &Snapshot) -> Vec<MethodRow> {
     rows
 }
 
-fn is_local(t: &Tool, snap: &Snapshot) -> bool {
+pub(crate) fn is_local(t: &Tool, snap: &Snapshot) -> bool {
     t.id == "hermes"
         && snap
             .hermes

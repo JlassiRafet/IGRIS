@@ -141,7 +141,7 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
                     .into_iter()
                     .collect()
             } else {
-                option_rows(&options, ui.cursor, &m, t)
+                option_rows(&options, ui.cursor, &m, t, ui.step != Step::Assistant)
             };
             let at = rows
                 .iter()
@@ -220,6 +220,10 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
         ),
         Step::Builder => ("Builder", ": which agent writes the code?".to_string()),
         Step::Reviewer => ("Reviewer", ": who checks the builder's work?".to_string()),
+        Step::Assistant => (
+            "Assistant",
+            ": how do your requests reach IGRIS?".to_string(),
+        ),
         Step::Install => ("Install", format!(": {who} is not installed")),
         Step::Connect => (
             "Connect",
@@ -242,16 +246,19 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
     ])
 }
 
-/// The option rows, with "Installed" and "Not installed yet" above their groups when both exist.
+/// The option rows, with "Installed" and "Not installed yet" above their groups when both exist
+/// and `groups` is set (the Assistant question is not a list of installs, so it has none).
 /// Each row carries the index of its option; a label row carries none.
 fn option_rows(
     options: &[Choice],
     cursor: usize,
     m: &Marks,
     t: &Theme,
+    groups: bool,
 ) -> Vec<(Line<'static>, Option<usize>)> {
-    let grouped =
-        options.iter().any(|c| c.mark == Mark::Dim) && options.iter().any(|c| c.mark != Mark::Dim);
+    let grouped = groups
+        && options.iter().any(|c| c.mark == Mark::Dim)
+        && options.iter().any(|c| c.mark != Mark::Dim);
     let label = |text: &'static str| {
         Line::from(vec![
             Span::styled(format!("{}   ", m.rail), t.style(Role::Dim)),
@@ -425,6 +432,54 @@ mod tests {
         let mut u = ChainUi::new();
         u.settle(s);
         u
+    }
+
+    fn at_assistant(s: &Snapshot) -> ChainUi {
+        let mut u = at_builder(s);
+        u.enter(s);
+        u.enter(s);
+        u
+    }
+
+    #[test]
+    fn the_assistant_question_lists_hermes_openclaw_and_cli_only_with_the_decision_line_above() {
+        let s = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)]);
+        for (glyphs, w) in [(Glyphs::Unicode, 120), (Glyphs::Ascii, 80)] {
+            let text = render(&at_assistant(&s), &s, glyphs, w, 36).join("\n");
+            assert!(
+                text.contains("Assistant: how do your requests reach IGRIS?"),
+                "{text}"
+            );
+            for row in ["Hermes", "OpenClaw", "CLI only", "not selectable yet"] {
+                assert!(text.contains(row), "{row}: {text}");
+            }
+            assert!(
+                !text.contains("Not installed yet") && !text.contains("Installed\n"),
+                "no install group labels on this question: {text}"
+            );
+            assert!(
+                text.contains("Decision") && text.contains("Rules"),
+                "{text}"
+            );
+            assert!(
+                text.contains("Enter  Use CLI only"),
+                "default is CLI only: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ready_hosted_hermes_is_the_default_row_and_says_hosted() {
+        let mut s = snap(&[
+            ("claude", true, LoggedIn),
+            ("codex", true, LoggedIn),
+            ("hermes", true, LoggedIn),
+        ]);
+        s.hermes.found = true;
+        s.hermes.provider = Some("anthropic".into());
+        let text = render(&at_assistant(&s), &s, Glyphs::Unicode, 120, 36).join("\n");
+        assert!(text.contains("hosted model (anthropic)"), "{text}");
+        assert!(text.contains("Enter  Use Hermes"), "{text}");
     }
 
     #[test]

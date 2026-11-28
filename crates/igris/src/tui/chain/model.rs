@@ -1,7 +1,7 @@
 //! The chain's state and rules, with no drawing and no I/O: what is asked, what the defaults are,
 //! what a re-scan does to the answers.
 use crate::catalog::{Tool, tool};
-use crate::tui::connect::{Act, methods_for};
+use crate::tui::connect::{Act, is_local, methods_for};
 use crate::tui::install::{Offer, install_offer, quote_cmd};
 use igris_detect::{Agent, Login, Snapshot};
 use std::collections::HashMap;
@@ -13,6 +13,8 @@ pub enum Step {
     Workspace,
     Builder,
     Reviewer,
+    /// How requests reach IGRIS: a chat assistant, or the command line only.
+    Assistant,
     /// How to get the `subject` agent installed (or why IGRIS cannot do it).
     Install,
     /// Make the `subject` agent ready: wait for its install, log in, check it live.
@@ -74,6 +76,10 @@ pub struct ChainUi {
     pub step: Step,
     pub builder: Option<String>,
     pub reviewer: Option<String>,
+    /// `cli` (no assistant) or `hermes`.
+    pub assistant: Option<String>,
+    /// The question the `Install` question was opened from, so Back returns to it.
+    pub from: Step,
     pub cursor: usize,
     /// The agent the `Install` or `Connect` question is about.
     pub subject: Option<String>,
@@ -110,11 +116,17 @@ impl ChainUi {
         if self.builder.as_deref().is_some_and(|b| !here(b)) {
             self.builder = None;
             self.reviewer = None;
+            self.assistant = None;
             self.step = Step::Builder;
             self.subject = None;
         } else if self.reviewer.as_deref().is_some_and(|r| !here(r)) {
             self.reviewer = None;
+            self.assistant = None;
             self.step = Step::Reviewer;
+            self.subject = None;
+        } else if self.assistant.as_deref() == Some("hermes") && !here("hermes") {
+            self.assistant = None;
+            self.step = Step::Assistant;
             self.subject = None;
         }
         if self.step == Step::Install
@@ -125,11 +137,7 @@ impl ChainUi {
         {
             // It was installed by hand and the scan found it: back to the list.
             self.subject = None;
-            self.step = if self.builder.is_none() {
-                Step::Builder
-            } else {
-                Step::Reviewer
-            };
+            self.step = self.from;
         }
         self.route(snap);
         self.reset_cursor(snap);
@@ -138,10 +146,14 @@ impl ChainUi {
     /// When both questions are answered, the first agent that still needs something becomes the
     /// `Connect` question; with none, the chain is at its end.
     fn route(&mut self, snap: &Snapshot) {
-        if self.builder.is_none() || self.reviewer.is_none() {
+        if self.builder.is_none() || self.reviewer.is_none() || self.step == Step::Install {
             return;
         }
-        let ids = [self.builder.clone(), self.reviewer.clone()];
+        let ids = [
+            self.builder.clone(),
+            self.reviewer.clone(),
+            self.assistant.clone().filter(|a| a != "cli"),
+        ];
         match ids
             .into_iter()
             .flatten()
@@ -152,7 +164,11 @@ impl ChainUi {
                 self.subject = Some(k);
             }
             None => {
-                self.step = Step::End;
+                self.step = if self.assistant.is_some() {
+                    Step::End
+                } else {
+                    Step::Assistant
+                };
                 self.subject = None;
             }
         }
@@ -197,6 +213,10 @@ impl ChainUi {
     /// On the default; with none (nothing is verified) on the first installed agent, and for the
     /// reviewer on one that is not the builder. Never a silent choice: this only places the cursor.
     fn reset_cursor(&mut self, snap: &Snapshot) {
+        if self.step == Step::Assistant {
+            self.cursor = self.default_index(snap).unwrap_or(0);
+            return;
+        }
         if !matches!(self.step, Step::Builder | Step::Reviewer) {
             self.cursor = 0;
             return;
@@ -230,6 +250,7 @@ impl ChainUi {
                 None => vec![],
             },
             Step::Connect => self.connect_choices(snap),
+            Step::Assistant => self.assistant_choices(snap),
             Step::Workspace | Step::End => vec![],
         }
     }
@@ -261,6 +282,54 @@ impl ChainUi {
                 }
             })
             .collect()
+    }
+
+    /// Hermes (with how it is set up), OpenClaw (not selectable yet) and "CLI only".
+    fn assistant_choices(&self, snap: &Snapshot) -> Vec<Choice> {
+        let hermes = tool("hermes");
+        let found = snap.hermes.found;
+        let (note, mark) = match (found, snap.hermes.provider.as_deref()) {
+            (false, _) => ("not installed".to_string(), Mark::Dim),
+            (true, None) => ("needs a step: set a model provider".to_string(), Mark::Step),
+            (true, Some(p)) => {
+                let kind = if hermes.is_some_and(|t| is_local(t, snap)) {
+                    "local"
+                } else {
+                    "hosted"
+                };
+                (format!("ready · {kind} model ({p})"), Mark::Ready)
+            }
+        };
+        let cta = (!found).then(|| match hermes.map(install_offer) {
+            Some(Offer::Run(_) | Offer::Copy(_) | Offer::Script(_)) => "Install Hermes".to_string(),
+            _ => "How to install Hermes".to_string(),
+        });
+        vec![
+            Choice {
+                id: "hermes".into(),
+                label: "Hermes".into(),
+                note,
+                mark,
+                warn: None,
+                cta,
+            },
+            Choice {
+                id: "cli".into(),
+                label: "CLI only".into(),
+                note: "no chat app: you start tasks with igris run".into(),
+                mark: Mark::Ready,
+                warn: None,
+                cta: Some("Use CLI only".into()),
+            },
+            Choice {
+                id: "openclaw".into(),
+                label: "OpenClaw".into(),
+                note: "not selectable yet".into(),
+                mark: Mark::Dim,
+                warn: None,
+                cta: None,
+            },
+        ]
     }
 
     /// What can be done for the `Connect` subject: wait, retry a failed install, or choose another.
@@ -324,6 +393,12 @@ impl ChainUi {
                             .position(|a| is_ready(a) && Some(a.kind.as_str()) == b)
                     })
             }
+            Step::Assistant => {
+                let c = self.assistant_choices(snap);
+                c.iter()
+                    .position(|c| c.id == "hermes" && c.mark == Mark::Ready)
+                    .or_else(|| c.iter().position(|c| c.id == "cli"))
+            }
             _ => None,
         }
     }
@@ -337,6 +412,7 @@ impl ChainUi {
                 if a.found || self.installing(&a.kind) {
                     self.answer(&a.kind, snap);
                 } else {
+                    self.from = self.step;
                     self.step = Step::Install;
                     self.subject = Some(a.kind.clone());
                     self.cursor = 0;
@@ -375,6 +451,21 @@ impl ChainUi {
                     _ => None,
                 }
             }
+            Step::Assistant => {
+                let c = self.choices(snap).get(self.cursor)?.clone();
+                match (c.id.as_str(), c.mark) {
+                    ("cli", _) => self.answer("cli", snap),
+                    ("hermes", Mark::Dim) => {
+                        self.from = Step::Assistant;
+                        self.step = Step::Install;
+                        self.subject = Some("hermes".to_string());
+                        self.cursor = 0;
+                    }
+                    ("hermes", _) => self.answer("hermes", snap),
+                    _ => {}
+                }
+                None
+            }
             Step::End => None,
         }
     }
@@ -388,7 +479,15 @@ impl ChainUi {
 
     /// Record `kind` as the answer of the active question and go to the next one.
     fn answer(&mut self, kind: &str, snap: &Snapshot) {
-        if self.builder.is_none() {
+        let at = if self.step == Step::Install {
+            self.from
+        } else {
+            self.step
+        };
+        if at == Step::Assistant {
+            self.assistant = Some(kind.to_string());
+            self.step = Step::End;
+        } else if self.builder.is_none() {
             self.builder = Some(kind.to_string());
             self.step = Step::Reviewer;
         } else {
@@ -409,16 +508,17 @@ impl ChainUi {
                 self.reviewer = None;
                 self.step = Step::Builder;
             }
-            Step::End => {
+            Step::Assistant => {
                 self.reviewer = None;
+                self.assistant = None;
                 self.step = Step::Reviewer;
             }
+            Step::End => {
+                self.assistant = None;
+                self.step = Step::Assistant;
+            }
             Step::Install => {
-                self.step = if self.builder.is_none() {
-                    Step::Builder
-                } else {
-                    Step::Reviewer
-                };
+                self.step = self.from;
                 self.subject = None;
             }
             Step::Connect => {
@@ -426,10 +526,15 @@ impl ChainUi {
                 if subject.is_some() && subject == self.builder {
                     self.builder = None;
                     self.reviewer = None;
+                    self.assistant = None;
                     self.step = Step::Builder;
-                } else {
+                } else if subject.is_some() && subject == self.reviewer {
                     self.reviewer = None;
+                    self.assistant = None;
                     self.step = Step::Reviewer;
+                } else {
+                    self.assistant = None;
+                    self.step = Step::Assistant;
                 }
             }
             Step::Workspace | Step::Builder => {}
@@ -472,6 +577,23 @@ impl ChainUi {
                 state_of(r)
             };
             h.push(("Reviewer".to_string(), name(r), s));
+        }
+        // The decision layer is not a question while only the built-in rules can be chosen.
+        if self.reviewer.is_some() {
+            h.push((
+                "Decision".to_string(),
+                "Rules".to_string(),
+                "built in".to_string(),
+            ));
+        }
+        match self.assistant.as_deref() {
+            Some("cli") => h.push((
+                "Assistant".to_string(),
+                "CLI only".to_string(),
+                "no chat app".to_string(),
+            )),
+            Some(k) => h.push(("Assistant".to_string(), name(k), state_of(k))),
+            None => {}
         }
         h
     }
@@ -729,8 +851,189 @@ mod tests {
         u
     }
 
+    fn with_hermes(mut s: Snapshot, provider: Option<&str>) -> Snapshot {
+        s.hermes.found = true;
+        s.hermes.provider = provider.map(str::to_string);
+        s
+    }
+
+    /// Claude Code as builder, Codex as reviewer, then whatever the scan allows.
+    fn after_reviewer(s: &Snapshot) -> ChainUi {
+        let mut u = started(s);
+        u.enter(s);
+        u.enter(s);
+        u
+    }
+
+    fn hermes_machine(provider: Option<&str>, login: Login) -> Snapshot {
+        with_hermes(
+            snap(&[
+                ("claude", true, LoggedIn),
+                ("codex", true, LoggedIn),
+                ("hermes", true, login),
+            ]),
+            provider,
+        )
+    }
+
     #[test]
-    fn b1_two_ready_agents_finish_on_two_enters() {
+    fn the_assistant_is_asked_after_the_reviewer_and_decision_is_never_a_question() {
+        let s = ready();
+        let u = after_reviewer(&s);
+        assert_eq!(u.step, Step::Assistant);
+        assert_eq!(labels(&u, &s), ["Hermes", "CLI only", "OpenClaw"]);
+        let h = u.history(&s);
+        let d = h
+            .iter()
+            .find(|(q, _, _)| q == "Decision")
+            .expect("a Decision line");
+        assert_eq!((d.1.as_str(), d.2.as_str()), ("Rules", "built in"));
+    }
+
+    #[test]
+    fn no_decision_line_before_both_agents_are_answered() {
+        let s = ready();
+        let mut u = started(&s);
+        u.enter(&s);
+        assert!(u.history(&s).iter().all(|(q, _, _)| q != "Decision"));
+    }
+
+    #[test]
+    fn cli_only_is_the_default_without_hermes_and_ends_the_chain() {
+        let s = ready();
+        let mut u = after_reviewer(&s);
+        let d = u.default_index(&s).expect("a default");
+        assert_eq!(u.choices(&s)[d].id, "cli");
+        assert_eq!(u.cursor, d);
+        assert_eq!(u.enter(&s), None);
+        assert_eq!((u.step, u.assistant.as_deref()), (Step::End, Some("cli")));
+        let h = u.history(&s);
+        let a = h.iter().find(|(q, _, _)| q == "Assistant").unwrap();
+        assert_eq!((a.1.as_str(), a.2.as_str()), ("CLI only", "no chat app"));
+    }
+
+    #[test]
+    fn a_hosted_hermes_is_the_default_and_ends_the_chain() {
+        let s = hermes_machine(Some("anthropic"), LoggedIn);
+        let mut u = after_reviewer(&s);
+        let c = u.choices(&s);
+        let d = u.default_index(&s).unwrap();
+        assert_eq!(c[d].id, "hermes");
+        assert_eq!(c[d].mark, Mark::Ready);
+        assert!(
+            c[d].note.contains("hosted") && c[d].note.contains("anthropic"),
+            "{:?}",
+            c[d].note
+        );
+        u.enter(&s);
+        assert_eq!(
+            (u.step, u.assistant.as_deref()),
+            (Step::End, Some("hermes"))
+        );
+    }
+
+    #[test]
+    fn a_local_hermes_says_which_local_provider() {
+        let s = hermes_machine(Some("ollama"), LoggedIn);
+        let u = after_reviewer(&s);
+        let c = u.choices(&s);
+        let h = c.iter().find(|c| c.id == "hermes").unwrap();
+        assert!(
+            h.note.contains("local") && h.note.contains("ollama"),
+            "{:?}",
+            h.note
+        );
+    }
+
+    #[test]
+    fn hermes_without_a_provider_goes_to_connect_and_is_never_the_default() {
+        let s = hermes_machine(None, Login::Unknown);
+        let mut u = after_reviewer(&s);
+        let c = u.choices(&s);
+        let h = c.iter().position(|c| c.id == "hermes").unwrap();
+        assert_eq!(c[h].mark, Mark::Step);
+        assert_ne!(u.default_index(&s), Some(h));
+        u.cursor = h;
+        u.enter(&s);
+        assert_eq!(
+            (u.step, u.subject.as_deref()),
+            (Step::Connect, Some("hermes"))
+        );
+        u.back(&s);
+        assert_eq!((u.step, u.assistant.as_deref()), (Step::Assistant, None));
+    }
+
+    #[test]
+    fn a_missing_hermes_opens_its_install_question_and_back_returns_to_the_assistant() {
+        let s = ready();
+        let mut u = after_reviewer(&s);
+        let h = u.choices(&s).iter().position(|c| c.id == "hermes").unwrap();
+        assert_eq!(u.choices(&s)[h].mark, Mark::Dim);
+        u.cursor = h;
+        u.enter(&s);
+        assert_eq!(
+            (u.step, u.subject.as_deref()),
+            (Step::Install, Some("hermes"))
+        );
+        u.back(&s);
+        assert_eq!(u.step, Step::Assistant);
+        assert_eq!(
+            u.reviewer.as_deref(),
+            Some("codex"),
+            "only the assistant question is reopened"
+        );
+    }
+
+    #[test]
+    fn openclaw_is_listed_but_cannot_be_chosen() {
+        let s = ready();
+        let mut u = after_reviewer(&s);
+        let o = u
+            .choices(&s)
+            .iter()
+            .position(|c| c.id == "openclaw")
+            .unwrap();
+        assert_eq!(u.choices(&s)[o].mark, Mark::Dim);
+        assert_eq!(u.choices(&s)[o].note, "not selectable yet");
+        u.cursor = o;
+        assert_eq!(u.enter(&s), None);
+        assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
+    }
+
+    #[test]
+    fn one_agent_only_still_asks_the_assistant() {
+        let s = snap(&[("claude", true, LoggedIn)]);
+        let u = after_reviewer(&s);
+        assert_eq!(u.step, Step::Assistant);
+        assert_eq!(u.builder, u.reviewer);
+    }
+
+    #[test]
+    fn back_walks_end_then_assistant_then_reviewer() {
+        let s = ready();
+        let mut u = after_reviewer(&s);
+        u.enter(&s);
+        assert_eq!(u.step, Step::End);
+        u.back(&s);
+        assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
+        u.back(&s);
+        assert_eq!((u.step, u.reviewer.clone()), (Step::Reviewer, None));
+        assert_eq!(u.builder.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn a_rescan_that_loses_hermes_reopens_the_assistant_question() {
+        let s = hermes_machine(Some("anthropic"), LoggedIn);
+        let mut u = after_reviewer(&s);
+        u.enter(&s);
+        assert_eq!(u.assistant.as_deref(), Some("hermes"));
+        let gone = ready();
+        u.settle(&gone);
+        assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
+    }
+
+    #[test]
+    fn b1_three_questions_finish_on_three_enters() {
         let s = ready();
         let mut u = started(&s);
         assert_eq!(u.step, Step::Builder);
@@ -746,8 +1049,18 @@ mod tests {
         assert_eq!(u.choices(&s)[d].id, "codex");
         assert_eq!(u.cursor, d);
         u.enter(&s);
-        assert_eq!((u.step, u.reviewer.as_deref()), (Step::End, Some("codex")));
-        assert_eq!(u.history(&s).len(), 3);
+        assert_eq!(
+            (u.step, u.reviewer.as_deref()),
+            (Step::Assistant, Some("codex"))
+        );
+        assert_eq!(
+            u.history(&s).len(),
+            4,
+            "workspace, builder, reviewer, decision"
+        );
+        u.enter(&s);
+        assert_eq!((u.step, u.assistant.as_deref()), (Step::End, Some("cli")));
+        assert_eq!(u.history(&s).len(), 5);
     }
 
     #[test]
@@ -761,7 +1074,7 @@ mod tests {
         assert_eq!(c[0].warn.as_deref(), Some("same agent, new session"));
         assert_ne!(c[0].mark, Mark::Warn);
         u.enter(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Assistant);
     }
 
     #[test]
@@ -1039,12 +1352,12 @@ mod tests {
     }
 
     #[test]
-    fn ready_agents_go_straight_to_the_end() {
+    fn ready_agents_go_straight_to_the_assistant_question() {
         let s = ready();
         let mut u = started(&s);
         u.enter(&s);
         u.enter(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Assistant);
     }
 
     #[test]
@@ -1163,7 +1476,7 @@ mod tests {
         let (s, mut u) = connecting("claude");
         u.work.insert("claude".into(), Work::Passed { ms: 6800 });
         u.settle(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Assistant, "the next question, not the end");
         assert!(
             u.history(&s)
                 .iter()
@@ -1398,7 +1711,7 @@ mod tests {
         );
         u.enter(&s);
         u.enter(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Assistant);
         u.back(&s);
         assert_eq!(u.step, Step::Reviewer);
         assert_eq!(

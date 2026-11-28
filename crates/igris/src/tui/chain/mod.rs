@@ -331,7 +331,7 @@ mod tests {
         ));
         st.apply(Msg::Job(job_of("claude"), ended(Some(0), &["ok"])));
         let u = st.chain.as_ref().unwrap();
-        assert_eq!(u.step, Step::End, "{:?}", u.work);
+        assert_eq!(u.step, Step::Assistant, "{:?}", u.work);
         assert!(
             u.history(st.snapshot.as_ref().unwrap())
                 .iter()
@@ -430,6 +430,9 @@ mod tests {
             keys += 1;
         }
         assert_eq!(u.step, Step::End);
-        assert_eq!(keys, 2, "B1: one Enter per question");
+        assert_eq!(
+            keys, 3,
+            "B1: one Enter per question: builder, reviewer, assistant"
+        );
     }
 }
