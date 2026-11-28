@@ -38,7 +38,7 @@ pub enum Offer {
 }
 
 /// What to do after copying an install command: the user runs it, then rescans.
-pub const THEN_RESCAN: &str = "then press r to re-scan";
+pub const THEN_RESCAN: &str = "Run it, then press r to re-scan.";
 
 pub fn install_offer(t: &Tool) -> Offer {
     install_offer_for(t, cfg!(windows))

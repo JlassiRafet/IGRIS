@@ -233,7 +233,7 @@ pub enum Effect {
     Rescan,
     /// Run this fixed command on the user's terminal, then rescan.
     RunAttached(&'static [&'static str]),
-    /// Put this text on the clipboard; the second part is what to do next, shown after the text.
+    /// Put this text on the clipboard; the second part is what to do next, shown before the text.
     Copy(String, Option<&'static str>),
     /// Write this change to disk (the loop does the I/O and reports back).
     Write(Change),
