@@ -2,12 +2,12 @@
 //! checked against the tool's own `--help` or a real run on 2026-11-24 (see `verified`).
 //! Install commands (`install` runs after a yes, `install_line` and `install_line_windows` are only
 //! copied) were read from the vendor's own page on the date in `install_source`, never from memory,
-//! and no installer was run by a test. Codex, Gemini CLI and Copilot CLI document
-//! `npm install -g`; Claude Code (macOS, Linux, WSL and native Windows) and OpenCode (macOS, Linux,
-//! WSL) document a script piped into a shell, which IGRIS shows and never runs. The other agents,
-//! Cursor included, are names with no install command and a docs link left empty: nobody has read
-//! their install pages yet or checked that the installed program is the one IGRIS looks for
-//! (#103 covers five agents first), and a command or link nobody read is a guess.
+//! and no installer was run by a test. Codex, Gemini CLI, Copilot CLI, Kimi Code CLI and Qwen Code
+//! document `npm install -g`; Claude Code, Cursor CLI, Devin CLI, Droid (each with a PowerShell line
+//! for native Windows), OpenCode and Amp (macOS, Linux, WSL) document a script piped into a shell,
+//! which IGRIS shows and never runs. The other agents are names with no install command and a docs
+//! link left empty: nobody has read their install pages yet (#103), and a command or link nobody
+//! read is a guess.
 use super::{Group, InstallSource, Method, MethodKind, Tool, Verified};
 use crate::tui::fix::INSTALL_HERDR_ARGV;
 
@@ -190,10 +190,28 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("gemini", "Gemini CLI")
     },
-    // No install yet: Cursor's installer makes `agent` and `cursor-agent`, but detection and
-    // Herdr's `cursor` kind look for `cursor`, so a finished install would not be found.
-    agent("cursor", "Cursor CLI"),
-    agent("devin", "Devin CLI"),
+    // Cursor's installer makes `agent` and `cursor-agent` (read from the script on 2026-11-28);
+    // Herdr's `cursor` kind starts `cursor-agent` and detection looks for it too (`executable`).
+    // The script deletes any other `~/.local/bin/agent` or `cursor-agent`, which the user sees in
+    // the line they copy, so it is never run here.
+    Tool {
+        install_line: Some("curl https://cursor.com/install -fsS | bash"),
+        install_line_windows: Some("irm 'https://cursor.com/install?win32=true' | iex"),
+        install_source: Some(InstallSource {
+            url: "https://cursor.com/docs/cli/installation",
+            read_on: READ_ON,
+        }),
+        ..agent("cursor", "Cursor CLI")
+    },
+    Tool {
+        install_line: Some("curl -fsSL https://cli.devin.ai/install.sh | bash"),
+        install_line_windows: Some("irm https://static.devin.ai/cli/setup.ps1 | iex"),
+        install_source: Some(InstallSource {
+            url: "https://docs.devin.ai/cli.md",
+            read_on: READ_ON,
+        }),
+        ..agent("devin", "Devin CLI")
+    },
     agent("agy", "Antigravity CLI"),
     agent("cline", "Cline"),
     agent("omp", "Oh My Pi"),
@@ -216,10 +234,36 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("copilot", "GitHub Copilot CLI")
     },
-    agent("kimi", "Kimi Code CLI"),
+    // Kimi Code documents a script and `npm install -g` (Node 22.19 or later); npm is the one IGRIS
+    // can run after a yes.
+    Tool {
+        install: Some(&["npm", "install", "-g", "@moonshot-ai/kimi-code"]),
+        install_source: Some(InstallSource {
+            url: "https://moonshotai.github.io/kimi-code/en/guides/getting-started",
+            read_on: READ_ON,
+        }),
+        ..agent("kimi", "Kimi Code CLI")
+    },
     agent("kiro", "Kiro CLI"),
-    agent("droid", "Droid"),
-    agent("amp", "Amp"),
+    // Droid also documents `npm install -g droid`; a package name that short is left out on purpose.
+    Tool {
+        install_line: Some("curl -fsSL https://app.factory.ai/cli | sh"),
+        install_line_windows: Some("irm https://app.factory.ai/cli/windows | iex"),
+        install_source: Some(InstallSource {
+            url: "https://docs.factory.com/llms-full.txt",
+            read_on: READ_ON,
+        }),
+        ..agent("droid", "Droid")
+    },
+    // Amp documents macOS, Linux and Windows through WSL; no native Windows line.
+    Tool {
+        install_line: Some("curl -fsSL https://ampcode.com/install.sh | bash"),
+        install_source: Some(InstallSource {
+            url: "https://ampcode.com/install",
+            read_on: READ_ON,
+        }),
+        ..agent("amp", "Amp")
+    },
     agent("grok", "Grok CLI"),
     // Hermes is both an agent kind and an assistant.
     Tool {
@@ -249,7 +293,14 @@ pub static TOOLS: &[Tool] = &[
     },
     agent("kilo", "Kilo Code CLI"),
     agent("qodercli", "Qoder CLI"),
-    agent("qwen", "Qwen Code"),
+    Tool {
+        install: Some(&["npm", "install", "-g", "@qwen-code/qwen-code@latest"]),
+        install_source: Some(InstallSource {
+            url: "https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",
+            read_on: READ_ON,
+        }),
+        ..agent("qwen", "Qwen Code")
+    },
     agent("letta", "Letta Code"),
     agent("maki", "Maki"),
     agent("muse", "Muse Code"),

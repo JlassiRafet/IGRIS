@@ -116,3 +116,24 @@ fn every_herdr_agent_kind_is_listed_and_only_binaries_on_path_are_found() {
     assert_eq!(g.login, Login::Unknown, "no known way to ask: say so");
     assert!(g.how.contains("unknown"), "{}", g.how);
 }
+
+// Herdr 0.9.5 starts the program named like the kind, except these two (checked 2026-11-28 by
+// starting every kind in a real Herdr: `cursor` ran `cursor-agent`, `kiro` ran `kiro-cli`).
+#[test]
+fn an_agent_is_found_by_the_program_herdr_starts_for_its_kind() {
+    for (kind, program) in [("cursor", "cursor-agent"), ("kiro", "kiro-cli")] {
+        let h = FakeHost::linux().bin(program);
+        assert!(agent(&h, kind).found, "{kind} is found by {program}");
+    }
+}
+
+#[test]
+fn the_editor_launcher_is_not_the_cursor_agent_and_kiro_alone_is_not_kiro_cli() {
+    for (kind, other) in [("cursor", "cursor"), ("kiro", "kiro")] {
+        let h = FakeHost::linux().bin(other);
+        assert!(
+            !agent(&h, kind).found,
+            "`{other}` on PATH must not count as the {kind} agent"
+        );
+    }
+}

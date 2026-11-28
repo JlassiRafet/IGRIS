@@ -252,3 +252,21 @@ fn the_lookup_order_is_explicit_then_repo_then_user_file_on_every_platform() {
     let missing = Config::find_in(&tmp("order-none"), None, None).unwrap_err();
     assert!(missing.contains("igris.toml"), "{missing}");
 }
+
+#[test]
+fn herdr_runs_the_kind_name_except_for_cursor_and_kiro() {
+    use igris_core::config::{KINDS, executable};
+    for kind in KINDS {
+        let want = match kind {
+            "cursor" => "cursor-agent",
+            "kiro" => "kiro-cli",
+            other => other,
+        };
+        assert_eq!(executable(kind), want, "{kind}");
+    }
+    assert_eq!(
+        executable("not-a-kind"),
+        "not-a-kind",
+        "unknown names pass through"
+    );
+}

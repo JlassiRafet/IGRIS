@@ -32,6 +32,18 @@ pub const KINDS: [&str; 24] = [
     "muse",
 ];
 
+/// The program Herdr starts for an agent kind (`herdr agent start --kind`). It is the kind's own
+/// name except for two, checked on 2026-11-28 by starting every kind in a real Herdr 0.9.5:
+/// `cursor` runs `cursor-agent` (a bare `cursor` is the editor's launcher, not the agent) and
+/// `kiro` runs `kiro-cli`.
+pub fn executable(kind: &str) -> &str {
+    match kind {
+        "cursor" => "cursor-agent",
+        "kiro" => "kiro-cli",
+        other => other,
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error(

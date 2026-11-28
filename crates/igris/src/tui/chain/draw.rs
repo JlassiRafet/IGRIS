@@ -547,7 +547,7 @@ mod tests {
 
     #[test]
     fn a_missing_agent_says_how_to_install_it_in_the_call_to_action() {
-        let s = snap(&[("kimi", false, LoggedIn), ("devin", false, LoggedIn)]);
+        let s = snap(&[("grok", false, LoggedIn), ("pi", false, LoggedIn)]);
         let rows = render(&at_builder(&s), &s, Glyphs::Unicode, 120, 36).join("\n");
         assert!(rows.contains("Enter  How to install"), "{rows}");
         let s = snap(&[("codex", false, LoggedIn)]);
@@ -999,13 +999,13 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_command_says_so_in_a_box_and_has_one_way_out() {
-        let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("grok", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut u = at_builder(&s);
-        u.cursor = u.choices(&s).iter().position(|c| c.id == "kimi").unwrap();
+        u.cursor = u.choices(&s).iter().position(|c| c.id == "grok").unwrap();
         u.enter(&s);
         let text = render(&u, &s, Glyphs::Unicode, 140, 36).join("\n");
         assert!(
-            text.contains("Install: Kimi Code CLI is not installed"),
+            text.contains("Install: Grok CLI is not installed"),
             "{text}"
         );
         assert!(text.contains('╭'), "{text}");
