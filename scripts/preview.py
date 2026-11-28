@@ -183,13 +183,13 @@ def demo_repo():
 
 
 def walk_through(t, git, repo, record=None):
-    """The same session for the screenshots and the GIF: Scan, Tools (CLI only), Pipeline, Verify, Review, Test."""
+    """The same session for the screenshots and the GIF: Scan, Tools (Terminal only), Pipeline, Verify, Review, Test."""
     t.wait("optional"); time.sleep(1.2)
     if record:
         record("check")
     t.keys("2"); t.wait("managers"); time.sleep(0.8)
     t.keys("Tab", "Tab", "Tab", "Tab", pause=0.4); t.wait("Assistant ·")
-    t.keys("Down", "Down", pause=0.5); t.keys("Enter"); t.wait("CLI only"); time.sleep(0.8)
+    t.keys("Down", "Down", "Down", "Down", "Down", pause=0.5); t.keys("Enter"); t.wait("Terminal only"); time.sleep(0.8)
     if record:
         record("tools")
     t.keys("3"); t.wait("Check command"); time.sleep(0.8)
@@ -270,7 +270,7 @@ def login_shim(parent):
 
 
 def chain_screens(binary, out, scrub, chrome):
-    """The guided chain (IGRIS_CHAIN=1, slice 1): the Builder, Reviewer and end screens in the usual
+    """The guided chain (IGRIS_CHAIN=1, slices 1 to 3): the Assistant, Builder, Reviewer and end screens in the usual
     terminal, on a machine where the agents are logged in, in 16 colours and in an ASCII terminal."""
     repo, shim, git = demo_repo()
     private = tempfile.mkdtemp()
@@ -281,7 +281,9 @@ def chain_screens(binary, out, scrub, chrome):
         extra = f"IGRIS_CHAIN=1 {env}".strip()
         t = Term(binary, home, repo, f"{bin_dir}:{shim}:{os.environ['PATH']}", extra_env=extra)
         try:
-            t.wait("Builder: which agent"); time.sleep(0.8)
+            t.wait("Assistant: how do you send tasks"); time.sleep(0.8)
+            shots[f"chain-assistant{name}"] = t.text(True)
+            t.keys("Enter"); t.wait("Builder: which agent"); time.sleep(0.8)
             shots[f"chain-builder{name}"] = t.text(True)
             t.keys("Enter"); t.wait("Reviewer: who checks"); time.sleep(0.8)
             shots[f"chain-reviewer{name}"] = t.text(True)
@@ -330,9 +332,9 @@ def chain_install_screens(binary, out, scrub, chrome):
                     shots[name] = t.text(True)
         finally:
             t.kill(); shutil.rmtree(home, ignore_errors=True)
-    run("a", [("Builder: which agent", None, None), ("Install: Claude Code is not installed", ("Down", "Enter"), "chain-install-guidance")])
+    run("a", [("Assistant: how do you send tasks", None, None), ("Builder: which agent", ("Enter",), None), ("Install: Claude Code is not installed", ("Down", "Enter"), "chain-install-guidance")])
     run("c", [("Workspace: Herdr runs", None, "chain-install-herdr"), ("Installing Herdr", ("Enter",), "chain-installing")])
-    run("b", [("Builder: which agent", None, None), ("Reviewer: who checks", ("Up", "Enter"), None),
+    run("b", [("Assistant: how do you send tasks", None, None), ("Builder: which agent", ("Enter",), None), ("Reviewer: who checks", ("Down", "Enter"), None),
               ("Connect: make Claude Code ready", ("Enter",), "chain-connect-logged-out"),
               ("the check of Claude Code failed", ("Down", "Down", "Down", "Enter"), "chain-connect-failed")])
     shutil.rmtree(private, ignore_errors=True)

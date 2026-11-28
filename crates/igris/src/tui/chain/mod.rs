@@ -150,9 +150,11 @@ mod tests {
         snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)])
     }
 
+    /// On the Builder question: the Assistant question (the first) answered with its default.
     fn started(s: &Snapshot) -> ChainUi {
         let mut u = ChainUi::new();
         u.settle(s);
+        u.enter(s);
         u
     }
 
@@ -187,12 +189,14 @@ mod tests {
         assert_eq!(u.step, Step::Reviewer);
         assert_eq!(key(&mut u, Some(&s), k(KeyCode::Esc)), None);
         assert_eq!(u.step, Step::Builder);
+        assert_eq!(key(&mut u, Some(&s), k(KeyCode::Esc)), None);
+        assert_eq!(u.step, Step::Assistant);
         assert_eq!(
             key(&mut u, Some(&s), k(KeyCode::Esc)),
             None,
             "on the first question Esc stays put"
         );
-        assert_eq!(u.step, Step::Builder);
+        assert_eq!(u.step, Step::Assistant);
     }
 
     #[test]
@@ -259,6 +263,7 @@ mod tests {
         let s = snap(&[("claude", true, LoggedOut), ("codex", true, LoggedIn)]);
         let mut st = app(s.clone(), None);
         let mut u = ChainUi::new();
+        u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
         u.step = Step::End;
@@ -383,6 +388,7 @@ mod tests {
         let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut st = app(s.clone(), None);
         let mut u = ChainUi::new();
+        u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
         u.step = Step::End;
@@ -404,7 +410,7 @@ mod tests {
         let mut st = app(ready(), None);
         st.chain = Some(ChainUi::new());
         st.apply(Msg::Detected(Box::new(ready())));
-        assert_eq!(st.chain.as_ref().unwrap().step, Step::Builder);
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Assistant);
     }
 
     #[test]
@@ -413,6 +419,9 @@ mod tests {
         st.chain = Some(ChainUi::new());
         st.apply(Msg::Detected(Box::new(ready())));
         let s = st.snapshot.clone().unwrap();
+        // The Assistant question has a dim row; the agent lists are where the cursor can rest.
+        key(st.chain.as_mut().unwrap(), Some(&s), k(KeyCode::Enter));
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Builder);
         key(st.chain.as_mut().unwrap(), Some(&s), k(KeyCode::Down));
         let moved = st.chain.as_ref().unwrap().cursor;
         assert_ne!(moved, 0, "the cursor moved off the default");
@@ -423,13 +432,17 @@ mod tests {
     #[test]
     fn ten_keypresses_or_fewer_reach_the_end_on_a_ready_machine() {
         let s = ready();
-        let mut u = started(&s);
+        let mut u = ChainUi::new();
+        u.settle(&s);
         let mut keys = 0;
         while u.step != Step::End && keys < 10 {
             key(&mut u, Some(&s), k(KeyCode::Enter));
             keys += 1;
         }
         assert_eq!(u.step, Step::End);
-        assert_eq!(keys, 2, "B1: one Enter per question");
+        assert_eq!(
+            keys, 3,
+            "B1: one Enter per question: assistant, builder, reviewer"
+        );
     }
 }

@@ -297,13 +297,14 @@ pub fn all_rows(g: Group, snap: &Snapshot, ui: &ToolsUi, form: Option<&PipelineF
     v.sort_by_key(|(class, rank, i, _)| (*class, *rank, *i));
     let mut out: Vec<Row> = v.into_iter().map(|(.., r)| r).collect();
     if g == Group::Assistant {
-        // "No assistant" is an answer, listed after the assistants that can be picked.
-        let at = out.iter().position(|r| !r.pickable).unwrap_or(out.len());
+        // "Terminal only" is an answer, listed after every assistant so the chat assistants are
+        // seen first; the names that cannot be picked yet stay above it.
+        let at = out.len();
         out.insert(
             at,
             Row {
                 id: CLI_ONLY,
-                name: "CLI only",
+                name: "Terminal only",
                 status: ToolStatus::Ready,
                 connects: "no chat assistant: you start tasks from the terminal",
                 default: false,
@@ -337,7 +338,7 @@ pub fn same_agent(form: &PipelineForm) -> bool {
 }
 
 /// Every group is answered with something on this machine: Herdr, the builder and the reviewer
-/// installed, and the assistant answered (CLI only counts).
+/// installed, and the assistant answered (Terminal only counts).
 pub fn tools_done(ui: &ToolsUi, form: &PipelineForm, snap: &Snapshot) -> bool {
     first_unsettled(ui, form, snap).is_none()
 }
@@ -890,6 +891,18 @@ pub(crate) mod tests {
             .find(|r| r.id == CLI_ONLY)
             .unwrap();
         assert!(cli.pickable && cli.status == ToolStatus::Ready);
+    }
+
+    #[test]
+    fn terminal_only_is_the_last_assistant_row_so_the_chat_assistants_come_first() {
+        let s = app(both(), None);
+        let rows = list(&s, Group::Assistant);
+        assert_eq!(
+            rows.last().map(|r| r.id),
+            Some(CLI_ONLY),
+            "the answer without a chat assistant closes the list: {:?}",
+            rows.iter().map(|r| r.name).collect::<Vec<_>>()
+        );
     }
 
     #[test]

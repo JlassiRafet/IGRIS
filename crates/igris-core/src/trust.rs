@@ -34,7 +34,7 @@ pub const DIALOGS: &[Dialog] = &[
     },
     Dialog {
         agent: "codex",
-        label: "Codex",
+        label: "Codex CLI",
         checked_on: "0.171.0",
         // "1. Trust and continue" is highlighted at first.
         keys: &["enter"],

@@ -38,7 +38,7 @@ You run it from a terminal, with the keyboard, the mouse, or both. It checks wha
 The rail on the left lists the steps; keys `1` to `6` jump to one, and the `Next` row under the panel names what to do now.
 
 1. **Scan** finds what you already have in a second or two: your hardware, [Herdr](https://herdr.dev) (it runs each agent in its own pane), the coding agents on your `PATH` and whether they are logged in, the decision layer, Hermes and any local model servers. Each row says ready, needs a step, or optional.
-2. **Tools** is where you choose: the workspace (Herdr), the builder, the reviewer, the decision layer and the assistant that takes your requests from chat. "CLI only" is an answer: you then start tasks from the terminal. Press `Enter` on a tool that is missing to install it, `c` to connect it (a login, or an API key typed into a masked box that goes straight to the tool's own command), `f` to filter. IGRIS runs only the tool's own documented command, after you say yes, and stops it if you quit. On a small machine it suggests local models that fit, judged by [llmfit](https://github.com/AlexsJones/llmfit) when it is installed.
+2. **Tools** is where you choose: the workspace (Herdr), the builder, the reviewer, the decision layer and the assistant that takes your requests from chat. "Terminal only" is an answer: you then start tasks from the terminal. Press `Enter` on a tool that is missing to install it, `c` to connect it (a login, or an API key typed into a masked box that goes straight to the tool's own command), `f` to filter. IGRIS runs only the tool's own documented command, after you say yes, and stops it if you quit. On a small machine it suggests local models that fit, judged by [llmfit](https://github.com/AlexsJones/llmfit) when it is installed.
 3. **Pipeline** sets the command that proves a task is done, such as `cargo test` or `npm test`. Every field validates as you type and explains itself underneath.
 4. **Verify** runs one live check per chosen tool and shows how long each took. Review stays locked until they pass. The builder, the reviewer and Herdr cannot be skipped. (A check of an agent is a real, tiny model call.)
 5. **Review** shows the exact change before anything is written.
@@ -46,7 +46,7 @@ The rail on the left lists the steps; keys `1` to `6` jump to one, and the `Next
 
 ![Scan screen: a list of tools with a status on each row](preview/check.png)
 
-![Tools screen: the assistant group with CLI only chosen](preview/tools.png)
+![Tools screen: the assistant group with Terminal only chosen](preview/tools.png)
 
 ![A framed input box asking for the check command](preview/pipeline.png)
 
@@ -60,7 +60,7 @@ Step 5 shows the exact change to `igris.toml`, as a diff, before it writes. If t
 
 ## Testing it
 
-Step 6 runs the same checks as `igris doctor` and can run a small sample task through your own agents, so you know the pipeline works before you give it real work. When the sample is green, a **Next steps** box lists the commands to use next (`igris run`, `igris doctor`, `igris continue`) and, if you chose Hermes or CLI only, how to add the chat skill.
+Step 6 runs the same checks as `igris doctor` and can run a small sample task through your own agents, so you know the pipeline works before you give it real work. When the sample is green, a **Next steps** box lists the commands to use next (`igris run`, `igris doctor`, `igris continue`) and, if you chose Hermes Agent or Terminal only, how to add the chat skill.
 
 ![Test screen: every check is ready](preview/test.png)
 

@@ -381,7 +381,7 @@ mod tests {
         started
     }
 
-    /// An app on the Tools screen with the assistant answered (CLI only).
+    /// An app on the Tools screen with the assistant answered (Terminal only).
     fn settled() -> State {
         let mut s = app(both(), None);
         s.tools.assistant = AssistantChoice::CliOnly;

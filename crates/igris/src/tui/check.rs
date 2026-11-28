@@ -590,7 +590,7 @@ mod tests {
             .check
             .items()
             .iter()
-            .position(|i| matches!(i, Item::Row(g, r) if s.check.view.as_ref().unwrap().groups[*g].rows[*r].name == "Hermes"))
+            .position(|i| matches!(i, Item::Row(g, r) if s.check.view.as_ref().unwrap().groups[*g].rows[*r].name == "Hermes Agent"))
             .unwrap();
         s.check.sel = hermes;
         let (text, _) = render_with(&s, &unicode_theme(), 74, 24);
@@ -630,13 +630,13 @@ mod tests {
             .check
             .items()
             .iter()
-            .position(|i| matches!(i, Item::Row(g, r) if s.check.view.as_ref().unwrap().groups[*g].rows[*r].name == "Hermes"))
+            .position(|i| matches!(i, Item::Row(g, r) if s.check.view.as_ref().unwrap().groups[*g].rows[*r].name == "Hermes Agent"))
             .expect("the open Chat group lists Hermes");
         s.check.sel = hermes;
         app_update(&mut s, Action::Activate);
         assert_eq!(s.overlay, None);
         assert!(
-            s.toast.as_deref().unwrap_or("").starts_with("Hermes"),
+            s.toast.as_deref().unwrap_or("").starts_with("Hermes Agent"),
             "{:?}",
             s.toast
         );

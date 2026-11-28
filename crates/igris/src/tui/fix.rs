@@ -55,7 +55,7 @@ const DOCS_HERDR: &str = "https://herdr.dev/docs/";
 fn kind_of(name: &str) -> &str {
     match name {
         "Claude Code" => "claude",
-        "Codex" => "codex",
+        "Codex CLI" => "codex",
         other => other,
     }
 }
@@ -149,7 +149,10 @@ mod tests {
                 Fix::Docs(DOCS_CLAUDE)
             ]
         );
-        let f = fixes_for("build", &row("Codex", "Not logged in", Status::NeedsStep));
+        let f = fixes_for(
+            "build",
+            &row("Codex CLI", "Not logged in", Status::NeedsStep),
+        );
         assert_eq!(f[0], Fix::Login(&["codex", "login"]));
     }
 
@@ -199,18 +202,18 @@ mod tests {
             )
             .is_empty()
         );
-        assert!(fixes_for("build", &row("Codex", "Logged in", Status::Ready)).is_empty());
+        assert!(fixes_for("build", &row("Codex CLI", "Logged in", Status::Ready)).is_empty());
     }
 
     #[test]
     fn only_the_build_group_has_fixes() {
-        assert!(fixes_for("chat", &row("Hermes", "Not found", Status::NeedsStep)).is_empty());
+        assert!(fixes_for("chat", &row("Hermes Agent", "Not found", Status::NeedsStep)).is_empty());
     }
 
     #[test]
     fn rows_that_are_fine_have_no_fixes() {
         assert!(fixes_for("build", &row("Herdr", "Version 0.9.1", Status::Ready)).is_empty());
-        assert!(fixes_for("build", &row("Hermes", "x", Status::Optional)).is_empty());
+        assert!(fixes_for("build", &row("Hermes Agent", "x", Status::Optional)).is_empty());
     }
 
     #[test]

@@ -93,7 +93,7 @@ fn join_names(names: &[&str]) -> String {
 fn agent_name(kind: &str) -> String {
     match kind {
         "claude" => "Claude Code".into(),
-        "codex" => "Codex".into(),
+        "codex" => "Codex CLI".into(),
         other => other.into(),
     }
 }
@@ -246,7 +246,7 @@ fn build_group(s: &Snapshot) -> (Group, Option<&'static str>) {
     if found.is_empty() {
         rows.push(row(
             "Coding agent",
-            "No coding agent found. Install Claude Code or Codex.",
+            "No coding agent found. Install Claude Code or Codex CLI.",
             Status::NeedsStep,
         ));
     }
@@ -256,7 +256,7 @@ fn build_group(s: &Snapshot) -> (Group, Option<&'static str>) {
     if !found.is_empty() && !found.iter().any(|a| a.login == Login::LoggedIn) && !agent_needs_step {
         rows.push(row(
             "Coding agent",
-            "No coding agent is logged in. Log in to Claude Code or Codex.",
+            "No coding agent is logged in. Log in to Claude Code or Codex CLI.",
             Status::NeedsStep,
         ));
     }
@@ -386,10 +386,10 @@ fn chat_group(h: &Hermes, local: &[LocalLlm]) -> Group {
         } else {
             parts.join(" · ")
         };
-        row("Hermes", detail, Status::Ready)
+        row("Hermes Agent", detail, Status::Ready)
     } else {
         row(
-            "Hermes",
+            "Hermes Agent",
             "Takes your requests from a chat app. Not found on this computer.",
             Status::NeedsStep,
         )
@@ -423,7 +423,7 @@ fn chat_group(h: &Hermes, local: &[LocalLlm]) -> Group {
         summary: if h.found {
             "Hermes is ready".to_string()
         } else {
-            "Hermes is not installed".to_string()
+            "Hermes Agent is not installed".to_string()
         },
         status,
         open: status == Status::NeedsStep,
@@ -614,7 +614,7 @@ pub(crate) mod tests {
     fn build_group() {
         let v = build(&real());
         let g = group(&v, "build");
-        assert_eq!(g.summary, "Herdr, Claude Code and Codex are ready");
+        assert_eq!(g.summary, "Herdr, Claude Code and Codex CLI are ready");
         assert_eq!(g.status, Status::Ready);
         let herdr = row(g, "Herdr");
         assert_eq!(herdr.status, Status::Ready);
@@ -623,7 +623,7 @@ pub(crate) mod tests {
             "Version 0.9.1 · runs each agent in its own pane"
         );
         assert_eq!(row(g, "Claude Code").detail, "Logged in with claude.ai");
-        assert_eq!(row(g, "Codex").detail, "Logged in with ChatGPT");
+        assert_eq!(row(g, "Codex CLI").detail, "Logged in with ChatGPT");
         assert_eq!(g.rows.len(), 3);
         let more = g.more.as_ref().unwrap();
         assert_eq!(more.title, "3 other agents found");
@@ -668,8 +668,8 @@ pub(crate) mod tests {
         let v = build(&real());
         let g = group(&v, "chat");
         assert_eq!(g.status, Status::NeedsStep);
-        assert_eq!(g.summary, "Hermes is not installed");
-        let hermes = row(g, "Hermes");
+        assert_eq!(g.summary, "Hermes Agent is not installed");
+        let hermes = row(g, "Hermes Agent");
         assert_eq!(hermes.status, Status::NeedsStep);
         assert_eq!(
             hermes.detail,
@@ -705,7 +705,7 @@ pub(crate) mod tests {
         };
         let v = build(&s);
         assert!(v.lead.ends_with("Hermes is ready for chat."), "{}", v.lead);
-        let hermes = row(group(&v, "chat"), "Hermes");
+        let hermes = row(group(&v, "chat"), "Hermes Agent");
         assert_eq!(hermes.status, Status::Ready);
         assert_eq!(
             hermes.detail,
@@ -731,7 +731,7 @@ pub(crate) mod tests {
         assert_eq!(r.status, Status::NeedsStep);
         assert_eq!(
             r.detail,
-            "No coding agent found. Install Claude Code or Codex."
+            "No coding agent found. Install Claude Code or Codex CLI."
         );
     }
 
@@ -791,7 +791,7 @@ pub(crate) mod tests {
         assert_eq!(r.status, Status::NeedsStep);
         assert_eq!(
             r.detail,
-            "No coding agent is logged in. Log in to Claude Code or Codex."
+            "No coding agent is logged in. Log in to Claude Code or Codex CLI."
         );
         assert_eq!(v.counts.needs_step, 2, "this step and Hermes");
     }
