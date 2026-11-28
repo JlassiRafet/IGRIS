@@ -580,13 +580,13 @@ mod tests {
         let t = tool("claude").unwrap();
         match install_offer(t) {
             Offer::Script(line) => {
-                assert_eq!(line, "curl -fsSL https://claude.ai/install.sh | bash")
+                assert_eq!(line, script_line(t, cfg!(windows)).unwrap())
             }
             other => panic!("{other:?}"),
         }
         let mut s = herdr_missing();
         match offer(&mut s, t) {
-            Effect::Copy(c) => assert!(c.starts_with("curl ")),
+            Effect::Copy(c) => assert_eq!(c, script_line(t, cfg!(windows)).unwrap()),
             _ => panic!("expected a copy"),
         }
         assert!(s.toast.unwrap().contains("script"));
