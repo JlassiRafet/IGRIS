@@ -81,6 +81,8 @@ pub struct Tool {
     pub install_source: Option<InstallSource>,
     /// The install needs administrator rights: shown for the user to run, never run by IGRIS.
     pub install_needs_admin: bool,
+    /// Why an agent has no install command, in a sentence a user can read. `None` when it has one.
+    pub no_install_reason: Option<&'static str>,
     /// The live check: a fixed argv, judged by its exit code.
     pub check: Option<&'static [&'static str]>,
     pub methods: &'static [Method],
@@ -202,6 +204,38 @@ mod tests {
     }
 
     #[test]
+    fn every_agent_has_an_install_command_or_a_documented_reason() {
+        for kind in KINDS {
+            let t = tool(kind).unwrap_or_else(|| panic!("{kind} is not in the catalog"));
+            let has = t.install.is_some() || t.install_line.is_some();
+            match (has, t.no_install_reason) {
+                (true, None) => {}
+                (false, Some(why)) => assert!(why.len() > 20, "{kind}: reason too thin: {why}"),
+                (true, Some(_)) => panic!("{kind} has a command and a reason for having none"),
+                (false, None) => panic!("{kind} has neither an install command nor a reason"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_windows_line_is_a_powershell_download_and_never_has_sudo() {
+        for t in TOOLS.iter().filter(|t| t.install_line_windows.is_some()) {
+            let line = t.install_line_windows.unwrap();
+            assert!(
+                line.starts_with("irm ") || line.starts_with("iex (irm "),
+                "{}: {line}",
+                t.id
+            );
+            assert!(
+                !line.contains("sudo") && !line.contains("&&"),
+                "{}: {line}",
+                t.id
+            );
+            assert!(t.install_line.is_some(), "{} has a Windows line only", t.id);
+        }
+    }
+
+    #[test]
     fn the_install_commands_are_exactly_these() {
         let ids = |f: fn(&Tool) -> bool| {
             let mut v: Vec<&str> = TOOLS.iter().filter(|t| f(t)).map(|t| t.id).collect();
@@ -210,16 +244,39 @@ mod tests {
         };
         assert_eq!(
             ids(|t| t.install.is_some()),
-            ["codex", "copilot", "gemini", "herdr", "kimi", "qwen"]
+            [
+                "cline",
+                "codex",
+                "copilot",
+                "gemini",
+                "herdr",
+                "kilo",
+                "kimi",
+                "letta",
+                "mastracode",
+                "pi",
+                "qwen"
+            ]
         );
         assert_eq!(
             ids(|t| t.install_line.is_some()),
-            ["amp", "claude", "cursor", "devin", "droid", "opencode"]
+            [
+                "agy", "amp", "claude", "cursor", "devin", "droid", "grok", "hermes", "kiro",
+                "maki", "muse", "omp", "opencode"
+            ]
         );
         assert_eq!(
             ids(|t| t.install_line_windows.is_some()),
-            ["claude", "cursor", "devin", "droid"],
-            "Amp documents Windows through WSL only, so it has no native Windows line"
+            [
+                "agy", "claude", "cursor", "devin", "droid", "grok", "hermes", "maki", "muse",
+                "omp"
+            ],
+            "Amp, Kiro and OpenCode document no native Windows line"
+        );
+        assert_eq!(
+            ids(|t| t.no_install_reason.is_some()),
+            ["qodercli"],
+            "the one agent whose installer's program is not proven to be the one Herdr starts"
         );
         assert_eq!(
             tool("kimi").unwrap().install,

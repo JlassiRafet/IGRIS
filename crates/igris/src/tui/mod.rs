@@ -552,6 +552,19 @@ mod tests {
         let (text, _) = render(80, 24, &s);
         assert!(text.contains("press r to re-scan"), "{text}");
     }
+    #[test]
+    fn the_docs_link_of_an_agent_without_a_command_is_visible_at_80x24() {
+        let mut s = scanned((80, 24));
+        s.screen = Screen::Tools;
+        let t = crate::catalog::tool("qodercli").unwrap();
+        install::offer(&mut s, t);
+        let (text, _) = render(80, 24, &s);
+        assert!(
+            text.contains(t.docs),
+            "the toast keeps the vendor's page in view: {text}"
+        );
+    }
+
     use ratatui::backend::TestBackend;
 
     #[test]
