@@ -615,10 +615,10 @@ pub fn install_choices(t: &Tool, failed: bool) -> Vec<Choice> {
             format!("needs administrator rights: {cmd}"),
             Some("Copy the command".to_string()),
         )),
-        Offer::Script(line) => v.push(pick(
+        Offer::Script(_) => v.push(pick(
             "copy",
             "Copy the command".to_string(),
-            format!("a script from the vendor, you run it: {line}"),
+            "the vendor's script: you run it, the line is below".to_string(),
             Some("Copy the command".to_string()),
         )),
         Offer::None => {}
