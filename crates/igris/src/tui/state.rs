@@ -233,8 +233,8 @@ pub enum Effect {
     Rescan,
     /// Run this fixed command on the user's terminal, then rescan.
     RunAttached(&'static [&'static str]),
-    /// Put this text on the clipboard.
-    Copy(String),
+    /// Put this text on the clipboard; the second part is what to do next, shown before the text.
+    Copy(String, Option<&'static str>),
     /// Write this change to disk (the loop does the I/O and reports back).
     Write(Change),
     /// Run the doctor's checks on a worker thread.
@@ -467,7 +467,7 @@ fn choose(s: &mut State, i: usize) -> Effect {
         }
         Fix::Copy(text) => {
             s.overlay = None;
-            Effect::Copy(text)
+            Effect::Copy(text, None)
         }
     }
 }

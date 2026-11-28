@@ -1,8 +1,14 @@
-//! The catalog table. Only Claude Code, Codex, Herdr, Hermes, OpenClaw and llmfit carry commands,
-//! each checked against the tool's own `--help` or a real run on 2026-11-24 (see `verified`).
-//! Every other entry is a name, with a docs link left empty until someone reads the tool's site:
-//! a link nobody read is a guess.
-use super::{Group, Method, MethodKind, Tool, Verified};
+//! The catalog table. Claude Code, Codex, Herdr, Hermes, OpenClaw and llmfit carry commands, each
+//! checked against the tool's own `--help` or a real run on 2026-11-24 (see `verified`).
+//! Install commands (`install` runs after a yes, `install_line` and `install_line_windows` are only
+//! copied) were read from the vendor's own page on the date in `install_source`, never from memory,
+//! and no installer was run by a test. Codex, Gemini CLI and Copilot CLI document
+//! `npm install -g`; Claude Code (macOS, Linux, WSL and native Windows) and OpenCode (macOS, Linux,
+//! WSL) document a script piped into a shell, which IGRIS shows and never runs. The other agents,
+//! Cursor included, are names with no install command and a docs link left empty: nobody has read
+//! their install pages yet or checked that the installed program is the one IGRIS looks for
+//! (#103 covers five agents first), and a command or link nobody read is a guess.
+use super::{Group, InstallSource, Method, MethodKind, Tool, Verified};
 use crate::tui::fix::INSTALL_HERDR_ARGV;
 
 const DOCS_CLAUDE: &str = "https://docs.anthropic.com/en/docs/claude-code/overview";
@@ -13,6 +19,8 @@ const DOCS_OPENCLAW: &str = "https://docs.openclaw.ai";
 const DOCS_LLMFIT: &str = "https://github.com/AlexsJones/llmfit";
 
 const DATE: &str = "2026-11-24";
+/// The day the install pages below were read.
+const READ_ON: &str = "2026-11-28";
 pub const PING: &str = "Reply with the single word ok.";
 
 /// An agent kind Herdr can start: builder and reviewer, nothing else known about it yet.
@@ -22,6 +30,9 @@ const fn agent(id: &'static str, name: &'static str) -> Tool {
         name,
         groups: &[Group::Builder, Group::Reviewer],
         install: None,
+        install_line: None,
+        install_line_windows: None,
+        install_source: None,
         install_needs_admin: false,
         check: None,
         methods: &[],
@@ -59,6 +70,10 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         groups: &[Group::Workspace],
         install: Some(INSTALL_HERDR_ARGV),
+        install_source: Some(InstallSource {
+            url: DOCS_HERDR,
+            read_on: DATE,
+        }),
         check: Some(&["herdr", "--version"]),
         docs: DOCS_HERDR,
         connects: "one install command, no login",
@@ -114,6 +129,12 @@ pub static TOOLS: &[Tool] = &[
             version: "2.1.331",
             date: DATE,
         }),
+        install_line: Some("curl -fsSL https://claude.ai/install.sh | bash"),
+        install_line_windows: Some("irm https://claude.ai/install.ps1 | iex"),
+        install_source: Some(InstallSource {
+            url: "https://code.claude.com/docs/en/setup",
+            read_on: READ_ON,
+        }),
         ..agent("claude", "Claude Code")
     },
     Tool {
@@ -154,17 +175,47 @@ pub static TOOLS: &[Tool] = &[
             version: "0.171.0",
             date: DATE,
         }),
+        install: Some(&["npm", "install", "-g", "@openai/codex"]),
+        install_source: Some(InstallSource {
+            url: "https://github.com/openai/codex",
+            read_on: READ_ON,
+        }),
         ..agent("codex", "Codex")
     },
-    agent("gemini", "Gemini CLI"),
+    Tool {
+        install: Some(&["npm", "install", "-g", "@google/gemini-cli"]),
+        install_source: Some(InstallSource {
+            url: "https://geminicli.com/docs/get-started/installation/",
+            read_on: READ_ON,
+        }),
+        ..agent("gemini", "Gemini CLI")
+    },
+    // No install yet: Cursor's installer makes `agent` and `cursor-agent`, but detection and
+    // Herdr's `cursor` kind look for `cursor`, so a finished install would not be found.
     agent("cursor", "Cursor"),
     agent("devin", "Devin"),
     agent("agy", "agy"),
     agent("cline", "Cline"),
     agent("omp", "omp"),
     agent("mastracode", "mastracode"),
-    agent("opencode", "OpenCode"),
-    agent("copilot", "Copilot"),
+    // opencode.ai/docs now shows OpenCode 2 (`@opencode/cli`); this is the 1.x script that
+    // opencode.ai/install prints and that was run and proven with Herdr on 2026-11-28.
+    Tool {
+        install_line: Some("curl -fsSL https://opencode.ai/install | bash"),
+        install_source: Some(InstallSource {
+            url: "https://opencode.ai/install",
+            read_on: READ_ON,
+        }),
+        ..agent("opencode", "OpenCode")
+    },
+    Tool {
+        install: Some(&["npm", "install", "-g", "@github/copilot"]),
+        install_source: Some(InstallSource {
+            url: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+            read_on: READ_ON,
+        }),
+        ..agent("copilot", "Copilot")
+    },
     agent("kimi", "Kimi"),
     agent("kiro", "Kiro"),
     agent("droid", "droid"),

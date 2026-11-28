@@ -39,6 +39,13 @@ pub struct Verified {
     pub date: &'static str,
 }
 
+/// Where an install command was read: the vendor's own page and the day it was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InstallSource {
+    pub url: &'static str,
+    pub read_on: &'static str,
+}
+
 #[derive(Debug)]
 pub struct Method {
     pub id: &'static str,
@@ -64,6 +71,14 @@ pub struct Tool {
     pub name: &'static str,
     pub groups: &'static [Group],
     pub install: Option<&'static [&'static str]>,
+    /// The vendor's install is a script piped into a shell: shown for the user to copy and run,
+    /// never run by IGRIS. Always `None` when `install` is set.
+    pub install_line: Option<&'static str>,
+    /// The same, for native Windows (PowerShell). A tool with only `install_line` has no install
+    /// offer on Windows: its line is for macOS, Linux and WSL.
+    pub install_line_windows: Option<&'static str>,
+    /// Where `install` or `install_line` was read.
+    pub install_source: Option<InstallSource>,
     /// The install needs administrator rights: shown for the user to run, never run by IGRIS.
     pub install_needs_admin: bool,
     /// The live check: a fixed argv, judged by its exit code.
@@ -142,7 +157,10 @@ mod tests {
     #[test]
     fn an_entry_with_any_command_has_verified() {
         for t in TOOLS {
-            if argvs(t).is_empty() {
+            // An install read from the vendor's page is covered by its source (see
+            // `every_install_command_has_a_vendor_source`); the rest ran against a real tool.
+            let ran = argvs(t).len() - usize::from(t.install.is_some());
+            if ran == 0 {
                 continue;
             }
             let v = t
@@ -150,6 +168,68 @@ mod tests {
                 .unwrap_or_else(|| panic!("{} automates a command but is not verified", t.id));
             assert!(!v.with.is_empty() && !v.version.is_empty() && !v.date.is_empty());
         }
+    }
+
+    #[test]
+    fn every_install_command_has_a_vendor_source() {
+        for t in TOOLS
+            .iter()
+            .filter(|t| t.install.is_some() || t.install_line.is_some())
+        {
+            let src = t
+                .install_source
+                .unwrap_or_else(|| panic!("{} has an install command but no source", t.id));
+            assert!(src.url.starts_with("https://"), "{}: {}", t.id, src.url);
+            assert!(!src.read_on.is_empty(), "{} has no read date", t.id);
+        }
+    }
+
+    #[test]
+    fn a_script_line_is_copy_only_and_never_an_argv() {
+        for t in TOOLS.iter().filter(|t| t.install_line.is_some()) {
+            assert!(t.install.is_none(), "{} has both an argv and a line", t.id);
+            let line = t.install_line.unwrap();
+            assert!(line.starts_with("curl "), "{}: {line}", t.id);
+            assert!(!line.contains("sudo"), "{}: {line}", t.id);
+        }
+        for t in TOOLS.iter().filter(|t| t.install.is_some()) {
+            assert!(
+                !t.install.unwrap().contains(&"sudo"),
+                "{} installs with sudo",
+                t.id
+            );
+        }
+    }
+
+    #[test]
+    fn the_install_commands_are_exactly_these() {
+        let ids = |f: fn(&Tool) -> bool| {
+            let mut v: Vec<&str> = TOOLS.iter().filter(|t| f(t)).map(|t| t.id).collect();
+            v.sort_unstable();
+            v
+        };
+        assert_eq!(
+            ids(|t| t.install.is_some()),
+            ["codex", "copilot", "gemini", "herdr"]
+        );
+        assert_eq!(ids(|t| t.install_line.is_some()), ["claude", "opencode"]);
+        assert_eq!(ids(|t| t.install_line_windows.is_some()), ["claude"]);
+        assert!(
+            tool("cursor").unwrap().install_source.is_none(),
+            "Cursor's installer makes `agent`, not the `cursor` that detection looks for"
+        );
+        assert_eq!(
+            tool("codex").unwrap().install,
+            Some(&["npm", "install", "-g", "@openai/codex"][..])
+        );
+        assert_eq!(
+            tool("gemini").unwrap().install,
+            Some(&["npm", "install", "-g", "@google/gemini-cli"][..])
+        );
+        assert_eq!(
+            tool("copilot").unwrap().install,
+            Some(&["npm", "install", "-g", "@github/copilot"][..])
+        );
     }
 
     #[test]

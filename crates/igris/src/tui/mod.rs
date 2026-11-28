@@ -504,25 +504,54 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
                     apply::apply(&change).map_err(|e| format!("{}: {e}", change.path.display()));
                 state.finish_apply(result);
             }
-            Some(Effect::Copy(text)) => {
+            Some(Effect::Copy(text, then)) => {
                 use std::io::Write;
                 let mut out = std::io::stdout();
                 let _ = out
                     .write_all(fix::osc52(&text).as_bytes())
                     .and_then(|_| out.flush());
                 // Not every terminal allows OSC 52, so the command is also in words.
-                state.toast = Some(format!(
-                    "Copied: {text}  (if your terminal blocks copying, run it yourself)"
-                ));
+                state.toast = Some(copied_toast(&text, then));
             }
             _ => {}
         }
     }
 }
 
+/// The toast after a copy. `then` (what the user does next, for an install: run it, then rescan)
+/// comes first, so a narrow terminal cuts the end of the line and not the step. The command stays
+/// in words because not every terminal allows OSC 52.
+fn copied_toast(text: &str, then: Option<&str>) -> String {
+    let next = then.map(|t| format!("{t} ")).unwrap_or_default();
+    format!("{next}Copied: {text}  (if your terminal blocks copying, run it yourself)")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_copy_toast_puts_the_next_step_before_the_command() {
+        assert_eq!(
+            copied_toast("npm i x", Some("Run it, then press r to re-scan.")),
+            "Run it, then press r to re-scan. Copied: npm i x  (if your terminal blocks copying, run it yourself)"
+        );
+        assert_eq!(
+            copied_toast("npm i x", None),
+            "Copied: npm i x  (if your terminal blocks copying, run it yourself)"
+        );
+    }
+
+    #[test]
+    fn a_copied_install_line_still_shows_press_r_at_80x24() {
+        let mut s = scanned((80, 24));
+        s.screen = Screen::Tools;
+        let line =
+            install::script_line(crate::catalog::tool("claude").unwrap(), cfg!(windows)).unwrap();
+        s.toast = Some(copied_toast(line, Some(install::THEN_RESCAN)));
+        let (text, _) = render(80, 24, &s);
+        assert!(text.contains("press r to re-scan"), "{text}");
+    }
     use ratatui::backend::TestBackend;
 
     #[test]

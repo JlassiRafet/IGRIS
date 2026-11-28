@@ -252,7 +252,9 @@ impl ChainUi {
                     cta: (!a.found).then(|| {
                         let n = name(&a.kind);
                         match tool(&a.kind).map(install_offer) {
-                            Some(Offer::Run(_) | Offer::Copy(_)) => format!("Install {n}"),
+                            Some(Offer::Run(_) | Offer::Copy(_) | Offer::Script(_)) => {
+                                format!("Install {n}")
+                            }
                             _ => format!("How to install {n}"),
                         }
                     }),
@@ -551,6 +553,10 @@ impl ChainUi {
                         "{} needs administrator rights: run this yourself, then press r to re-scan. {cmd}",
                         t.name
                     )),
+                    Offer::Script(line) => Some(format!(
+                        "{} installs with a script from its vendor: run this yourself, then press r to re-scan. {line}",
+                        t.name
+                    )),
                     Offer::Run(_) => None,
                 }
             }
@@ -607,6 +613,12 @@ pub fn install_choices(t: &Tool, failed: bool) -> Vec<Choice> {
             "copy",
             "Copy the command".to_string(),
             format!("needs administrator rights: {cmd}"),
+            Some("Copy the command".to_string()),
+        )),
+        Offer::Script(_) => v.push(pick(
+            "copy",
+            "Copy the command".to_string(),
+            "the vendor's script: you run it, the line is below".to_string(),
             Some("Copy the command".to_string()),
         )),
         Offer::None => {}
@@ -892,6 +904,9 @@ mod tests {
         name: "Fake Admin",
         groups: &[],
         install: Some(&["apt-get", "install", "fake admin"]),
+        install_line: None,
+        install_line_windows: None,
+        install_source: None,
         install_needs_admin: true,
         check: None,
         methods: &[],
@@ -922,16 +937,30 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_verified_command_gets_guidance_not_an_install() {
+        let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let mut u = started(&s);
+        moved_to(&mut u, &s, "kimi");
+        assert_eq!(u.enter(&s), None, "nothing is run");
+        assert_eq!(u.step, Step::Install);
+        assert_eq!(u.subject.as_deref(), Some("kimi"));
+        assert_eq!(labels(&u, &s), ["Choose another agent"]);
+        let b = u.blocker(&s).unwrap();
+        assert!(b.contains("press r") && !b.contains("See "), "{b}");
+    }
+
+    #[test]
+    fn a_vendor_script_is_offered_as_a_copy_and_never_run() {
         let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut u = started(&s);
         moved_to(&mut u, &s, "claude");
         assert_eq!(u.enter(&s), None, "nothing is run");
         assert_eq!(u.step, Step::Install);
-        assert_eq!(u.subject.as_deref(), Some("claude"));
-        assert_eq!(labels(&u, &s), ["Choose another agent"]);
+        assert_eq!(labels(&u, &s), ["Copy the command", "Choose another agent"]);
         let b = u.blocker(&s).unwrap();
         assert!(
-            b.contains("docs.anthropic.com") && b.contains("press r"),
+            b.contains(
+                crate::tui::install::script_line(tool("claude").unwrap(), cfg!(windows)).unwrap()
+            ) && b.contains("press r"),
             "{b}"
         );
     }
@@ -1020,13 +1049,13 @@ mod tests {
 
     #[test]
     fn a_failed_install_keeps_the_subject_and_offers_retry_and_another_agent() {
-        let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut u = started(&s);
-        u.builder = Some("claude".into());
+        u.builder = Some("kimi".into());
         u.reviewer = Some("codex".into());
         u.step = Step::End;
         u.work.insert(
-            "claude".into(),
+            "kimi".into(),
             Work::InstallFailed {
                 reason: "did not finish".into(),
                 fix: None,
@@ -1035,7 +1064,7 @@ mod tests {
         u.settle(&s);
         assert_eq!(
             (u.step, u.subject.as_deref()),
-            (Step::Connect, Some("claude"))
+            (Step::Connect, Some("kimi"))
         );
         assert_eq!(
             labels(&u, &s),
@@ -1046,7 +1075,7 @@ mod tests {
 
     /// Claude Code (or any agent) installed and not logged in, the other one ready, both answered.
     fn connecting(kind: &str) -> (Snapshot, ChainUi) {
-        let other = if kind == "claude" { "codex" } else { "claude" };
+        let other = if kind == "kimi" { "codex" } else { "kimi" };
         let s = snap(&[(kind, true, LoggedOut), (other, true, LoggedIn)]);
         let mut u = started(&s);
         u.builder = Some(kind.into());
@@ -1189,14 +1218,21 @@ mod tests {
 
     #[test]
     fn a_missing_agent_says_how_to_install_when_nothing_can_be_run() {
-        let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
         let u = started(&s);
-        let c = u
+        let c = u.choices(&s).into_iter().find(|c| c.id == "kimi").unwrap();
+        assert_eq!(c.cta.as_deref(), Some("How to install Kimi"));
+        let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let c = started(&s)
             .choices(&s)
             .into_iter()
             .find(|c| c.id == "claude")
             .unwrap();
-        assert_eq!(c.cta.as_deref(), Some("How to install Claude Code"));
+        assert_eq!(
+            c.cta.as_deref(),
+            Some("Install Claude Code"),
+            "a script is shown to copy"
+        );
     }
 
     #[test]

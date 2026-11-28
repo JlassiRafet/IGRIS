@@ -212,8 +212,8 @@ tmux kill-session -t "$CH" 2>/dev/null || true
 echo "ok  chain: Ctrl-C quits with exit 0"
 
 # Install and connect in the chain (slice 2). No installer is ever run here.
-# A: Claude Code is not on PATH: choosing it opens its install question with the docs link and one
-#    way out, and Left goes back.
+# A: Claude Code is not on PATH: choosing it opens its install question with the vendor's install
+#    line to copy (never run) and one way out, and Left goes back.
 mkdir -p "$FAKES/a" "$FAKES/b"
 printf '#!/bin/sh\necho "herdr 0.9.1"\n' > "$FAKES/a/herdr"
 printf '#!/bin/sh\necho "Logged in using ChatGPT" >&2\n' > "$FAKES/a/codex"
@@ -226,12 +226,13 @@ start_chain() { # directory with the fakes, then the rest of PATH (default: the 
 start_chain "$FAKES/a"
 chain_wait "Builder: which agent" 60
 tmux send-keys -t "$CH" Down Enter; chain_wait "Install: Claude Code is not installed" 5
-tmux capture-pane -t "$CH" -p | grep -q "docs.anthropic.com" || chain_fail "no docs link for an agent IGRIS cannot install"
+tmux capture-pane -t "$CH" -p | grep -q "claude.ai/install.sh" || chain_fail "no install line to copy for an agent that installs by script"
+tmux capture-pane -t "$CH" -p | grep -q "Copy the command" || chain_fail "no copy choice for a vendor script"
 tmux capture-pane -t "$CH" -p | grep -q "Choose another agent" || chain_fail "no way out of the install question"
 tmux send-keys -t "$CH" Left; chain_wait "Builder: which agent" 5
 tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
-echo "ok  chain: a missing agent opens its install question with the docs link; Left goes back"
+echo "ok  chain: a missing agent opens its install question with the line to copy; Left goes back"
 # B: Claude Code is installed but logged out: after both answers the Connect question offers the
 #    login and a live check; the fake check answers at once and the chain reaches its end.
 cat > "$FAKES/b/claude" <<'FAKE'

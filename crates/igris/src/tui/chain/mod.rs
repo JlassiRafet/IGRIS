@@ -7,7 +7,7 @@ pub mod model;
 
 use super::action::Action;
 use super::connect::start_check;
-use super::install::{Offer, install_offer};
+use super::install::{Offer, THEN_RESCAN, install_offer};
 use super::state::{Effect, State};
 use super::tools_screen::{CheckState, Install};
 use crate::catalog::tool;
@@ -42,9 +42,9 @@ pub fn run(s: &mut State, w: Want) -> Effect {
             Effect::Install(id)
         }
         Want::Copy(id) => match tool(id).map(install_offer) {
-            Some(Offer::Copy(cmd)) => {
+            Some(Offer::Copy(cmd) | Offer::Script(cmd)) => {
                 s.toast = Some("Copied. Run it yourself, then press r.".into());
-                Effect::Copy(cmd)
+                Effect::Copy(cmd, Some(THEN_RESCAN))
             }
             _ => Effect::None,
         },
@@ -298,9 +298,19 @@ mod tests {
         let mut st = connecting();
         assert_eq!(
             update(&mut st, Action::Chain(Want::Install("claude"))),
-            Effect::None
+            Effect::None,
+            "a vendor script is copied for the user, never run"
         );
         assert!(st.tools.installs.is_empty());
+        assert_eq!(
+            update(&mut st, Action::Chain(Want::Copy("claude"))),
+            Effect::Copy(
+                crate::tui::install::script_line(tool("claude").unwrap(), cfg!(windows))
+                    .unwrap()
+                    .into(),
+                Some(THEN_RESCAN)
+            )
+        );
         assert_eq!(
             update(&mut st, Action::Chain(Want::Copy("herdr"))),
             Effect::None,

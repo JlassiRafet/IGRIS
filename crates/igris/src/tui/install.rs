@@ -30,13 +30,34 @@ pub enum Offer {
     Run(&'static [&'static str]),
     /// It needs administrator rights: show it for the user to run (copied), never run it.
     Copy(String),
+    /// The vendor installs with a script piped into a shell: show the line for the user to run
+    /// themselves, never run it.
+    Script(String),
     /// No verified command.
     None,
 }
 
+/// What to do after copying an install command: the user runs it, then rescans.
+pub const THEN_RESCAN: &str = "Run it, then press r to re-scan.";
+
 pub fn install_offer(t: &Tool) -> Offer {
+    install_offer_for(t, cfg!(windows))
+}
+
+/// The line a vendor script is shown as on this platform: native Windows gets only its PowerShell
+/// line, everything else only the shell line. Never the other platform's line.
+pub fn script_line(t: &Tool, windows: bool) -> Option<&'static str> {
+    if windows {
+        t.install_line_windows
+    } else {
+        t.install_line
+    }
+}
+
+/// `install_offer` for a chosen platform, so both can be tested on one machine.
+pub fn install_offer_for(t: &Tool, windows: bool) -> Offer {
     match t.install {
-        None => Offer::None,
+        None => script_line(t, windows).map_or(Offer::None, |l| Offer::Script(l.to_string())),
         Some(argv) if t.install_needs_admin => Offer::Copy(quote_cmd(argv)),
         Some(argv) => Offer::Run(argv),
     }
@@ -78,7 +99,14 @@ pub fn offer(s: &mut State, t: &Tool) -> Effect {
                 "{} needs administrator rights: run this yourself, then press r.",
                 t.name
             ));
-            return Effect::Copy(cmd);
+            return Effect::Copy(cmd, Some(THEN_RESCAN));
+        }
+        Offer::Script(line) => {
+            s.toast = Some(format!(
+                "{} installs with a script: run this yourself, then press r.",
+                t.name
+            ));
+            return Effect::Copy(line, Some(THEN_RESCAN));
         }
         Offer::None if t.docs.is_empty() => {
             s.toast = Some(format!(
@@ -425,6 +453,11 @@ pub fn fit_line(report: &Report) -> String {
     }
 }
 
+/// Where the install command was read, falling back to the tool's docs link.
+fn install_source_url(t: &Tool) -> &'static str {
+    t.install_source.map_or(t.docs, |s| s.url)
+}
+
 /// The title and lines of the install and pull dialogs.
 pub fn dialog_text(c: &Confirm) -> (String, Vec<String>) {
     match c {
@@ -438,7 +471,7 @@ pub fn dialog_text(c: &Confirm) -> (String, Vec<String>) {
                 vec![
                     "This runs in the background; the app stays usable:".into(),
                     format!("  {cmd}"),
-                    format!("Source: {}", t.docs),
+                    format!("Source: {}", install_source_url(t)),
                     "Quitting stops it. Run it? (y / n)".into(),
                 ],
             )
@@ -546,6 +579,70 @@ mod tests {
     }
 
     #[test]
+    fn a_piped_script_is_copied_never_run() {
+        let t = tool("claude").unwrap();
+        match install_offer(t) {
+            Offer::Script(line) => {
+                assert_eq!(line, script_line(t, cfg!(windows)).unwrap())
+            }
+            other => panic!("{other:?}"),
+        }
+        let mut s = herdr_missing();
+        match offer(&mut s, t) {
+            Effect::Copy(c, then) => {
+                assert_eq!(c, script_line(t, cfg!(windows)).unwrap());
+                assert_eq!(then, Some(THEN_RESCAN), "the toast keeps the next step");
+            }
+            _ => panic!("expected a copy"),
+        }
+        assert!(s.toast.unwrap().contains("script"));
+        assert!(s.overlay.is_none());
+    }
+
+    #[test]
+    fn a_script_line_is_chosen_per_platform_and_never_crosses_over() {
+        let claude = tool("claude").unwrap();
+        assert_eq!(
+            install_offer_for(claude, false),
+            Offer::Script("curl -fsSL https://claude.ai/install.sh | bash".into())
+        );
+        assert_eq!(
+            install_offer_for(claude, true),
+            Offer::Script("irm https://claude.ai/install.ps1 | iex".into())
+        );
+        let opencode = tool("opencode").unwrap();
+        assert!(matches!(
+            install_offer_for(opencode, false),
+            Offer::Script(_)
+        ));
+        assert_eq!(
+            install_offer_for(opencode, true),
+            Offer::None,
+            "no Windows line was read, so Windows gets no install offer"
+        );
+    }
+
+    #[test]
+    fn the_install_dialog_shows_where_the_command_was_read() {
+        for id in ["gemini", "copilot", "codex"] {
+            let (_, lines) = dialog_text(&Confirm::InstallTool(id));
+            let url = tool(id).unwrap().install_source.unwrap().url;
+            assert!(
+                lines.iter().any(|l| l == &format!("Source: {url}")),
+                "{id}: {lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_npm_install_runs_after_a_yes() {
+        assert_eq!(
+            install_offer(tool("codex").unwrap()),
+            Offer::Run(&["npm", "install", "-g", "@openai/codex"])
+        );
+    }
+
+    #[test]
     fn a_dimmed_tool_with_a_verified_install_offers_it_after_a_yes() {
         let mut s = herdr_missing();
         assert_eq!(
@@ -600,6 +697,9 @@ mod tests {
         name: "Fake Admin",
         groups: &[],
         install: Some(&["apt-get", "install", "fake admin"]),
+        install_line: None,
+        install_line_windows: None,
+        install_source: None,
         install_needs_admin: true,
         check: None,
         methods: &[],
@@ -618,7 +718,7 @@ mod tests {
         let mut s = herdr_missing();
         assert_eq!(
             offer(&mut s, &ADMIN),
-            Effect::Copy("apt-get install 'fake admin'".into())
+            Effect::Copy("apt-get install 'fake admin'".into(), Some(THEN_RESCAN))
         );
         assert_eq!(s.overlay, None, "no dialog, no job: the user runs it");
         assert!(s.toast.as_deref().unwrap().contains("administrator"));
@@ -628,7 +728,7 @@ mod tests {
     #[test]
     fn a_tool_with_no_install_command_says_where_to_get_it() {
         let mut s = herdr_missing();
-        let t = tool("codex").unwrap();
+        let t = tool("kimi").unwrap();
         assert_eq!(install_offer(t), Offer::None);
         assert_eq!(offer(&mut s, t), Effect::None);
         assert!(s.toast.as_deref().unwrap().contains(t.docs));
