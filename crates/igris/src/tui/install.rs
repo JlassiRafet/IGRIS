@@ -115,12 +115,10 @@ pub fn offer(s: &mut State, t: &Tool) -> Effect {
             ));
         }
         Offer::None => {
-            let why = t
-                .no_install_reason
-                .map(|w| format!(" {w}."))
-                .unwrap_or_default();
+            // One line, clipped at the end: the vendor's page comes first. The reason there is no
+            // command is in the chain's install box, where it wraps.
             s.toast = Some(format!(
-                "{} is not installed.{why} See {}, then press r to scan again.",
+                "{} is not installed. See {}, then press r to scan again.",
                 t.name, t.docs
             ));
         }
@@ -737,13 +735,6 @@ mod tests {
         assert_eq!(install_offer(t), Offer::None);
         assert_eq!(offer(&mut s, t), Effect::None);
         assert!(s.toast.as_deref().unwrap().contains(t.docs));
-        assert!(
-            s.toast
-                .as_deref()
-                .unwrap()
-                .contains("decides the program name"),
-            "the toast says why there is no command"
-        );
     }
 
     #[test]
