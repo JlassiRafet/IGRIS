@@ -2,12 +2,10 @@
 //! checked against the tool's own `--help` or a real run on 2026-11-24 (see `verified`).
 //! Install commands (`install` runs after a yes, `install_line` and `install_line_windows` are only
 //! copied) were read from the vendor's own page on the date in `install_source`, never from memory,
-//! and no installer was run by a test. Codex, Gemini CLI, Copilot CLI, Kimi Code CLI and Qwen Code
-//! document `npm install -g`; Claude Code, Cursor CLI, Devin CLI, Droid (each with a PowerShell line
-//! for native Windows), OpenCode and Amp (macOS, Linux, WSL) document a script piped into a shell,
-//! which IGRIS shows and never runs. The other agents are names with no install command and a docs
-//! link left empty: nobody has read their install pages yet (#103), and a command or link nobody
-//! read is a guess.
+//! and no installer was run by a test. Eleven agents document `npm install -g` and IGRIS runs it after
+//! a yes; thirteen document a script piped into a shell (most with a PowerShell line for native
+//! Windows), which IGRIS shows and never runs. Qoder CLI has a documented reason instead of a
+//! command (`no_install_reason`).
 use super::{Group, InstallSource, Method, MethodKind, Tool, Verified};
 use crate::tui::fix::INSTALL_HERDR_ARGV;
 
@@ -34,6 +32,7 @@ const fn agent(id: &'static str, name: &'static str) -> Tool {
         install_line_windows: None,
         install_source: None,
         install_needs_admin: false,
+        no_install_reason: None,
         check: None,
         methods: &[],
         docs: "",
@@ -86,7 +85,22 @@ pub static TOOLS: &[Tool] = &[
     },
     listed("orca", "Orca", &[Group::Workspace]),
     // Agents: the 24 kinds Herdr can start, in `config::KINDS` order.
-    agent("pi", "Pi"),
+    // Pi documents a script and `npm install -g` (Node 22.19 or later); `--ignore-scripts` is the
+    // vendor's own flag. The package is the Earendil one (the old @mariozechner name is deprecated).
+    Tool {
+        install: Some(&[
+            "npm",
+            "install",
+            "-g",
+            "--ignore-scripts",
+            "@earendil-works/pi-coding-agent",
+        ]),
+        install_source: Some(InstallSource {
+            url: "https://docs.pi.dev/latest/quickstart.md",
+            read_on: READ_ON,
+        }),
+        ..agent("pi", "Pi")
+    },
     Tool {
         check: Some(&["claude", "-p", PING, "--no-session-persistence"]),
         methods: &[
@@ -212,10 +226,41 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("devin", "Devin CLI")
     },
-    agent("agy", "Antigravity CLI"),
-    agent("cline", "Cline"),
-    agent("omp", "Oh My Pi"),
-    agent("mastracode", "MastraCode"),
+    Tool {
+        install_line: Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+        install_line_windows: Some("irm https://antigravity.google/cli/install.ps1 | iex"),
+        install_source: Some(InstallSource {
+            url: "https://antigravity.google/download",
+            read_on: READ_ON,
+        }),
+        ..agent("agy", "Antigravity CLI")
+    },
+    Tool {
+        install: Some(&["npm", "install", "-g", "cline"]),
+        install_source: Some(InstallSource {
+            url: "https://docs.cline.bot/usage/cli-overview.md",
+            read_on: READ_ON,
+        }),
+        ..agent("cline", "Cline")
+    },
+    Tool {
+        install_line: Some("curl -fsSL https://omp.sh/install | sh"),
+        install_line_windows: Some("irm https://omp.sh/install.ps1 | iex"),
+        install_source: Some(InstallSource {
+            url: "https://github.com/can1357/oh-my-pi",
+            read_on: READ_ON,
+        }),
+        ..agent("omp", "Oh My Pi")
+    },
+    // Node 22.19 or later, from the vendor's page.
+    Tool {
+        install: Some(&["npm", "install", "-g", "mastracode"]),
+        install_source: Some(InstallSource {
+            url: "https://code.mastra.ai/",
+            read_on: READ_ON,
+        }),
+        ..agent("mastracode", "MastraCode")
+    },
     // opencode.ai/docs now shows OpenCode 2 (`@opencode/cli`); this is the 1.x script that
     // opencode.ai/install prints and that was run and proven with Herdr on 2026-11-28.
     Tool {
@@ -244,7 +289,15 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("kimi", "Kimi Code CLI")
     },
-    agent("kiro", "Kiro CLI"),
+    // One script for every platform; its docs list Windows 11 as supported but give no PowerShell line.
+    Tool {
+        install_line: Some("curl -fsSL https://cli.kiro.dev/install | bash"),
+        install_source: Some(InstallSource {
+            url: "https://kiro.dev/docs/getting-started/installation/",
+            read_on: READ_ON,
+        }),
+        ..agent("kiro", "Kiro CLI")
+    },
     // Droid also documents `npm install -g droid`; a package name that short is left out on purpose.
     Tool {
         install_line: Some("curl -fsSL https://app.factory.ai/cli | sh"),
@@ -264,7 +317,16 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("amp", "Amp")
     },
-    agent("grok", "Grok CLI"),
+    // xAI's own name for it is "Grok Build" (docs.x.ai/build); the program is `grok`.
+    Tool {
+        install_line: Some("curl -fsSL https://x.ai/cli/install.sh | bash"),
+        install_line_windows: Some("irm https://x.ai/cli/install.ps1 | iex"),
+        install_source: Some(InstallSource {
+            url: "https://docs.x.ai/build/overview",
+            read_on: READ_ON,
+        }),
+        ..agent("grok", "Grok Build")
+    },
     // Hermes is both an agent kind and an assistant.
     Tool {
         groups: &[Group::Builder, Group::Reviewer, Group::Assistant],
@@ -284,6 +346,12 @@ pub static TOOLS: &[Tool] = &[
         ],
         docs: DOCS_HERMES,
         connects: "its own setup wizard, then a chat app",
+        install_line: Some("curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"),
+        install_line_windows: Some("iex (irm https://hermes-agent.nousresearch.com/install.ps1)"),
+        install_source: Some(InstallSource {
+            url: "https://hermes-agent.nousresearch.com/docs/getting-started/installation",
+            read_on: READ_ON,
+        }),
         verified: Some(Verified {
             with: "hermes --help, hermes status (exit 0 and read-only); `hermes doctor` exits 1 for an optional missing key, so it is not the check",
             version: "0.23.3",
@@ -291,8 +359,25 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("hermes", "Hermes Agent")
     },
-    agent("kilo", "Kilo Code CLI"),
-    agent("qodercli", "Qoder CLI"),
+    Tool {
+        install: Some(&["npm", "install", "-g", "@kilocode/cli"]),
+        install_source: Some(InstallSource {
+            url: "https://kilo.ai/docs/code-with-ai/platforms/cli",
+            read_on: READ_ON,
+        }),
+        ..agent("kilo", "Kilo Code CLI")
+    },
+    // The vendor's script downloads the `qodercli` program and runs its own `install` step, which
+    // decides the names put on PATH; its docs then say to run `qoder`. Herdr's `qodercli` kind
+    // starts `qodercli`. Nobody has shown the installed name matches, and the npm package is
+    // marked "Not Recommended for New Installations", so no command is offered (read 2026-11-28).
+    Tool {
+        no_install_reason: Some(
+            "the vendor's installer decides the program name itself (its docs say `qoder`, Herdr starts `qodercli`): install it from the vendor's page and press r",
+        ),
+        docs: "https://docs.qoder.com/cli/installation",
+        ..agent("qodercli", "Qoder CLI")
+    },
     Tool {
         install: Some(&["npm", "install", "-g", "@qwen-code/qwen-code@latest"]),
         install_source: Some(InstallSource {
@@ -301,9 +386,32 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("qwen", "Qwen Code")
     },
-    agent("letta", "Letta Code"),
-    agent("maki", "Maki"),
-    agent("muse", "Muse Code"),
+    Tool {
+        install: Some(&["npm", "install", "-g", "@letta-ai/letta-code"]),
+        install_source: Some(InstallSource {
+            url: "https://docs.letta.com/platform/cli",
+            read_on: READ_ON,
+        }),
+        ..agent("letta", "Letta Code")
+    },
+    Tool {
+        install_line: Some("curl -fsSL https://maki.sh/install.sh | sh"),
+        install_line_windows: Some("irm https://maki.sh/install.ps1 | iex"),
+        install_source: Some(InstallSource {
+            url: "https://maki.sh/",
+            read_on: READ_ON,
+        }),
+        ..agent("maki", "Maki")
+    },
+    Tool {
+        install_line: Some("curl -fsSL https://dev.meta.ai/install.sh | bash"),
+        install_line_windows: Some("irm https://dev.meta.ai/install.ps1 | iex"),
+        install_source: Some(InstallSource {
+            url: "https://dev.meta.ai/docs/muse-code/",
+            read_on: READ_ON,
+        }),
+        ..agent("muse", "Muse Code")
+    },
     // Decision layer: `rules` is built in; Jev and Laya wait for their backends.
     Tool {
         groups: &[Group::Decision],

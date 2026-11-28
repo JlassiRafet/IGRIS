@@ -115,8 +115,12 @@ pub fn offer(s: &mut State, t: &Tool) -> Effect {
             ));
         }
         Offer::None => {
+            let why = t
+                .no_install_reason
+                .map(|w| format!(" {w}."))
+                .unwrap_or_default();
             s.toast = Some(format!(
-                "{} is not installed. See {}, then press r to scan again.",
+                "{} is not installed.{why} See {}, then press r to scan again.",
                 t.name, t.docs
             ));
         }
@@ -701,6 +705,7 @@ mod tests {
         install_line_windows: None,
         install_source: None,
         install_needs_admin: true,
+        no_install_reason: None,
         check: None,
         methods: &[],
         docs: "",
@@ -728,10 +733,17 @@ mod tests {
     #[test]
     fn a_tool_with_no_install_command_says_where_to_get_it() {
         let mut s = herdr_missing();
-        let t = tool("grok").unwrap();
+        let t = tool("qodercli").unwrap();
         assert_eq!(install_offer(t), Offer::None);
         assert_eq!(offer(&mut s, t), Effect::None);
         assert!(s.toast.as_deref().unwrap().contains(t.docs));
+        assert!(
+            s.toast
+                .as_deref()
+                .unwrap()
+                .contains("decides the program name"),
+            "the toast says why there is no command"
+        );
     }
 
     #[test]

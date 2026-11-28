@@ -740,7 +740,7 @@ pub(crate) mod tests {
         assert_eq!(of("gemini"), ToolStatus::InstalledLoginUnverified);
         assert_eq!(of("claude"), ToolStatus::Ready);
         assert_eq!(of("codex"), ToolStatus::NeedsStep);
-        assert_eq!(of("grok"), ToolStatus::NotInstalled);
+        assert_eq!(of("qodercli"), ToolStatus::NotInstalled);
         assert_eq!(
             ToolStatus::InstalledLoginUnverified.word(),
             "installed · login unverified"
@@ -978,7 +978,7 @@ pub(crate) mod tests {
     #[test]
     fn a_row_that_is_not_installed_or_not_supported_is_refused_with_words() {
         let mut s = app(both(), None);
-        go(&mut s, Group::Builder, "grok");
+        go(&mut s, Group::Builder, "qodercli");
         update(&mut s, Action::Activate);
         assert!(
             s.toast.as_deref().unwrap().contains("not installed"),

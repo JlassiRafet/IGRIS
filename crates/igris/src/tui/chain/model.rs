@@ -682,12 +682,14 @@ impl ChainUi {
                 let t = self.subject.as_deref().and_then(tool)?;
                 match install_offer(t) {
                     Offer::None => Some(format!(
-                        "{} has no install command IGRIS can verify. {} Install it yourself, then press r to re-scan.",
+                        "{} has no install command IGRIS can verify{}{} Install it yourself, then press r to re-scan.",
                         t.name,
+                        t.no_install_reason
+                            .map_or(".".to_string(), |why| format!(": {why}.")),
                         if t.docs.is_empty() {
                             String::new()
                         } else {
-                            format!("See {}.", t.docs)
+                            format!(" See {}.", t.docs)
                         }
                     )),
                     Offer::Copy(cmd) => Some(format!(
@@ -1344,6 +1346,7 @@ mod tests {
         install_line_windows: None,
         install_source: None,
         install_needs_admin: true,
+        no_install_reason: None,
         check: None,
         methods: &[],
         docs: "",
@@ -1374,15 +1377,23 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_verified_command_gets_guidance_not_an_install() {
-        let s = snap(&[("grok", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("qodercli", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut u = started(&s);
-        moved_to(&mut u, &s, "grok");
+        moved_to(&mut u, &s, "qodercli");
         assert_eq!(u.enter(&s), None, "nothing is run");
         assert_eq!(u.step, Step::Install);
-        assert_eq!(u.subject.as_deref(), Some("grok"));
+        assert_eq!(u.subject.as_deref(), Some("qodercli"));
         assert_eq!(labels(&u, &s), ["Choose another agent"]);
         let b = u.blocker(&s).unwrap();
-        assert!(b.contains("press r") && !b.contains("See "), "{b}");
+        assert!(b.contains("press r"), "{b}");
+        assert!(
+            b.contains("decides the program name"),
+            "the box says why there is no command: {b}"
+        );
+        assert!(
+            b.contains("See https://docs.qoder.com/cli/installation"),
+            "{b}"
+        );
     }
 
     #[test]
@@ -1486,13 +1497,13 @@ mod tests {
 
     #[test]
     fn a_failed_install_keeps_the_subject_and_offers_retry_and_another_agent() {
-        let s = snap(&[("grok", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("qodercli", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut u = started(&s);
-        u.builder = Some("grok".into());
+        u.builder = Some("qodercli".into());
         u.reviewer = Some("codex".into());
         u.step = Step::End;
         u.work.insert(
-            "grok".into(),
+            "qodercli".into(),
             Work::InstallFailed {
                 reason: "did not finish".into(),
                 fix: None,
@@ -1501,7 +1512,7 @@ mod tests {
         u.settle(&s);
         assert_eq!(
             (u.step, u.subject.as_deref()),
-            (Step::Connect, Some("grok"))
+            (Step::Connect, Some("qodercli"))
         );
         assert_eq!(
             labels(&u, &s),
@@ -1512,7 +1523,11 @@ mod tests {
 
     /// Claude Code (or any agent) installed and not logged in, the other one ready, both answered.
     fn connecting(kind: &str) -> (Snapshot, ChainUi) {
-        let other = if kind == "grok" { "codex" } else { "grok" };
+        let other = if kind == "qodercli" {
+            "codex"
+        } else {
+            "qodercli"
+        };
         let s = snap(&[(kind, true, LoggedOut), (other, true, LoggedIn)]);
         let mut u = started(&s);
         u.builder = Some(kind.into());
@@ -1659,10 +1674,14 @@ mod tests {
 
     #[test]
     fn a_missing_agent_says_how_to_install_when_nothing_can_be_run() {
-        let s = snap(&[("grok", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("qodercli", false, LoggedIn), ("codex", true, LoggedIn)]);
         let u = started(&s);
-        let c = u.choices(&s).into_iter().find(|c| c.id == "grok").unwrap();
-        assert_eq!(c.cta.as_deref(), Some("How to install Grok CLI"));
+        let c = u
+            .choices(&s)
+            .into_iter()
+            .find(|c| c.id == "qodercli")
+            .unwrap();
+        assert_eq!(c.cta.as_deref(), Some("How to install Qoder CLI"));
         let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
         let c = started(&s)
             .choices(&s)
@@ -1847,19 +1866,19 @@ mod tests {
 
     #[test]
     fn missing_agents_with_a_verified_install_come_before_names_with_none() {
-        // Copilot installs with npm on every platform; Grok has no command. Grok comes first in the
+        // Copilot installs with npm on every platform; Qoder has no command. Qoder comes first in the
         // scan, so only the ranking can put Copilot above it. (OpenCode has a command on Linux and
         // macOS only, which would make this test depend on the platform.)
         let s = snap(&[
-            ("grok", false, Unknown),
-            ("grok", false, Unknown),
+            ("qodercli", false, Unknown),
+            ("qodercli", false, Unknown),
             ("copilot", false, Unknown),
             ("claude", false, Unknown),
         ]);
         let ids: Vec<_> = started(&s).choices(&s).into_iter().map(|c| c.id).collect();
         assert_eq!(
             ids,
-            ["claude", "copilot", "grok"],
+            ["claude", "copilot", "qodercli"],
             "the agents IGRIS can help install lead the short list of missing ones"
         );
     }
@@ -1871,8 +1890,8 @@ mod tests {
         assert_eq!(labels(&u, &s)[0], "Hermes Agent");
         assert_eq!(
             u.choices(&s)[0].cta.as_deref(),
-            Some("How to install Hermes Agent"),
-            "Hermes Agent has no command IGRIS runs, so the row says how"
+            Some("Install Hermes Agent"),
+            "Hermes Agent installs with the vendor's script, which the install question offers to copy"
         );
     }
 
