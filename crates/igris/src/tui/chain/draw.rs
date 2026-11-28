@@ -428,21 +428,22 @@ mod tests {
             .collect()
     }
 
-    fn at_builder(s: &Snapshot) -> ChainUi {
+    /// The first question, the Assistant.
+    fn at_assistant(s: &Snapshot) -> ChainUi {
         let mut u = ChainUi::new();
         u.settle(s);
         u
     }
 
-    fn at_assistant(s: &Snapshot) -> ChainUi {
-        let mut u = at_builder(s);
-        u.enter(s);
+    /// The Builder question: the Assistant question answered with its default.
+    fn at_builder(s: &Snapshot) -> ChainUi {
+        let mut u = at_assistant(s);
         u.enter(s);
         u
     }
 
     #[test]
-    fn the_assistant_question_lists_hermes_openclaw_and_cli_only_with_the_decision_line_above() {
+    fn the_assistant_question_lists_hermes_openclaw_and_cli_only_before_any_decision_line() {
         let s = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)]);
         for (glyphs, w) in [(Glyphs::Unicode, 120), (Glyphs::Ascii, 80)] {
             let text = render(&at_assistant(&s), &s, glyphs, w, 36).join("\n");
@@ -458,8 +459,8 @@ mod tests {
                 "no install group labels on this question: {text}"
             );
             assert!(
-                text.contains("Decision") && text.contains("Rules"),
-                "{text}"
+                !text.contains("Decision"),
+                "the decision line comes after the reviewer, not before: {text}"
             );
             assert!(
                 text.contains("Enter  Use CLI only"),

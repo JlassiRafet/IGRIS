@@ -183,17 +183,24 @@ chain_wait() { # pattern, seconds
   for _ in $(seq 1 $((${2:-10} * 10))); do tmux capture-pane -t "$CH" -p | grep -q -- "$1" && return 0; sleep 0.1; done
   chain_fail "waited for '$1'"
 }
-chain_wait "Builder: which agent" 60
+chain_wait "Assistant: how do your requests" 60
 tmux capture-pane -t "$CH" -p | grep -q "choose" || chain_fail "no hint under the options"
 tmux capture-pane -t "$CH" -p | grep -q "Next:" && chain_fail "the Next banner is back"
 tmux capture-pane -t "$CH" -p | grep -q "Workspace  *Herdr" || chain_fail "Workspace is not one line of history"
-echo "ok  chain: the Builder question, the hint under it, no Next banner, Workspace as history"
+tmux capture-pane -t "$CH" -p | grep -q "Decision" && chain_fail "the Decision line is shown before the agents"
+tmux send-keys -t "$CH" Enter; chain_wait "Builder: which agent" 5
+tmux capture-pane -t "$CH" -p | grep -q "Assistant  *CLI only" || chain_fail "the answered Assistant is not in the history"
+echo "ok  chain: the Assistant question first, the hint under it, no Next banner, Workspace and the answered Assistant as history"
 tmux send-keys -t "$CH" Down Enter; chain_wait "Reviewer: who checks" 5
 tmux capture-pane -t "$CH" -p | grep -q "Builder  " || chain_fail "the answered Builder is not in the history"
 tmux send-keys -t "$CH" Left; chain_wait "Builder: which agent" 5
 tmux send-keys -t "$CH" Enter; chain_wait "Reviewer: who checks" 5
 tmux send-keys -t "$CH" Escape; chain_wait "Builder: which agent" 5
-echo "ok  chain: Enter answers, Left and Esc go back"
+tmux send-keys -t "$CH" Left; chain_wait "Assistant: how do your requests" 5
+tmux send-keys -t "$CH" Left; sleep 0.3
+tmux capture-pane -t "$CH" -p | grep -q "Assistant: how do your requests" || chain_fail "Left on the first question must stay put"
+tmux send-keys -t "$CH" Enter; chain_wait "Builder: which agent" 5
+echo "ok  chain: Enter answers, Left and Esc go back, the first question stays put"
 # The call to action's glint moves in a truecolor terminal while its text stays the same.
 glint() { for _ in $(seq 1 40); do tmux capture-pane -t "$CH" -e -p | grep "Use " | md5sum; sleep 0.1; done | sort -u | wc -l; }
 plain_use() { for _ in 1 2 3 4 5 6; do tmux capture-pane -t "$CH" -p | grep "Use "; sleep 0.4; done | sort -u | wc -l; }
@@ -206,7 +213,7 @@ echo "ok  chain: q quits with exit 0"
 # Ctrl-C quits too, in a real terminal.
 tmux new-session -d -s "$CH" -x 100 -y 30 \
   "env PATH=$FAKES:\$PATH HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
-chain_wait "Builder: which agent" 60
+chain_wait "Assistant: how do your requests" 60
 tmux send-keys -t "$CH" C-c; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
 echo "ok  chain: Ctrl-C quits with exit 0"
@@ -224,7 +231,8 @@ start_chain() { # directory with the fakes, then the rest of PATH (default: the 
     "env PATH=$1${2-:/usr/bin:/bin} HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
 }
 start_chain "$FAKES/a"
-chain_wait "Builder: which agent" 60
+chain_wait "Assistant: how do your requests" 60
+tmux send-keys -t "$CH" Enter; chain_wait "Builder: which agent" 5
 tmux send-keys -t "$CH" Down Enter; chain_wait "Install: Claude Code is not installed" 5
 tmux capture-pane -t "$CH" -p | grep -q "claude.ai/install.sh" || chain_fail "no install line to copy for an agent that installs by script"
 tmux capture-pane -t "$CH" -p | grep -q "Copy the command" || chain_fail "no copy choice for a vendor script"
@@ -245,19 +253,19 @@ esac
 FAKE
 chmod +x "$FAKES/b/claude"
 start_chain "$FAKES/b"
-chain_wait "Builder: which agent" 60
+chain_wait "Assistant: how do your requests" 60
+tmux send-keys -t "$CH" Enter; chain_wait "Builder: which agent" 5
 tmux send-keys -t "$CH" Up Enter; chain_wait "Reviewer: who checks" 5
 tmux send-keys -t "$CH" Enter; chain_wait "Connect: make Claude Code ready" 5
 tmux capture-pane -t "$CH" -p | grep -q "Log in" || chain_fail "the Connect question has no Log in"
 tmux send-keys -t "$CH" Down Down Down; chain_wait "Enter  Check Claude Code" 5
-tmux send-keys -t "$CH" Enter; chain_wait "Assistant: how do your requests" 20
+tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 20
 tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no latency line after the live check"
-tmux capture-pane -t "$CH" -p | grep -q "Decision" || chain_fail "no Decision line before the Assistant question"
-tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 5
+tmux capture-pane -t "$CH" -p | grep -q "Decision" || chain_fail "no Decision line after the reviewer"
 tmux capture-pane -t "$CH" -p | grep -q "CLI only" || chain_fail "the Assistant answer is not in the history"
 tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
-echo "ok  chain: Connect offers the login and a live check, and a passed check reaches the Assistant question and the end"
+echo "ok  chain: Connect offers the login and a live check, and a passed check reaches the end"
 
 # C: Herdr is not on PATH: its install is the one a runnable catalog command exists for. A fake `sh`
 #    that only sleeps stands in for the installer (nothing is downloaded), so the install shows as
