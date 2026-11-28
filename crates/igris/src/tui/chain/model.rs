@@ -1843,17 +1843,19 @@ mod tests {
 
     #[test]
     fn missing_agents_with_a_verified_install_come_before_names_with_none() {
+        // Copilot installs with npm on every platform; Kimi has no command. Kimi comes first in the
+        // scan, so only the ranking can put Copilot above it. (OpenCode has a command on Linux and
+        // macOS only, which would make this test depend on the platform.)
         let s = snap(&[
             ("kimi", false, Unknown),
+            ("grok", false, Unknown),
             ("copilot", false, Unknown),
             ("claude", false, Unknown),
-            ("grok", false, Unknown),
-            ("opencode", false, Unknown),
         ]);
         let ids: Vec<_> = started(&s).choices(&s).into_iter().map(|c| c.id).collect();
         assert_eq!(
             ids,
-            ["claude", "copilot", "opencode"],
+            ["claude", "copilot", "kimi"],
             "the agents IGRIS can help install lead the short list of missing ones"
         );
     }
