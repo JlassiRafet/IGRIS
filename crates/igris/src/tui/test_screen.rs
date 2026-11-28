@@ -94,7 +94,7 @@ pub fn summary_lines(s: &State) -> Vec<String> {
     );
     let assistant = match s.tools.assistant {
         AssistantChoice::CliOnly => {
-            "Assistant: CLI only. You start tasks from the terminal; there is no chat app."
+            "Assistant: Terminal only. You start tasks from the terminal; there is no chat app."
                 .to_string()
         }
         AssistantChoice::Tool(id) => format!(
@@ -409,7 +409,7 @@ mod tests {
         let (text, _) = render(&green());
         assert!(
             text.contains(
-                "Assistant: CLI only. You start tasks from the terminal; there is no chat app."
+                "Assistant: Terminal only. You start tasks from the terminal; there is no chat app."
             ),
             "{text}"
         );
@@ -423,7 +423,11 @@ mod tests {
     fn the_summary_and_the_steps_fit_the_smallest_panel() {
         // The smallest window (80x24) leaves a panel about 15 rows high.
         let (text, _) = render_h(&green(), 15);
-        for want in ["Assistant: CLI only", "igris continue <id>", "Chat later:"] {
+        for want in [
+            "Assistant: Terminal only",
+            "igris continue <id>",
+            "Chat later:",
+        ] {
             assert!(text.contains(want), "{want}:\n{text}");
         }
         assert!(

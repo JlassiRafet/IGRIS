@@ -158,11 +158,14 @@ impl ChainUi {
             self.builder.clone(),
             self.reviewer.clone(),
         ];
-        match ids
-            .into_iter()
-            .flatten()
-            .find(|k| self.needs_attention(snap, k))
-        {
+        let assistant = self.assistant.as_deref();
+        match ids.into_iter().flatten().find(|k| {
+            if Some(k.as_str()) == assistant {
+                self.assistant_needs_attention(snap, k)
+            } else {
+                self.needs_attention(snap, k)
+            }
+        }) {
             Some(k) => {
                 self.step = Step::Connect;
                 self.subject = Some(k);
@@ -171,6 +174,17 @@ impl ChainUi {
                 self.step = Step::End;
                 self.subject = None;
             }
+        }
+    }
+
+    /// The chosen chat assistant. Detection never reads Hermes's login (it is always unknown), so
+    /// the assistant is ready when it is found and has a model provider, the same test as its row.
+    /// Running, failed and passed work counts as for an agent.
+    fn assistant_needs_attention(&self, snap: &Snapshot, kind: &str) -> bool {
+        match self.work.get(kind) {
+            Some(Work::Passed { .. }) => false,
+            Some(_) => true,
+            None => !(snap.hermes.found && snap.hermes.provider.is_some()),
         }
     }
 
@@ -284,9 +298,11 @@ impl ChainUi {
             .collect()
     }
 
-    /// Hermes (with how it is set up), OpenClaw (not selectable yet) and "CLI only".
+    /// The chat assistants first (Hermes Agent with how it is set up, OpenClaw not supported yet),
+    /// then the answer without one, which stays the last row so the chat assistants are seen first.
     fn assistant_choices(&self, snap: &Snapshot) -> Vec<Choice> {
         let hermes = tool("hermes");
+        let hermes_name = name("hermes");
         let found = snap.hermes.found;
         let (note, mark) = match (found, snap.hermes.provider.as_deref()) {
             (false, _) => ("not installed".to_string(), Mark::Dim),
@@ -301,33 +317,35 @@ impl ChainUi {
             }
         };
         let cta = (!found).then(|| match hermes.map(install_offer) {
-            Some(Offer::Run(_) | Offer::Copy(_) | Offer::Script(_)) => "Install Hermes".to_string(),
-            _ => "How to install Hermes".to_string(),
+            Some(Offer::Run(_) | Offer::Copy(_) | Offer::Script(_)) => {
+                format!("Install {hermes_name}")
+            }
+            _ => format!("How to install {hermes_name}"),
         });
         vec![
             Choice {
                 id: "hermes".into(),
-                label: "Hermes".into(),
+                label: hermes_name,
                 note,
                 mark,
                 warn: None,
                 cta,
             },
             Choice {
-                id: "cli".into(),
-                label: "CLI only".into(),
-                note: "no chat app: you start tasks with igris run".into(),
-                mark: Mark::Ready,
-                warn: None,
-                cta: Some("Use CLI only".into()),
-            },
-            Choice {
                 id: "openclaw".into(),
-                label: "OpenClaw".into(),
-                note: "not selectable yet".into(),
+                label: name("openclaw"),
+                note: "not supported yet".into(),
                 mark: Mark::Dim,
                 warn: None,
                 cta: None,
+            },
+            Choice {
+                id: "cli".into(),
+                label: TERMINAL_ONLY.into(),
+                note: "no chat app: you start tasks with igris run".into(),
+                mark: Mark::Ready,
+                warn: None,
+                cta: Some("Use the terminal only".into()),
             },
         ]
     }
@@ -571,7 +589,7 @@ impl ChainUi {
         match self.assistant.as_deref() {
             Some("cli") => h.push((
                 "Assistant".to_string(),
-                "CLI only".to_string(),
+                TERMINAL_ONLY.to_string(),
                 "no chat app".to_string(),
             )),
             Some(k) => h.push(("Assistant".to_string(), name(k), state_of(k))),
@@ -798,17 +816,34 @@ fn install_line(id: &str) -> String {
 /// the install step, as "More...").
 const MISSING_LISTED: usize = 3;
 
+/// The assistant answer for a user who starts tasks themselves: no chat app.
+const TERMINAL_ONLY: &str = "Terminal only";
+
 /// Installed agents first, then up to three missing ones; the recommended kinds lead each group
 /// (Claude Code, Codex, Gemini), the others keep the scan's order.
 fn ordered(snap: &Snapshot) -> Vec<&Agent> {
+    // Installed agents first and the one most likely to work at the top: ready, then login not
+    // verified, then needs a login. Inside each the recommended three lead, then the agents IGRIS
+    // can help install, then the rest in catalog order. Missing agents keep only the last two keys.
     let rank = |a: &Agent| match a.kind.as_str() {
         "claude" => 0,
         "codex" => 1,
         "gemini" => 2,
-        _ => 3,
+        k if tool(k).is_some_and(|t| install_offer(t) != Offer::None) => 3,
+        _ => 4,
+    };
+    let state = |a: &Agent| {
+        if !a.found {
+            return 0;
+        }
+        match a.login {
+            Login::LoggedIn => 0,
+            Login::Unknown => 1,
+            Login::LoggedOut => 2,
+        }
     };
     let mut v: Vec<&Agent> = snap.agents.iter().collect();
-    v.sort_by_key(|a| (!a.found, rank(a)));
+    v.sort_by_key(|a| (!a.found, state(a), rank(a)));
     let installed = v.iter().filter(|a| a.found).count();
     v.truncate(installed + MISSING_LISTED);
     v
@@ -889,7 +924,11 @@ mod tests {
         let s = ready();
         let u = at_assistant(&s);
         assert_eq!(u.step, Step::Assistant);
-        assert_eq!(labels(&u, &s), ["Hermes", "CLI only", "OpenClaw"]);
+        assert_eq!(
+            labels(&u, &s),
+            ["Hermes Agent", "OpenClaw", "Terminal only"],
+            "the chat assistants lead; answering without one is the last row"
+        );
         let h = u.history(&s);
         assert_eq!(h.len(), 1, "only the workspace is answered: {h:?}");
     }
@@ -929,7 +968,10 @@ mod tests {
         );
         let h = u.history(&s);
         let a = h.iter().find(|(q, _, _)| q == "Assistant").unwrap();
-        assert_eq!((a.1.as_str(), a.2.as_str()), ("CLI only", "no chat app"));
+        assert_eq!(
+            (a.1.as_str(), a.2.as_str()),
+            ("Terminal only", "no chat app")
+        );
     }
 
     #[test]
@@ -952,6 +994,42 @@ mod tests {
         );
         finish_agents(&mut u, &s);
         assert_eq!(u.step, Step::End, "a ready Hermes needs nothing more");
+    }
+
+    #[test]
+    fn a_configured_hermes_is_ready_when_its_login_cannot_be_read() {
+        // Production detection never reads Hermes's login: it is always `Unknown`.
+        let s = hermes_machine(Some("anthropic"), Login::Unknown);
+        let mut u = at_assistant(&s);
+        let d = u.default_index(&s).unwrap();
+        assert_eq!(u.choices(&s)[d].id, "hermes");
+        u.enter(&s);
+        finish_agents(&mut u, &s);
+        assert_eq!(
+            (u.step, u.subject.as_deref()),
+            (Step::End, None),
+            "a Hermes the row marks ready must not open Connect"
+        );
+    }
+
+    #[test]
+    fn a_failed_check_of_a_configured_hermes_still_opens_connect() {
+        let s = hermes_machine(Some("anthropic"), Login::Unknown);
+        let mut u = at_assistant(&s);
+        u.enter(&s);
+        u.work.insert(
+            "hermes".into(),
+            Work::CheckFailed {
+                reason: "no reply".into(),
+                fix: None,
+            },
+        );
+        finish_agents(&mut u, &s);
+        assert_eq!(
+            (u.step, u.subject.as_deref()),
+            (Step::Connect, Some("hermes")),
+            "failed work is kept whatever the provider says"
+        );
     }
 
     #[test]
@@ -1026,7 +1104,7 @@ mod tests {
             .position(|c| c.id == "openclaw")
             .unwrap();
         assert_eq!(u.choices(&s)[o].mark, Mark::Dim);
-        assert_eq!(u.choices(&s)[o].note, "not selectable yet");
+        assert_eq!(u.choices(&s)[o].note, "not supported yet");
         u.cursor = o;
         assert_eq!(u.enter(&s), None);
         assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
@@ -1580,7 +1658,7 @@ mod tests {
         let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
         let u = started(&s);
         let c = u.choices(&s).into_iter().find(|c| c.id == "kimi").unwrap();
-        assert_eq!(c.cta.as_deref(), Some("How to install Kimi"));
+        assert_eq!(c.cta.as_deref(), Some("How to install Kimi Code CLI"));
         let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
         let c = started(&s)
             .choices(&s)
@@ -1745,6 +1823,51 @@ mod tests {
         ]);
         let ids: Vec<_> = started(&s).choices(&s).into_iter().map(|c| c.id).collect();
         assert_eq!(ids, ["claude", "codex", "gemini"]);
+    }
+
+    #[test]
+    fn installed_agents_are_listed_ready_first_then_unverified_then_logged_out() {
+        let s = snap(&[
+            ("claude", true, LoggedOut),
+            ("pi", true, Unknown),
+            ("amp", true, LoggedIn),
+            ("codex", true, LoggedOut),
+        ]);
+        let ids: Vec<_> = started(&s).choices(&s).into_iter().map(|c| c.id).collect();
+        assert_eq!(
+            ids,
+            ["amp", "pi", "claude", "codex"],
+            "a ready agent is never below one that still needs a step"
+        );
+    }
+
+    #[test]
+    fn missing_agents_with_a_verified_install_come_before_names_with_none() {
+        let s = snap(&[
+            ("kimi", false, Unknown),
+            ("copilot", false, Unknown),
+            ("claude", false, Unknown),
+            ("grok", false, Unknown),
+            ("opencode", false, Unknown),
+        ]);
+        let ids: Vec<_> = started(&s).choices(&s).into_iter().map(|c| c.id).collect();
+        assert_eq!(
+            ids,
+            ["claude", "copilot", "opencode"],
+            "the agents IGRIS can help install lead the short list of missing ones"
+        );
+    }
+
+    #[test]
+    fn the_hermes_row_uses_the_vendors_product_name() {
+        let s = ready();
+        let u = at_assistant(&s);
+        assert_eq!(labels(&u, &s)[0], "Hermes Agent");
+        assert_eq!(
+            u.choices(&s)[0].cta.as_deref(),
+            Some("How to install Hermes Agent"),
+            "Hermes Agent has no command IGRIS runs, so the row says how"
+        );
     }
 
     #[test]

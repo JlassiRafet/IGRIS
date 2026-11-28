@@ -746,7 +746,8 @@ fn yes_presses_enter_for_codex_and_the_sentence_names_the_repository_root() {
     let codex = fixture("codex-trust-root.txt");
     let r = reviewer_blocked(&w, &codex);
     assert!(
-        r.next.contains("Codex asks to trust the repository root"),
+        r.next
+            .contains("Codex CLI asks to trust the repository root"),
         "{}",
         r.next
     );

@@ -244,7 +244,7 @@ fn hint(s: &State) -> (String, Role) {
             Role::Dim,
         ),
         Group::Assistant => (
-            "Takes your requests from chat and hands them to IGRIS. CLI only is an answer too."
+            "Takes your requests from chat and hands them to IGRIS. Terminal only is an answer too."
                 .into(),
             Role::Dim,
         ),

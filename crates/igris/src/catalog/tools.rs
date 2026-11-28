@@ -180,7 +180,7 @@ pub static TOOLS: &[Tool] = &[
             url: "https://github.com/openai/codex",
             read_on: READ_ON,
         }),
-        ..agent("codex", "Codex")
+        ..agent("codex", "Codex CLI")
     },
     Tool {
         install: Some(&["npm", "install", "-g", "@google/gemini-cli"]),
@@ -192,12 +192,12 @@ pub static TOOLS: &[Tool] = &[
     },
     // No install yet: Cursor's installer makes `agent` and `cursor-agent`, but detection and
     // Herdr's `cursor` kind look for `cursor`, so a finished install would not be found.
-    agent("cursor", "Cursor"),
-    agent("devin", "Devin"),
-    agent("agy", "agy"),
+    agent("cursor", "Cursor CLI"),
+    agent("devin", "Devin CLI"),
+    agent("agy", "Antigravity CLI"),
     agent("cline", "Cline"),
-    agent("omp", "omp"),
-    agent("mastracode", "mastracode"),
+    agent("omp", "Oh My Pi"),
+    agent("mastracode", "MastraCode"),
     // opencode.ai/docs now shows OpenCode 2 (`@opencode/cli`); this is the 1.x script that
     // opencode.ai/install prints and that was run and proven with Herdr on 2026-11-28.
     Tool {
@@ -214,13 +214,13 @@ pub static TOOLS: &[Tool] = &[
             url: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
             read_on: READ_ON,
         }),
-        ..agent("copilot", "Copilot")
+        ..agent("copilot", "GitHub Copilot CLI")
     },
-    agent("kimi", "Kimi"),
-    agent("kiro", "Kiro"),
-    agent("droid", "droid"),
+    agent("kimi", "Kimi Code CLI"),
+    agent("kiro", "Kiro CLI"),
+    agent("droid", "Droid"),
     agent("amp", "Amp"),
-    agent("grok", "Grok"),
+    agent("grok", "Grok CLI"),
     // Hermes is both an agent kind and an assistant.
     Tool {
         groups: &[Group::Builder, Group::Reviewer, Group::Assistant],
@@ -245,14 +245,14 @@ pub static TOOLS: &[Tool] = &[
             version: "0.23.3",
             date: DATE,
         }),
-        ..agent("hermes", "Hermes")
+        ..agent("hermes", "Hermes Agent")
     },
-    agent("kilo", "kilo"),
-    agent("qodercli", "qodercli"),
-    agent("qwen", "Qwen"),
-    agent("letta", "Letta"),
-    agent("maki", "maki"),
-    agent("muse", "muse"),
+    agent("kilo", "Kilo Code CLI"),
+    agent("qodercli", "Qoder CLI"),
+    agent("qwen", "Qwen Code"),
+    agent("letta", "Letta Code"),
+    agent("maki", "Maki"),
+    agent("muse", "Muse Code"),
     // Decision layer: `rules` is built in; Jev and Laya wait for their backends.
     Tool {
         groups: &[Group::Decision],

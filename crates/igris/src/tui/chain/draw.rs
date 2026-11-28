@@ -69,8 +69,9 @@ const FIXED_ROWS: usize = 3;
 const BOX_FRAME: usize = 2;
 /// Columns of a box that are not text: the two borders and one column of padding on each side.
 const BOX_SIDES: u16 = 4;
-/// The column where the status words start, in the history and in the option rows alike.
-const NOTE_COL: usize = 26;
+/// The column where the status words start, in the history and in the option rows alike. It leaves
+/// room for the longest agent name ("GitHub Copilot CLI", 18 columns) in the history.
+const NOTE_COL: usize = 31;
 /// Columns before an option's label: the tree line, the bar and the choice mark.
 fn option_prefix(m: &Marks) -> usize {
     let w = |s: &str| unicode_width::UnicodeWidthStr::width(s);
@@ -220,10 +221,7 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
         ),
         Step::Builder => ("Builder", ": which agent writes the code?".to_string()),
         Step::Reviewer => ("Reviewer", ": who checks the builder's work?".to_string()),
-        Step::Assistant => (
-            "Assistant",
-            ": how do your requests reach IGRIS?".to_string(),
-        ),
+        Step::Assistant => ("Assistant", ": how do you send tasks to IGRIS?".to_string()),
         Step::Install => ("Install", format!(": {who} is not installed")),
         Step::Connect => (
             "Connect",
@@ -308,7 +306,7 @@ fn action_row(
     if options.len() > 1 {
         spans.extend(key(m.choose, "choose"));
     }
-    if !matches!(ui.step, Step::Workspace | Step::Builder) {
+    if !matches!(ui.step, Step::Workspace | Step::Assistant) {
         spans.extend(key(m.back, "back"));
     }
     spans.extend(key("r", "re-scan"));
@@ -443,15 +441,20 @@ mod tests {
     }
 
     #[test]
-    fn the_assistant_question_lists_hermes_openclaw_and_cli_only_before_any_decision_line() {
+    fn the_assistant_question_lists_the_chat_assistants_first_and_terminal_only_last() {
         let s = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)]);
         for (glyphs, w) in [(Glyphs::Unicode, 120), (Glyphs::Ascii, 80)] {
             let text = render(&at_assistant(&s), &s, glyphs, w, 36).join("\n");
             assert!(
-                text.contains("Assistant: how do your requests reach IGRIS?"),
+                text.contains("Assistant: how do you send tasks to IGRIS?"),
                 "{text}"
             );
-            for row in ["Hermes", "OpenClaw", "CLI only", "not selectable yet"] {
+            for row in [
+                "Hermes Agent",
+                "OpenClaw",
+                "Terminal only",
+                "not supported yet",
+            ] {
                 assert!(text.contains(row), "{row}: {text}");
             }
             assert!(
@@ -463,8 +466,25 @@ mod tests {
                 "the decision line comes after the reviewer, not before: {text}"
             );
             assert!(
-                text.contains("Enter  Use CLI only"),
-                "default is CLI only: {text}"
+                text.contains("Enter  Use the terminal only"),
+                "default is Terminal only: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_back_hint_is_shown_where_back_goes_somewhere() {
+        let s = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)]);
+        for (glyphs, w) in [(Glyphs::Unicode, 120), (Glyphs::Ascii, 80)] {
+            let first = render(&at_assistant(&s), &s, glyphs, w, 36).join("\n");
+            assert!(
+                !first.contains("back"),
+                "Back does nothing on the first question: {first}"
+            );
+            let second = render(&at_builder(&s), &s, glyphs, w, 36).join("\n");
+            assert!(
+                second.contains("back"),
+                "Back returns to the Assistant from the Builder: {second}"
             );
         }
     }
@@ -675,6 +695,53 @@ mod tests {
             let hist = rows.iter().find(|r| r.contains("Workspace")).unwrap();
             let opt = rows.iter().find(|r| r.contains("Claude Code")).unwrap();
             assert_eq!(col("ready", hist), col(&note, opt), "{glyphs:?}: {rows:#?}");
+        }
+    }
+
+    #[test]
+    fn the_longest_agent_name_keeps_history_and_option_notes_in_one_column() {
+        let s = snap(&[("copilot", true, LoggedIn), ("codex", true, LoggedIn)]);
+        let mut u = at_builder(&s);
+        u.cursor = u
+            .choices(&s)
+            .iter()
+            .position(|c| c.id == "copilot")
+            .unwrap();
+        u.enter(&s);
+        for glyphs in [Glyphs::Unicode, Glyphs::Ascii] {
+            let rows = render(&u, &s, glyphs, 80, 36);
+            let col = |needle: &str, row: &str| {
+                let b = row
+                    .find(needle)
+                    .unwrap_or_else(|| panic!("{needle} in {row}"));
+                row[..b].chars().count()
+            };
+            let hist = rows
+                .iter()
+                .find(|r| r.contains("GitHub Copilot CLI"))
+                .unwrap();
+            let opt = rows.iter().find(|r| r.contains("Codex CLI")).unwrap();
+            assert_eq!(
+                col("ready", hist),
+                col("ready", opt),
+                "{glyphs:?}: {rows:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_agent_name_fits_before_the_note_column() {
+        for g in [
+            crate::catalog::Group::Builder,
+            crate::catalog::Group::Reviewer,
+        ] {
+            for t in crate::catalog::tools_in(g) {
+                assert!(
+                    t.name.chars().count() <= 18,
+                    "{} is wider than the history column leaves room for",
+                    t.name
+                );
+            }
         }
     }
 
@@ -937,7 +1004,10 @@ mod tests {
         u.cursor = u.choices(&s).iter().position(|c| c.id == "kimi").unwrap();
         u.enter(&s);
         let text = render(&u, &s, Glyphs::Unicode, 140, 36).join("\n");
-        assert!(text.contains("Install: Kimi is not installed"), "{text}");
+        assert!(
+            text.contains("Install: Kimi Code CLI is not installed"),
+            "{text}"
+        );
         assert!(text.contains('╭'), "{text}");
         assert!(text.contains("Enter  Choose another agent"), "{text}");
     }
