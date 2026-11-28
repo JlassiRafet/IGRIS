@@ -504,25 +504,42 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
                     apply::apply(&change).map_err(|e| format!("{}: {e}", change.path.display()));
                 state.finish_apply(result);
             }
-            Some(Effect::Copy(text)) => {
+            Some(Effect::Copy(text, then)) => {
                 use std::io::Write;
                 let mut out = std::io::stdout();
                 let _ = out
                     .write_all(fix::osc52(&text).as_bytes())
                     .and_then(|_| out.flush());
                 // Not every terminal allows OSC 52, so the command is also in words.
-                state.toast = Some(format!(
-                    "Copied: {text}  (if your terminal blocks copying, run it yourself)"
-                ));
+                state.toast = Some(copied_toast(&text, then));
             }
             _ => {}
         }
     }
 }
 
+/// The toast after a copy. The command stays in words because not every terminal allows OSC 52;
+/// `then` is what the user does next (for an install: run it, then rescan).
+fn copied_toast(text: &str, then: Option<&str>) -> String {
+    let next = then.map(|t| format!(", {t}")).unwrap_or_default();
+    format!("Copied: {text}  (if your terminal blocks copying, run it yourself{next})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_copy_toast_keeps_the_command_and_the_next_step() {
+        assert_eq!(
+            copied_toast("npm i x", Some("then press r to re-scan")),
+            "Copied: npm i x  (if your terminal blocks copying, run it yourself, then press r to re-scan)"
+        );
+        assert_eq!(
+            copied_toast("npm i x", None),
+            "Copied: npm i x  (if your terminal blocks copying, run it yourself)"
+        );
+    }
     use ratatui::backend::TestBackend;
 
     #[test]

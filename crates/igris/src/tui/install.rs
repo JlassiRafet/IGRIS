@@ -37,6 +37,9 @@ pub enum Offer {
     None,
 }
 
+/// What to do after copying an install command: the user runs it, then rescans.
+pub const THEN_RESCAN: &str = "then press r to re-scan";
+
 pub fn install_offer(t: &Tool) -> Offer {
     install_offer_for(t, cfg!(windows))
 }
@@ -96,14 +99,14 @@ pub fn offer(s: &mut State, t: &Tool) -> Effect {
                 "{} needs administrator rights: run this yourself, then press r.",
                 t.name
             ));
-            return Effect::Copy(cmd);
+            return Effect::Copy(cmd, Some(THEN_RESCAN));
         }
         Offer::Script(line) => {
             s.toast = Some(format!(
                 "{} installs with a script: run this yourself, then press r.",
                 t.name
             ));
-            return Effect::Copy(line);
+            return Effect::Copy(line, Some(THEN_RESCAN));
         }
         Offer::None if t.docs.is_empty() => {
             s.toast = Some(format!(
@@ -586,7 +589,10 @@ mod tests {
         }
         let mut s = herdr_missing();
         match offer(&mut s, t) {
-            Effect::Copy(c) => assert_eq!(c, script_line(t, cfg!(windows)).unwrap()),
+            Effect::Copy(c, then) => {
+                assert_eq!(c, script_line(t, cfg!(windows)).unwrap());
+                assert_eq!(then, Some(THEN_RESCAN), "the toast keeps the next step");
+            }
             _ => panic!("expected a copy"),
         }
         assert!(s.toast.unwrap().contains("script"));
@@ -712,7 +718,7 @@ mod tests {
         let mut s = herdr_missing();
         assert_eq!(
             offer(&mut s, &ADMIN),
-            Effect::Copy("apt-get install 'fake admin'".into())
+            Effect::Copy("apt-get install 'fake admin'".into(), Some(THEN_RESCAN))
         );
         assert_eq!(s.overlay, None, "no dialog, no job: the user runs it");
         assert!(s.toast.as_deref().unwrap().contains("administrator"));
