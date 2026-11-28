@@ -96,11 +96,11 @@ pub(crate) fn checks(repo: &Path, config: Option<&Path>) -> Vec<Check> {
                 "not checked: the config is not valid",
                 "fix the config first",
             ),
-            Ok(k) => match which(&k) {
+            Ok(k) => match which(igris_core::config::executable(&k)) {
                 Some(p) => ok(id, format!("{k} at {}", p.display())),
                 None => fail(
                     id,
-                    format!("'{k}' is not on PATH"),
+                    format!("'{}' is not on PATH", igris_core::config::executable(&k)),
                     format!("install {k} and log in with your subscription or key."),
                 ),
             },

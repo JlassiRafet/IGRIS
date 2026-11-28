@@ -88,7 +88,7 @@ pub fn agents(host: &dyn Host) -> Vec<Agent> {
     KINDS
         .iter()
         .map(|kind| {
-            let found = host.which(kind).is_some();
+            let found = host.which(igris_core::config::executable(kind)).is_some();
             let (login, method, how) = match (*kind, found) {
                 (_, false) => (Login::Unknown, None, "not on PATH"),
                 ("claude", _) => {

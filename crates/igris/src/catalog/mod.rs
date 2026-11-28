@@ -210,13 +210,28 @@ mod tests {
         };
         assert_eq!(
             ids(|t| t.install.is_some()),
-            ["codex", "copilot", "gemini", "herdr"]
+            ["codex", "copilot", "gemini", "herdr", "kimi", "qwen"]
         );
-        assert_eq!(ids(|t| t.install_line.is_some()), ["claude", "opencode"]);
-        assert_eq!(ids(|t| t.install_line_windows.is_some()), ["claude"]);
-        assert!(
-            tool("cursor").unwrap().install_source.is_none(),
-            "Cursor's installer makes `agent`, not the `cursor` that detection looks for"
+        assert_eq!(
+            ids(|t| t.install_line.is_some()),
+            ["amp", "claude", "cursor", "devin", "droid", "opencode"]
+        );
+        assert_eq!(
+            ids(|t| t.install_line_windows.is_some()),
+            ["claude", "cursor", "devin", "droid"],
+            "Amp documents Windows through WSL only, so it has no native Windows line"
+        );
+        assert_eq!(
+            tool("kimi").unwrap().install,
+            Some(&["npm", "install", "-g", "@moonshot-ai/kimi-code"][..])
+        );
+        assert_eq!(
+            tool("qwen").unwrap().install,
+            Some(&["npm", "install", "-g", "@qwen-code/qwen-code@latest"][..])
+        );
+        assert_eq!(
+            tool("cursor").unwrap().install_line,
+            Some("curl https://cursor.com/install -fsS | bash")
         );
         assert_eq!(
             tool("codex").unwrap().install,

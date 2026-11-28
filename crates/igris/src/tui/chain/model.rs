@@ -1374,12 +1374,12 @@ mod tests {
 
     #[test]
     fn an_agent_without_a_verified_command_gets_guidance_not_an_install() {
-        let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("grok", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut u = started(&s);
-        moved_to(&mut u, &s, "kimi");
+        moved_to(&mut u, &s, "grok");
         assert_eq!(u.enter(&s), None, "nothing is run");
         assert_eq!(u.step, Step::Install);
-        assert_eq!(u.subject.as_deref(), Some("kimi"));
+        assert_eq!(u.subject.as_deref(), Some("grok"));
         assert_eq!(labels(&u, &s), ["Choose another agent"]);
         let b = u.blocker(&s).unwrap();
         assert!(b.contains("press r") && !b.contains("See "), "{b}");
@@ -1486,13 +1486,13 @@ mod tests {
 
     #[test]
     fn a_failed_install_keeps_the_subject_and_offers_retry_and_another_agent() {
-        let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("grok", false, LoggedIn), ("codex", true, LoggedIn)]);
         let mut u = started(&s);
-        u.builder = Some("kimi".into());
+        u.builder = Some("grok".into());
         u.reviewer = Some("codex".into());
         u.step = Step::End;
         u.work.insert(
-            "kimi".into(),
+            "grok".into(),
             Work::InstallFailed {
                 reason: "did not finish".into(),
                 fix: None,
@@ -1501,7 +1501,7 @@ mod tests {
         u.settle(&s);
         assert_eq!(
             (u.step, u.subject.as_deref()),
-            (Step::Connect, Some("kimi"))
+            (Step::Connect, Some("grok"))
         );
         assert_eq!(
             labels(&u, &s),
@@ -1512,7 +1512,7 @@ mod tests {
 
     /// Claude Code (or any agent) installed and not logged in, the other one ready, both answered.
     fn connecting(kind: &str) -> (Snapshot, ChainUi) {
-        let other = if kind == "kimi" { "codex" } else { "kimi" };
+        let other = if kind == "grok" { "codex" } else { "grok" };
         let s = snap(&[(kind, true, LoggedOut), (other, true, LoggedIn)]);
         let mut u = started(&s);
         u.builder = Some(kind.into());
@@ -1659,10 +1659,10 @@ mod tests {
 
     #[test]
     fn a_missing_agent_says_how_to_install_when_nothing_can_be_run() {
-        let s = snap(&[("kimi", false, LoggedIn), ("codex", true, LoggedIn)]);
+        let s = snap(&[("grok", false, LoggedIn), ("codex", true, LoggedIn)]);
         let u = started(&s);
-        let c = u.choices(&s).into_iter().find(|c| c.id == "kimi").unwrap();
-        assert_eq!(c.cta.as_deref(), Some("How to install Kimi Code CLI"));
+        let c = u.choices(&s).into_iter().find(|c| c.id == "grok").unwrap();
+        assert_eq!(c.cta.as_deref(), Some("How to install Grok CLI"));
         let s = snap(&[("claude", false, LoggedIn), ("codex", true, LoggedIn)]);
         let c = started(&s)
             .choices(&s)
@@ -1847,11 +1847,11 @@ mod tests {
 
     #[test]
     fn missing_agents_with_a_verified_install_come_before_names_with_none() {
-        // Copilot installs with npm on every platform; Kimi has no command. Kimi comes first in the
+        // Copilot installs with npm on every platform; Grok has no command. Grok comes first in the
         // scan, so only the ranking can put Copilot above it. (OpenCode has a command on Linux and
         // macOS only, which would make this test depend on the platform.)
         let s = snap(&[
-            ("kimi", false, Unknown),
+            ("grok", false, Unknown),
             ("grok", false, Unknown),
             ("copilot", false, Unknown),
             ("claude", false, Unknown),
@@ -1859,7 +1859,7 @@ mod tests {
         let ids: Vec<_> = started(&s).choices(&s).into_iter().map(|c| c.id).collect();
         assert_eq!(
             ids,
-            ["claude", "copilot", "kimi"],
+            ["claude", "copilot", "grok"],
             "the agents IGRIS can help install lead the short list of missing ones"
         );
     }
