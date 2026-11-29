@@ -423,7 +423,14 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
                     None => None,
                 }
             }
-            Event::Mouse(_) | Event::Paste(_) if state.chain.is_some() => None,
+            // A paste goes into the chain's open text field; nothing else in the chain takes one.
+            Event::Paste(text) if state.chain.is_some() => {
+                if let Some(c) = state.chain.as_mut() {
+                    c.paste(&text);
+                }
+                None
+            }
+            Event::Mouse(_) if state.chain.is_some() => None,
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 let ctx = context(&state);
                 let typed = key_to_action(ctx, k);

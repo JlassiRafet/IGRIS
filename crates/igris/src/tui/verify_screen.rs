@@ -43,6 +43,25 @@ pub fn chosen(s: &State) -> Vec<Chosen> {
     let (Some(_), Some(form)) = (&s.snapshot, &s.pipeline.form) else {
         return vec![];
     };
+    let label = |sel: &super::form::Select| sel.current().map(|i| i.label.clone());
+    let assistant = match s.tools.assistant {
+        AssistantChoice::Tool(id) => Some(id),
+        _ => None,
+    };
+    chosen_of(
+        label(&form.builder).as_deref(),
+        label(&form.reviewer).as_deref(),
+        assistant,
+    )
+}
+
+/// The same list from the three answers themselves: the guided chain asks them before any form
+/// holds them. An id that is not a catalog tool is left out.
+pub fn chosen_of(
+    builder: Option<&str>,
+    reviewer: Option<&str>,
+    assistant: Option<&str>,
+) -> Vec<Chosen> {
     let mut v: Vec<Chosen> = vec![];
     let mut add = |id: &'static str, role: &'static str, required: bool| match v
         .iter_mut()
@@ -59,18 +78,18 @@ pub fn chosen(s: &State) -> Vec<Chosen> {
         }),
     };
     add("herdr", "Workspace", true);
-    for (sel, role) in [(&form.builder, "Builder"), (&form.reviewer, "Reviewer")] {
-        if let Some(t) = sel.current().and_then(|i| tool(&i.label)) {
+    for (id, role) in [(builder, "Builder"), (reviewer, "Reviewer")] {
+        if let Some(t) = id.and_then(tool) {
             add(t.id, role, true);
         }
     }
-    if let AssistantChoice::Tool(id) = s.tools.assistant {
-        add(id, "Assistant", false);
+    if let Some(t) = assistant.and_then(tool) {
+        add(t.id, "Assistant", false);
     }
     v
 }
 
-fn has_check(t: &Tool) -> bool {
+pub(super) fn has_check(t: &Tool) -> bool {
     t.check.is_some()
 }
 

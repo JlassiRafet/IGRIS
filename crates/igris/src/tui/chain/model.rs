@@ -2,8 +2,11 @@
 //! what a re-scan does to the answers.
 use crate::catalog::{Tool, tool};
 use crate::tui::connect::{Act, is_local, methods_for};
+use crate::tui::input::{Input, InputEvent};
 use crate::tui::install::{Offer, install_offer, quote_cmd};
+use crate::tui::verify_screen::{chosen_of, has_check};
 use igris_detect::{Agent, Login, Snapshot};
+use ratatui::crossterm::event::KeyEvent;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -19,7 +22,11 @@ pub enum Step {
     Install,
     /// Make the `subject` agent ready: wait for its install, log in, check it live.
     Connect,
-    /// Slice 2 ends here.
+    /// The command that proves the work is done, and the paths that need a human.
+    Pipeline,
+    /// A live check of every tool chosen so far.
+    Verify,
+    /// Slice 4a ends here: Link, Test and Done follow in the next slices.
     End,
 }
 
@@ -54,6 +61,8 @@ pub enum Want {
     Copy(&'static str),
     /// The tool's live check.
     Check(&'static str),
+    /// The live check of every tool that has no result yet.
+    CheckAll,
     /// The tool's own login command, on the user's terminal.
     Attach(&'static [&'static str]),
 }
@@ -71,6 +80,49 @@ pub enum Work {
 
 pub type WorkMap = HashMap<String, Work>;
 
+/// A check command the Pipeline question proposes, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    pub command: String,
+    pub why: String,
+}
+
+/// What one tool's row on the Verify question says.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VerifyState {
+    Unchecked,
+    Running {
+        secs: u64,
+    },
+    Passed {
+        ms: u64,
+    },
+    Failed,
+    /// The tool has no live check and is installed.
+    Installed,
+}
+
+/// One chosen tool on the Verify question.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerifyRow {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub roles: Vec<&'static str>,
+    /// Herdr, the builder and the reviewer: the pipeline cannot run without them.
+    pub required: bool,
+    pub state: VerifyState,
+}
+
+impl VerifyRow {
+    /// Whether this tool no longer holds the chain back.
+    pub fn clear(&self) -> bool {
+        matches!(
+            self.state,
+            VerifyState::Passed { .. } | VerifyState::Installed
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChainUi {
     pub step: Step,
@@ -83,8 +135,18 @@ pub struct ChainUi {
     pub cursor: usize,
     /// The agent the `Install` or `Connect` question is about.
     pub subject: Option<String>,
-    /// A line shown in the note box (for example where to put an API key).
+    /// A line shown in the note box (for example where to put an API key, or why nothing was typed).
     pub hint: Option<String>,
+    /// The check command answered on the Pipeline question.
+    pub check: Option<String>,
+    /// The Verify question was answered: every chosen tool is clear.
+    pub verified: bool,
+    /// The field of "Type my own command", while it is open.
+    pub typing: Option<Input>,
+    /// What the Pipeline question proposes; `State` sets it from `igris.toml` and the repository.
+    pub proposals: Vec<Proposal>,
+    /// The paths that need a human first, shown on the Pipeline question; `State` sets it.
+    pub risky: Vec<String>,
     /// What the engines are doing; `State` sets it before every key, scan result and frame.
     pub work: WorkMap,
 }
@@ -98,9 +160,13 @@ impl ChainUi {
     /// put the cursor on the default.
     pub fn settle(&mut self, snap: &Snapshot) {
         if !snap.herdr.found {
-            let work = std::mem::take(&mut self.work);
+            let (work, proposals, risky) = (
+                std::mem::take(&mut self.work),
+                std::mem::take(&mut self.proposals),
+                std::mem::take(&mut self.risky),
+            );
             *self = Self::default();
-            self.work = work;
+            (self.work, self.proposals, self.risky) = (work, proposals, risky);
             return;
         }
         if self.step == Step::Workspace {
@@ -119,15 +185,18 @@ impl ChainUi {
             self.reviewer = None;
             self.step = Step::Assistant;
             self.subject = None;
+            self.verified = false;
         } else if self.builder.as_deref().is_some_and(|b| !here(b)) {
             self.builder = None;
             self.reviewer = None;
             self.step = Step::Builder;
             self.subject = None;
+            self.verified = false;
         } else if self.reviewer.as_deref().is_some_and(|r| !here(r)) {
             self.reviewer = None;
             self.step = Step::Reviewer;
             self.subject = None;
+            self.verified = false;
         }
         if self.step == Step::Install
             && self
@@ -140,6 +209,10 @@ impl ChainUi {
             self.step = self.from;
         }
         self.route(snap);
+        // The field belongs to the Pipeline question: a scan that sends the user elsewhere closes it.
+        if self.step != Step::Pipeline {
+            self.typing = None;
+        }
         self.reset_cursor(snap);
     }
 
@@ -171,9 +244,26 @@ impl ChainUi {
                 self.subject = Some(k);
             }
             None => {
-                self.step = Step::End;
                 self.subject = None;
+                // The agents are settled: the question is the first one after them that has no
+                // answer, so a scan or a finished check never throws the user back or forward.
+                let first = self.first_open();
+                if self.step != first {
+                    self.step = first;
+                    self.hint = None;
+                }
             }
+        }
+    }
+
+    /// The first question after the agents that has no answer yet.
+    fn first_open(&self) -> Step {
+        if self.check.is_none() {
+            Step::Pipeline
+        } else if !self.verified {
+            Step::Verify
+        } else {
+            Step::End
         }
     }
 
@@ -183,9 +273,16 @@ impl ChainUi {
     fn assistant_needs_attention(&self, snap: &Snapshot, kind: &str) -> bool {
         match self.work.get(kind) {
             Some(Work::Passed { .. }) => false,
+            Some(Work::Checking { .. }) if self.checking_here() => false,
             Some(_) => true,
             None => !(snap.hermes.found && snap.hermes.provider.is_some()),
         }
+    }
+
+    /// A live check that runs while the Pipeline or Verify question is open was asked for there:
+    /// the question stays and shows the wait. Its failure still opens Connect, where the fixes are.
+    fn checking_here(&self) -> bool {
+        matches!(self.step, Step::Pipeline | Step::Verify)
     }
 
     /// An agent needs attention while it installs or failed to, or when it is installed but not
@@ -193,6 +290,7 @@ impl ChainUi {
     fn needs_attention(&self, snap: &Snapshot, kind: &str) -> bool {
         match self.work.get(kind) {
             Some(Work::Passed { .. }) => false,
+            Some(Work::Checking { .. }) if self.checking_here() => false,
             Some(_) => true,
             None => snap
                 .agents
@@ -265,8 +363,135 @@ impl ChainUi {
             },
             Step::Connect => self.connect_choices(snap),
             Step::Assistant => self.assistant_choices(snap),
+            Step::Pipeline => self.pipeline_choices(),
+            Step::Verify => self.verify_choices(snap),
             Step::Workspace | Step::End => vec![],
         }
+    }
+
+    /// The proposed commands, then the way to type one. While the field is open it is the question.
+    fn pipeline_choices(&self) -> Vec<Choice> {
+        if self.typing.is_some() {
+            return vec![];
+        }
+        let mut v: Vec<Choice> = self
+            .proposals
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                pick(
+                    &format!("cmd:{i}"),
+                    p.command.clone(),
+                    p.why.clone(),
+                    Some("Check with this command".to_string()),
+                )
+            })
+            .collect();
+        v.push(pick(
+            "type",
+            "Type my own command".to_string(),
+            String::new(),
+            Some("Type a command".to_string()),
+        ));
+        v
+    }
+
+    /// The chosen tools with what is known of each, in the order Verify lists them.
+    pub fn verify_rows(&self, snap: &Snapshot) -> Vec<VerifyRow> {
+        let assistant = self.assistant.as_deref().filter(|a| *a != "cli");
+        chosen_of(self.builder.as_deref(), self.reviewer.as_deref(), assistant)
+            .into_iter()
+            .filter_map(|c| {
+                let t = tool(c.id)?;
+                let installed = match c.id {
+                    "herdr" => snap.herdr.found,
+                    "hermes" => snap.hermes.found,
+                    id => snap.agents.iter().any(|a| a.kind == id && a.found),
+                };
+                let state = match self.work.get(c.id) {
+                    Some(Work::Passed { ms }) => VerifyState::Passed { ms: *ms },
+                    Some(Work::Checking { secs }) => VerifyState::Running { secs: *secs },
+                    Some(Work::CheckFailed { .. }) => VerifyState::Failed,
+                    _ if !has_check(t) && installed => VerifyState::Installed,
+                    _ => VerifyState::Unchecked,
+                };
+                Some(VerifyRow {
+                    id: c.id,
+                    name: t.name,
+                    roles: c.roles,
+                    required: c.required,
+                    state,
+                })
+            })
+            .collect()
+    }
+
+    /// The tools whose live check should start now: those with a check that has not passed and
+    /// is not running.
+    pub fn due(&self, snap: &Snapshot) -> Vec<&'static str> {
+        self.verify_rows(snap)
+            .into_iter()
+            .filter(|r| {
+                tool(r.id).is_some_and(has_check)
+                    && !matches!(
+                        r.state,
+                        VerifyState::Passed { .. } | VerifyState::Running { .. }
+                    )
+            })
+            .map(|r| r.id)
+            .collect()
+    }
+
+    fn verify_choices(&self, snap: &Snapshot) -> Vec<Choice> {
+        let rows = self.verify_rows(snap);
+        if rows
+            .iter()
+            .any(|r| matches!(r.state, VerifyState::Running { .. }))
+        {
+            return vec![];
+        }
+        let all_clear = rows.iter().all(VerifyRow::clear);
+        let any_failed = rows.iter().any(|r| r.state == VerifyState::Failed);
+        let mut v = vec![if all_clear {
+            pick(
+                "continue",
+                "Continue".to_string(),
+                String::new(),
+                Some("Continue".to_string()),
+            )
+        } else {
+            let (label, cta) = if any_failed {
+                ("Check again", "Check the tools again")
+            } else {
+                ("Check the tools now", "Check all")
+            };
+            pick(
+                "all",
+                label.to_string(),
+                String::new(),
+                Some(cta.to_string()),
+            )
+        }];
+        for r in &rows {
+            let (state, mark) = match r.state {
+                VerifyState::Passed { ms } => (
+                    format!("replied in {:.1} s", ms as f64 / 1000.0),
+                    Mark::Ready,
+                ),
+                VerifyState::Installed => ("installed, no live check".to_string(), Mark::Ready),
+                VerifyState::Failed => ("check failed".to_string(), Mark::Step),
+                _ => ("not checked yet".to_string(), Mark::Warn),
+            };
+            let mut c = pick(
+                &format!("tool:{}", r.id),
+                r.name.to_string(),
+                format!("{} · {state}", r.roles.join(" + ")),
+                Some(format!("Check {} again", r.name)),
+            );
+            c.mark = mark;
+            v.push(c);
+        }
+        v
     }
 
     fn agent_choices(&self, snap: &Snapshot) -> Vec<Choice> {
@@ -417,6 +642,7 @@ impl ChainUi {
                     .position(|c| c.id == "hermes" && c.mark == Mark::Ready)
                     .or_else(|| c.iter().position(|c| c.id == "cli"))
             }
+            Step::Pipeline | Step::Verify => Some(0),
             _ => None,
         }
     }
@@ -484,7 +710,90 @@ impl ChainUi {
                 }
                 None
             }
+            Step::Pipeline => {
+                let c = self.choices(snap).get(self.cursor)?.clone();
+                match c.id.as_str() {
+                    "type" => {
+                        self.typing = Some(Input::new(""));
+                        self.hint = None;
+                    }
+                    id => {
+                        let at: usize = id.strip_prefix("cmd:")?.parse().ok()?;
+                        self.check = Some(self.proposals.get(at)?.command.clone());
+                        self.hint = None;
+                        self.step = self.first_open();
+                        self.cursor = 0;
+                    }
+                }
+                None
+            }
+            Step::Verify => {
+                let c = self.choices(snap).get(self.cursor)?.clone();
+                match c.id.as_str() {
+                    "all" => Some(Want::CheckAll),
+                    "continue" => {
+                        self.verified = true;
+                        self.step = self.first_open();
+                        self.cursor = 0;
+                        None
+                    }
+                    id => {
+                        let id = id.strip_prefix("tool:")?;
+                        let row = self.verify_rows(snap).into_iter().find(|r| r.id == id)?;
+                        tool(row.id)
+                            .is_some_and(has_check)
+                            .then_some(Want::Check(row.id))
+                    }
+                }
+            }
             Step::End => None,
+        }
+    }
+
+    /// A key while the field of "Type my own command" is open: Enter confirms it, Esc closes it,
+    /// anything else edits it.
+    pub fn type_key(&mut self, k: KeyEvent) {
+        match self.typing.as_mut().map(|i| i.handle(k)) {
+            Some(InputEvent::Commit) => self.submit_typed(),
+            Some(InputEvent::Cancel) => {
+                self.typing = None;
+                self.hint = None;
+            }
+            // Typing again answers the refusal.
+            Some(InputEvent::Changed) => self.hint = None,
+            _ => {}
+        }
+    }
+
+    /// A bracketed paste goes into the open field and nowhere else (one line: breaks become
+    /// spaces). Returns whether it was taken.
+    pub fn paste(&mut self, text: &str) -> bool {
+        let Some(field) = self.typing.as_mut() else {
+            return false;
+        };
+        field.paste(text);
+        self.hint = None;
+        true
+    }
+
+    /// Take the typed command as the answer, or say what is missing.
+    pub fn submit_typed(&mut self) {
+        let typed = self.typing.as_ref().map(|i| i.value().trim().to_string());
+        match typed {
+            Some(c) if !c.is_empty() => {
+                self.check = Some(c);
+                self.typing = None;
+                self.hint = None;
+                self.step = self.first_open();
+                self.cursor = 0;
+            }
+            Some(_) => {
+                self.hint = Some(
+                    "Type the command that proves the work is done, for example npm test."
+                        .to_string(),
+                );
+            }
+            None => {}
         }
     }
 
@@ -510,8 +819,9 @@ impl ChainUi {
             self.step = Step::Reviewer;
         } else {
             self.reviewer = Some(kind.to_string());
-            self.step = Step::End;
+            self.step = self.first_open();
         }
+        self.hint = None;
         self.subject = None;
         self.route(snap);
         self.reset_cursor(snap);
@@ -533,8 +843,21 @@ impl ChainUi {
                 self.step = Step::Assistant;
             }
             Step::End => {
-                self.reviewer = None;
-                self.step = Step::Reviewer;
+                self.verified = false;
+                self.step = Step::Verify;
+            }
+            Step::Verify => {
+                self.check = None;
+                self.verified = false;
+                self.step = Step::Pipeline;
+            }
+            Step::Pipeline => {
+                // The open field closes first; with none open the question before is asked again.
+                if self.typing.take().is_none() {
+                    self.reviewer = None;
+                    self.step = Step::Reviewer;
+                }
+                self.hint = None;
             }
             Step::Install => {
                 self.step = self.from;
@@ -614,12 +937,45 @@ impl ChainUi {
                 "built in".to_string(),
             ));
         }
+        if let Some(c) = &self.check {
+            let n = self.risky.len();
+            h.push((
+                "Pipeline".to_string(),
+                c.clone(),
+                format!("{n} risk path{}", if n == 1 { "" } else { "s" }),
+            ));
+        }
+        if self.verified {
+            let n = self.verify_rows(snap).len();
+            h.push((
+                "Verify".to_string(),
+                format!("{n} tools"),
+                "checked".to_string(),
+            ));
+        }
         h
     }
 
     /// A dim line for a question with nothing to pick because the app is working: an install or a
     /// live check that is running.
-    pub fn wait_line(&self, _snap: &Snapshot) -> Option<String> {
+    pub fn wait_line(&self, snap: &Snapshot) -> Option<String> {
+        if self.step == Step::Verify {
+            let running: Vec<(&str, u64)> = self
+                .verify_rows(snap)
+                .iter()
+                .filter_map(|r| match r.state {
+                    VerifyState::Running { secs } => Some((r.name, secs)),
+                    _ => None,
+                })
+                .collect();
+            let secs = running.iter().map(|r| r.1).max()?;
+            let names: Vec<&str> = running.iter().map(|r| r.0).collect();
+            return Some(format!(
+                "Checking {}: {}. A live call to an agent can take a minute.",
+                names.join(", "),
+                clock(secs)
+            ));
+        }
         let k = self.subject.as_deref().or(match self.step {
             Step::Workspace => Some("herdr"),
             _ => None,
@@ -654,6 +1010,17 @@ impl ChainUi {
             text.push_str(&format!("\nFix: {f}"));
         }
         Some(text)
+    }
+
+    /// The dim lines under the options: what the question assumes and where to change it.
+    pub fn note(&self) -> Vec<String> {
+        match (self.step, &self.typing) {
+            (Step::Pipeline, None) if !self.risky.is_empty() => vec![
+                "These paths wait for a human before a merge:".to_string(),
+                format!("{} · edit them in igris.toml", self.risky.join(", ")),
+            ],
+            _ => vec![],
+        }
     }
 
     /// What stops the chain on this step, in words, with the tool's documented install command.
@@ -703,6 +1070,11 @@ impl ChainUi {
                     Offer::Run(_) => None,
                 }
             }
+            Step::Pipeline => self.hint.clone(),
+            Step::Verify => self
+                .verify_rows(snap)
+                .iter()
+                .find_map(|r| self.failure(r.id)),
             Step::Builder | Step::Reviewer if !snap.agents.iter().any(|a| a.found) => {
                 Some(format!(
                     "No coding agent is installed. Install one, then press r to re-scan. {}",
@@ -875,6 +1247,7 @@ mod tests {
     use super::*;
     use crate::tui::tools_screen::tests::snap;
     use igris_detect::Login::{LoggedIn, LoggedOut, Unknown};
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
     fn ready() -> Snapshot {
         snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)])
@@ -942,7 +1315,7 @@ mod tests {
         assert_eq!(u.step, Step::Reviewer);
         assert!(u.history(&s).iter().all(|(q, _, _)| q != "Decision"));
         u.enter(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Pipeline);
         let h = u.history(&s);
         let order: Vec<&str> = h.iter().map(|(q, _, _)| q.as_str()).collect();
         assert_eq!(
@@ -992,7 +1365,7 @@ mod tests {
             (Step::Builder, Some("hermes"))
         );
         finish_agents(&mut u, &s);
-        assert_eq!(u.step, Step::End, "a ready Hermes needs nothing more");
+        assert_eq!(u.step, Step::Pipeline, "a ready Hermes needs nothing more");
     }
 
     #[test]
@@ -1006,7 +1379,7 @@ mod tests {
         finish_agents(&mut u, &s);
         assert_eq!(
             (u.step, u.subject.as_deref()),
-            (Step::End, None),
+            (Step::Pipeline, None),
             "a Hermes the row marks ready must not open Connect"
         );
     }
@@ -1116,16 +1489,16 @@ mod tests {
         u.enter(&s);
         assert_eq!(u.step, Step::Builder);
         finish_agents(&mut u, &s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Pipeline);
         assert_eq!(u.builder, u.reviewer);
     }
 
     #[test]
-    fn back_walks_end_reviewer_builder_assistant_clearing_each_answer() {
+    fn back_walks_pipeline_reviewer_builder_assistant_clearing_each_answer() {
         let s = ready();
         let mut u = started(&s);
         finish_agents(&mut u, &s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Pipeline);
         u.back(&s);
         assert_eq!((u.step, u.reviewer.clone()), (Step::Reviewer, None));
         u.back(&s);
@@ -1172,7 +1545,10 @@ mod tests {
         assert_eq!(u.choices(&s)[d].id, "codex");
         assert_eq!(u.cursor, d);
         u.enter(&s);
-        assert_eq!((u.step, u.reviewer.as_deref()), (Step::End, Some("codex")));
+        assert_eq!(
+            (u.step, u.reviewer.as_deref()),
+            (Step::Pipeline, Some("codex"))
+        );
         assert_eq!(u.assistant.as_deref(), Some("cli"));
         assert_eq!(
             u.history(&s).len(),
@@ -1192,7 +1568,7 @@ mod tests {
         assert_eq!(c[0].warn.as_deref(), Some("same agent, new session"));
         assert_ne!(c[0].mark, Mark::Warn);
         u.enter(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Pipeline);
     }
 
     #[test]
@@ -1487,12 +1863,12 @@ mod tests {
     }
 
     #[test]
-    fn ready_agents_go_straight_to_the_end_after_the_agent_questions() {
+    fn ready_agents_go_straight_to_the_pipeline_question_after_the_agent_questions() {
         let s = ready();
         let mut u = started(&s);
         u.enter(&s);
         u.enter(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Pipeline);
     }
 
     #[test]
@@ -1617,7 +1993,7 @@ mod tests {
         u.settle(&s);
         assert_eq!(
             u.step,
-            Step::End,
+            Step::Pipeline,
             "the reviewer is answered: nothing is left to ask"
         );
         assert!(
@@ -1907,12 +2283,464 @@ mod tests {
         );
         u.enter(&s);
         u.enter(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Pipeline);
         u.back(&s);
         assert_eq!(u.step, Step::Reviewer);
         assert_eq!(
             (u.builder.as_deref(), u.reviewer.clone()),
             (Some("claude"), None)
         );
+    }
+
+    // ---- Pipeline and Verify (slice 4a) ----
+
+    fn proposal(command: &str, why: &str) -> Proposal {
+        Proposal {
+            command: command.into(),
+            why: why.into(),
+        }
+    }
+
+    /// Builder and reviewer answered with their defaults: the chain is on the Pipeline question.
+    fn at_pipeline(s: &Snapshot, proposals: Vec<Proposal>) -> ChainUi {
+        let mut u = at_assistant(s);
+        u.proposals = proposals;
+        u.risky = vec![".env*".into(), "**/auth/**".into()];
+        u.enter(s);
+        finish_agents(&mut u, s);
+        u
+    }
+
+    fn passed(u: &mut ChainUi, ids: &[&str]) {
+        for id in ids {
+            u.work.insert((*id).to_string(), Work::Passed { ms: 900 });
+        }
+    }
+
+    /// On the Verify question with every row still unchecked.
+    fn at_verify(s: &Snapshot) -> ChainUi {
+        let mut u = at_pipeline(s, vec![proposal("cargo test", "found Cargo.toml")]);
+        u.enter(s);
+        assert_eq!(u.step, Step::Verify);
+        u
+    }
+
+    #[test]
+    fn the_pipeline_question_follows_the_reviewer_and_lists_the_proposals_then_the_typing_row() {
+        let s = ready();
+        let u = at_pipeline(
+            &s,
+            vec![
+                proposal("make check", "in igris.toml"),
+                proposal("cargo test", "found Cargo.toml"),
+            ],
+        );
+        assert_eq!(u.step, Step::Pipeline);
+        assert_eq!(
+            labels(&u, &s),
+            ["make check", "cargo test", "Type my own command"]
+        );
+        assert_eq!(u.choices(&s)[0].note, "in igris.toml");
+        assert_eq!(u.default_index(&s), Some(0));
+        assert_eq!(u.cursor, 0, "the first proposal is preselected");
+    }
+
+    #[test]
+    fn with_no_proposal_the_only_row_is_typing_one() {
+        let s = ready();
+        let u = at_pipeline(&s, vec![]);
+        assert_eq!(labels(&u, &s), ["Type my own command"]);
+    }
+
+    #[test]
+    fn choosing_a_proposal_answers_the_question_and_goes_to_verify() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![proposal("cargo test", "found Cargo.toml")]);
+        assert_eq!(u.enter(&s), None, "nothing is run here");
+        assert_eq!(u.check.as_deref(), Some("cargo test"));
+        assert_eq!(u.step, Step::Verify);
+        let h = u.history(&s);
+        let line = h.iter().find(|(q, _, _)| q == "Pipeline").unwrap();
+        assert_eq!(line.1, "cargo test");
+        assert!(line.2.contains("2 risk paths"), "{line:?}");
+    }
+
+    #[test]
+    fn the_typing_row_opens_a_field_and_an_empty_value_is_refused_in_words() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![]);
+        u.enter(&s);
+        assert!(u.typing.is_some());
+        assert!(u.choices(&s).is_empty(), "the field is the question now");
+        u.submit_typed();
+        assert_eq!((u.step, u.check.clone()), (Step::Pipeline, None));
+        assert!(
+            u.hint.as_deref().is_some_and(|h| h.contains("npm test")),
+            "{:?}",
+            u.hint
+        );
+    }
+
+    #[test]
+    fn a_typed_command_is_trimmed_stored_and_the_chain_moves_on() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![]);
+        u.enter(&s);
+        u.typing = Some(Input::new("  make verify  "));
+        u.submit_typed();
+        assert_eq!(u.check.as_deref(), Some("make verify"));
+        assert_eq!(
+            (u.step, u.typing.is_none(), u.hint.is_none()),
+            (Step::Verify, true, true)
+        );
+    }
+
+    #[test]
+    fn back_closes_the_field_first_then_returns_to_the_reviewer() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![]);
+        u.enter(&s);
+        u.back(&s);
+        assert_eq!((u.step, u.typing.is_none()), (Step::Pipeline, true));
+        u.back(&s);
+        assert_eq!((u.step, u.reviewer.clone()), (Step::Reviewer, None));
+    }
+
+    #[test]
+    fn back_from_verify_clears_the_check_command() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        u.back(&s);
+        assert_eq!(
+            (u.step, u.check.clone(), u.verified),
+            (Step::Pipeline, None, false)
+        );
+    }
+
+    #[test]
+    fn a_rescan_keeps_the_pipeline_question_and_the_typed_text() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![]);
+        u.enter(&s);
+        u.typing = Some(Input::new("make ver"));
+        u.resettle(&s, &s);
+        assert_eq!(u.step, Step::Pipeline);
+        assert_eq!(u.typing.as_ref().map(Input::value), Some("make ver"));
+    }
+
+    #[test]
+    fn a_rescan_keeps_verify_and_the_answers_before_it() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        u.resettle(&s, &s);
+        assert_eq!(
+            (u.step, u.check.as_deref()),
+            (Step::Verify, Some("cargo test"))
+        );
+    }
+
+    #[test]
+    fn a_missing_herdr_resets_the_answers_but_keeps_what_the_state_fed() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![proposal("cargo test", "found Cargo.toml")]);
+        let mut gone = ready();
+        gone.herdr.found = false;
+        u.settle(&gone);
+        assert_eq!(u.step, Step::Workspace);
+        assert_eq!(u.proposals.len(), 1);
+        assert_eq!(u.risky.len(), 2);
+        assert!(u.check.is_none() && u.builder.is_none());
+    }
+
+    #[test]
+    fn verify_lists_herdr_the_builder_and_the_reviewer_once_each_with_their_roles() {
+        let s = ready();
+        let u = at_verify(&s);
+        let rows = u.verify_rows(&s);
+        let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
+        assert_eq!(ids, ["herdr", "claude", "codex"]);
+        assert_eq!(rows[1].roles, ["Builder"]);
+        assert!(rows.iter().all(|r| r.required));
+    }
+
+    #[test]
+    fn one_agent_as_builder_and_reviewer_is_one_row_with_both_roles() {
+        let s = snap(&[("claude", true, LoggedIn)]);
+        let mut u = at_assistant(&s);
+        u.proposals = vec![proposal("cargo test", "found Cargo.toml")];
+        u.enter(&s);
+        finish_agents(&mut u, &s);
+        u.enter(&s);
+        let rows = u.verify_rows(&s);
+        let claude: Vec<_> = rows.iter().filter(|r| r.id == "claude").collect();
+        assert_eq!(claude.len(), 1);
+        assert_eq!(claude[0].roles, ["Builder", "Reviewer"]);
+    }
+
+    #[test]
+    fn a_hermes_assistant_is_an_optional_row() {
+        let s = hermes_machine(Some("gemini"), LoggedIn);
+        let mut u = at_assistant(&s);
+        u.proposals = vec![proposal("cargo test", "found Cargo.toml")];
+        u.enter(&s);
+        finish_agents(&mut u, &s);
+        u.enter(&s);
+        let hermes = u
+            .verify_rows(&s)
+            .into_iter()
+            .find(|r| r.id == "hermes")
+            .unwrap();
+        assert_eq!((hermes.required, hermes.roles), (false, vec!["Assistant"]));
+    }
+
+    #[test]
+    fn check_all_leads_until_every_tool_passed_then_continue_replaces_it() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        let c = u.choices(&s);
+        assert_eq!(c[0].id, "all");
+        assert_eq!(u.enter(&s), Some(Want::CheckAll));
+        assert_eq!(
+            u.step,
+            Step::Verify,
+            "asking for the checks answers nothing"
+        );
+        passed(&mut u, &["herdr", "claude"]);
+        assert_eq!(u.choices(&s)[0].id, "all", "codex is still unchecked");
+        passed(&mut u, &["codex"]);
+        assert_eq!(u.choices(&s)[0].id, "continue");
+        assert_eq!(u.enter(&s), None);
+        assert_eq!((u.step, u.verified), (Step::End, true));
+    }
+
+    #[test]
+    fn continue_is_never_offered_while_a_required_tool_is_unchecked() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        passed(&mut u, &["herdr", "claude"]);
+        assert!(u.choices(&s).iter().all(|c| c.id != "continue"));
+    }
+
+    #[test]
+    fn due_names_the_tools_with_a_live_check_that_have_no_result_yet() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        assert_eq!(u.due(&s), ["herdr", "claude", "codex"]);
+        passed(&mut u, &["claude"]);
+        u.work.insert("codex".into(), Work::Checking { secs: 1 });
+        assert_eq!(u.due(&s), ["herdr"], "a running check is not started twice");
+    }
+
+    #[test]
+    fn a_running_check_leaves_nothing_to_pick_and_stays_on_verify() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        u.work.insert("claude".into(), Work::Checking { secs: 4 });
+        u.resettle(&s, &s);
+        assert_eq!(
+            u.step,
+            Step::Verify,
+            "a check started here is not a Connect question"
+        );
+        assert!(u.choices(&s).is_empty());
+        let w = u.wait_line(&s).expect("a wait line");
+        assert!(w.contains("Claude Code") && w.contains("00:04"), "{w}");
+    }
+
+    #[test]
+    fn a_failed_agent_check_opens_connect_and_a_pass_returns_to_verify() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        u.work.insert(
+            "claude".into(),
+            Work::CheckFailed {
+                reason: "Not logged in".into(),
+                fix: Some("claude auth login".into()),
+            },
+        );
+        u.resettle(&s, &s);
+        assert_eq!(
+            (u.step, u.subject.as_deref()),
+            (Step::Connect, Some("claude"))
+        );
+        passed(&mut u, &["claude"]);
+        u.resettle(&s, &s);
+        assert_eq!(
+            u.step,
+            Step::Verify,
+            "not the Pipeline question again: it is answered"
+        );
+    }
+
+    #[test]
+    fn a_failed_herdr_check_stays_on_verify_with_the_failure_in_the_box() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        u.work.insert(
+            "herdr".into(),
+            Work::CheckFailed {
+                reason: "herdr did not answer".into(),
+                fix: Some("herdr --version".into()),
+            },
+        );
+        u.resettle(&s, &s);
+        assert_eq!(u.step, Step::Verify);
+        let b = u.blocker(&s).expect("a box");
+        assert!(
+            b.contains("Herdr") && b.contains("Fix: herdr --version"),
+            "{b}"
+        );
+        assert_eq!(u.choices(&s)[0].id, "all", "check again, never continue");
+    }
+
+    #[test]
+    fn a_tool_row_checks_that_tool_again() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        passed(&mut u, &["herdr", "claude", "codex"]);
+        let at = u
+            .choices(&s)
+            .iter()
+            .position(|c| c.id == "tool:codex")
+            .unwrap();
+        u.cursor = at;
+        assert_eq!(u.enter(&s), Some(Want::Check("codex")));
+    }
+
+    #[test]
+    fn the_verify_notes_say_the_role_and_the_result() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        passed(&mut u, &["claude"]);
+        let notes: Vec<_> = u.choices(&s).iter().map(|c| c.note.clone()).collect();
+        assert!(
+            notes.iter().any(|n| n == "Builder · replied in 0.9 s"),
+            "{notes:?}"
+        );
+        assert!(
+            notes.iter().any(|n| n == "Reviewer · not checked yet"),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn the_end_follows_verify_and_back_from_it_returns_to_verify() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        passed(&mut u, &["herdr", "claude", "codex"]);
+        u.enter(&s);
+        assert_eq!(u.step, Step::End);
+        u.back(&s);
+        assert_eq!((u.step, u.verified), (Step::Verify, false));
+    }
+
+    #[test]
+    fn an_agent_without_a_live_check_is_clear_once_the_scan_finds_it() {
+        // Most catalog agents have no live check: they must not hold Verify back for good.
+        let s = snap(&[("claude", true, LoggedIn), ("gemini", true, LoggedIn)]);
+        let mut u = ChainUi::new();
+        u.assistant = Some("cli".into());
+        u.builder = Some("gemini".into());
+        u.reviewer = Some("claude".into());
+        u.check = Some("cargo test".into());
+        u.settle(&s);
+        assert_eq!(u.step, Step::Verify);
+        let g = u
+            .verify_rows(&s)
+            .into_iter()
+            .find(|r| r.id == "gemini")
+            .unwrap();
+        assert_eq!(g.state, VerifyState::Installed);
+        assert!(g.clear());
+        assert!(
+            !u.due(&s).contains(&"gemini"),
+            "there is nothing to run for it"
+        );
+        assert!(
+            u.choices(&s)
+                .iter()
+                .any(|c| c.note == "Builder · installed, no live check"),
+            "{:?}",
+            u.choices(&s)
+        );
+        passed(&mut u, &["herdr", "claude"]);
+        assert_eq!(u.choices(&s)[0].id, "continue");
+    }
+
+    #[test]
+    fn closing_the_field_or_editing_it_clears_the_refusal() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![]);
+        u.enter(&s);
+        u.submit_typed();
+        assert!(u.hint.is_some(), "an empty command is refused");
+        u.type_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(
+            u.typing.is_none() && u.hint.is_none(),
+            "Esc closes the field and the box"
+        );
+        u.enter(&s);
+        u.submit_typed();
+        assert!(u.hint.is_some());
+        u.type_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        assert!(u.hint.is_none(), "typing again answers the refusal");
+    }
+
+    #[test]
+    fn a_paste_goes_into_the_open_field_only() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![proposal("cargo test", "found Cargo.toml")]);
+        assert!(
+            !u.paste("npm test"),
+            "no field is open: the paste is not taken"
+        );
+        assert!(u.typing.is_none() && u.check.is_none());
+        u.cursor = 1;
+        u.enter(&s);
+        assert!(u.paste("cargo test --workspace\n-- --nocapture"));
+        assert_eq!(
+            u.typing.as_ref().map(Input::value),
+            Some("cargo test --workspace -- --nocapture"),
+            "a line break becomes a space"
+        );
+        assert_eq!(u.step, Step::Pipeline, "a paste never answers the question");
+    }
+
+    #[test]
+    fn a_scan_that_reopens_the_builder_closes_the_command_field() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![]);
+        u.enter(&s);
+        u.typing = Some(Input::new("make ver"));
+        // The scan lost the builder: the chain asks the Builder again.
+        let gone = snap(&[("codex", true, LoggedIn)]);
+        u.resettle(&gone, &s);
+        assert_eq!(u.step, Step::Builder);
+        assert!(
+            u.typing.is_none(),
+            "Enter must not answer Pipeline without a builder"
+        );
+    }
+
+    #[test]
+    fn verify_starts_on_its_first_row_whatever_row_opened_it() {
+        let s = ready();
+        let proposals = vec![
+            proposal("make check", "in igris.toml"),
+            proposal("cargo test", "found Cargo.toml"),
+            proposal("npm test", "found package.json"),
+            proposal("pytest", "found pyproject.toml"),
+        ];
+        let mut u = at_pipeline(&s, proposals.clone());
+        u.cursor = 3;
+        u.enter(&s);
+        assert_eq!((u.step, u.cursor), (Step::Verify, 0), "a proposal row");
+        let mut u = at_pipeline(&s, proposals);
+        u.cursor = 4;
+        u.enter(&s);
+        u.typing = Some(Input::new("make verify"));
+        u.submit_typed();
+        assert_eq!((u.step, u.cursor), (Step::Verify, 0), "the typing row");
+        assert_eq!(u.choices(&s)[u.cursor].id, "all");
     }
 }

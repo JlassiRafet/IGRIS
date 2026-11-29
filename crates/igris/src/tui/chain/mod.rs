@@ -12,7 +12,7 @@ use super::state::{Effect, State};
 use super::tools_screen::{CheckState, Install};
 use crate::catalog::tool;
 use igris_detect::Snapshot;
-use model::{ChainUi, Want, Work, WorkMap};
+use model::{ChainUi, Proposal, Want, Work, WorkMap};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
 
@@ -52,6 +52,23 @@ pub fn run(s: &mut State, w: Want) -> Effect {
             let effect = start_check(s, id);
             sync(s);
             effect
+        }
+        Want::CheckAll => {
+            // Only the loop starts a job, so the due checks wait in the queue it drains; the
+            // chain's own answers decide which tools are due, not the form's.
+            let due = match (s.chain.as_ref(), s.snapshot.as_ref()) {
+                (Some(c), Some(snap)) => c.due(snap),
+                _ => vec![],
+            };
+            if due.is_empty() {
+                s.toast = Some("Nothing to check: every tool with a live check has passed.".into());
+            }
+            for id in due {
+                if !s.verify.queue.contains(&id) {
+                    s.verify.queue.push(id);
+                }
+            }
+            Effect::None
         }
         Want::Attach(argv) => {
             // The login may fix what the last check found: the next scan decides, not the old result.
@@ -100,6 +117,37 @@ pub fn work_of(s: &State) -> WorkMap {
     m
 }
 
+/// What the Pipeline question proposes and shows, read once per scan (never per frame): the
+/// command already in `igris.toml`, then the ones the repository's files suggest.
+pub fn feed(s: &mut State) {
+    let Some(c) = s.chain.as_mut() else {
+        return;
+    };
+    let form = s.pipeline.form.as_ref();
+    let mut proposals = vec![];
+    if let Some(cmd) = form
+        .map(|f| f.command.value().trim().to_string())
+        .filter(|v| !v.is_empty())
+    {
+        proposals.push(Proposal {
+            command: cmd,
+            why: "in igris.toml".into(),
+        });
+    }
+    for d in super::pipeline::detect_checks(&s.repo) {
+        if !proposals.iter().any(|p| p.command == d.command) {
+            proposals.push(Proposal {
+                command: d.command.into(),
+                why: format!("found {}", d.file),
+            });
+        }
+    }
+    c.proposals = proposals;
+    c.risky = form
+        .map(|f| f.risky_paths.items.clone())
+        .unwrap_or_default();
+}
+
 /// Hand the chain what the engines are doing now; when that changed, re-route its questions.
 pub fn sync(s: &mut State) {
     let work = work_of(s);
@@ -117,7 +165,15 @@ pub fn sync(s: &mut State) {
 /// handled here.
 pub fn key(ui: &mut ChainUi, snap: Option<&Snapshot>, k: KeyEvent) -> Option<Action> {
     let ctrl_c = k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL);
-    if ctrl_c || k.code == KeyCode::Char('q') {
+    if ctrl_c {
+        return Some(Action::Quit);
+    }
+    // An open text field takes every other key, `q` and `r` included.
+    if ui.typing.is_some() {
+        ui.type_key(k);
+        return None;
+    }
+    if k.code == KeyCode::Char('q') {
         return Some(Action::Quit);
     }
     let snap = snap?;
@@ -336,7 +392,7 @@ mod tests {
         ));
         st.apply(Msg::Job(job_of("claude"), ended(Some(0), &["ok"])));
         let u = st.chain.as_ref().unwrap();
-        assert_eq!(u.step, Step::End, "{:?}", u.work);
+        assert_eq!(u.step, Step::Pipeline, "{:?}", u.work);
         assert!(
             u.history(st.snapshot.as_ref().unwrap())
                 .iter()
@@ -430,19 +486,175 @@ mod tests {
     }
 
     #[test]
-    fn ten_keypresses_or_fewer_reach_the_end_on_a_ready_machine() {
+    fn ten_keypresses_or_fewer_reach_the_pipeline_question_on_a_ready_machine() {
         let s = ready();
         let mut u = ChainUi::new();
         u.settle(&s);
         let mut keys = 0;
-        while u.step != Step::End && keys < 10 {
+        while u.step != Step::Pipeline && keys < 10 {
             key(&mut u, Some(&s), k(KeyCode::Enter));
             keys += 1;
         }
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Pipeline);
         assert_eq!(
             keys, 3,
             "B1: one Enter per question: assistant, builder, reviewer"
+        );
+    }
+
+    use super::model::Proposal;
+
+    fn on_pipeline() -> (Snapshot, ChainUi) {
+        let s = ready();
+        let mut u = ChainUi::new();
+        u.settle(&s);
+        for _ in 0..3 {
+            key(&mut u, Some(&s), k(KeyCode::Enter));
+        }
+        assert_eq!(u.step, Step::Pipeline);
+        (s, u)
+    }
+
+    fn type_text(u: &mut ChainUi, s: &Snapshot, text: &str) {
+        for c in text.chars() {
+            assert_eq!(key(u, Some(s), k(KeyCode::Char(c))), None);
+        }
+    }
+
+    #[test]
+    fn q_and_r_are_letters_while_the_command_field_is_open() {
+        let (s, mut u) = on_pipeline();
+        key(&mut u, Some(&s), k(KeyCode::Enter));
+        assert!(u.typing.is_some());
+        type_text(&mut u, &s, "make qr");
+        assert_eq!(u.typing.as_ref().map(|i| i.value()), Some("make qr"));
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(
+            key(&mut u, Some(&s), ctrl_c),
+            Some(Action::Quit),
+            "Ctrl-C always quits"
+        );
+    }
+
+    #[test]
+    fn esc_closes_the_field_and_the_question_stays() {
+        let (s, mut u) = on_pipeline();
+        key(&mut u, Some(&s), k(KeyCode::Enter));
+        type_text(&mut u, &s, "x");
+        assert_eq!(key(&mut u, Some(&s), k(KeyCode::Esc)), None);
+        assert_eq!((u.step, u.typing.is_none()), (Step::Pipeline, true));
+    }
+
+    #[test]
+    fn enter_in_the_field_stores_the_command_and_opens_verify() {
+        let (s, mut u) = on_pipeline();
+        key(&mut u, Some(&s), k(KeyCode::Enter));
+        type_text(&mut u, &s, "make verify");
+        assert_eq!(
+            key(&mut u, Some(&s), k(KeyCode::Enter)),
+            None,
+            "nothing runs"
+        );
+        assert_eq!(
+            (u.step, u.check.as_deref()),
+            (Step::Verify, Some("make verify"))
+        );
+    }
+
+    #[test]
+    fn a_pasted_looking_run_of_keys_never_reaches_an_effect() {
+        // The check command is the user's text: it is stored, never turned into something to run
+        // here (AGENTS.md: the app runs only fixed commands).
+        let mut st = app(ready(), None);
+        st.chain = Some(ChainUi::new());
+        st.apply(Msg::Detected(Box::new(ready())));
+        let s = st.snapshot.clone().unwrap();
+        for _ in 0..3 {
+            key(st.chain.as_mut().unwrap(), Some(&s), k(KeyCode::Enter));
+        }
+        let c = st.chain.as_mut().unwrap();
+        c.step = Step::Pipeline;
+        c.typing = Some(crate::tui::input::Input::new("rm -rf /tmp/x; touch y"));
+        assert_eq!(key(c, Some(&s), k(KeyCode::Enter)), None);
+        assert_eq!(c.check.as_deref(), Some("rm -rf /tmp/x; touch y"));
+        assert_eq!(update(&mut st, Action::Chain(Want::CheckAll)), Effect::None);
+        assert!(
+            st.verify.queue.iter().all(|id| tool(id).is_some()),
+            "only catalog tools are ever queued"
+        );
+    }
+
+    #[test]
+    fn check_all_queues_each_due_tool_once_for_the_loop_to_start() {
+        let mut st = app(ready(), None);
+        let mut u = ChainUi::new();
+        u.assistant = Some("cli".into());
+        u.builder = Some("claude".into());
+        u.reviewer = Some("codex".into());
+        u.check = Some("cargo test".into());
+        u.step = Step::Verify;
+        st.chain = Some(u);
+        st.apply(Msg::Detected(Box::new(ready())));
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Verify);
+        assert_eq!(update(&mut st, Action::Chain(Want::CheckAll)), Effect::None);
+        assert_eq!(st.verify.queue, ["herdr", "claude", "codex"]);
+        update(&mut st, Action::Chain(Want::CheckAll));
+        assert_eq!(
+            st.verify.queue.len(),
+            3,
+            "a second ask does not queue them twice"
+        );
+        assert!(
+            !st.verify.pending,
+            "the form's builder and reviewer must not decide what is checked"
+        );
+    }
+
+    #[test]
+    fn a_scan_feeds_the_pipeline_question_from_the_repository_and_the_config() {
+        let dir = std::env::temp_dir().join(format!("igris-chain-feed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\n").unwrap();
+        let mut st = app(ready(), None);
+        st.repo = dir.clone();
+        st.chain = Some(ChainUi::new());
+        st.apply(Msg::Detected(Box::new(ready())));
+        let u = st.chain.as_ref().unwrap();
+        assert_eq!(
+            u.proposals,
+            [Proposal {
+                command: "cargo test".into(),
+                why: "found Cargo.toml".into()
+            }]
+        );
+        assert!(!u.risky.is_empty(), "the default risk paths are shown");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_all_with_nothing_due_says_so_instead_of_doing_nothing() {
+        let mut st = app(ready(), None);
+        let mut u = ChainUi::new();
+        u.assistant = Some("cli".into());
+        u.builder = Some("claude".into());
+        u.reviewer = Some("codex".into());
+        u.check = Some("cargo test".into());
+        u.step = Step::Verify;
+        st.chain = Some(u);
+        st.apply(Msg::Detected(Box::new(ready())));
+        for id in ["herdr", "claude", "codex"] {
+            st.chain
+                .as_mut()
+                .unwrap()
+                .work
+                .insert(id.into(), Work::Passed { ms: 1 });
+        }
+        assert_eq!(update(&mut st, Action::Chain(Want::CheckAll)), Effect::None);
+        assert!(st.verify.queue.is_empty());
+        assert!(
+            st.toast.is_some(),
+            "a key that changes nothing must say why"
         );
     }
 }
