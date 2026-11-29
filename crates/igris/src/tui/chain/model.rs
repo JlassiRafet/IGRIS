@@ -1,6 +1,7 @@
 //! The chain's state and rules, with no drawing and no I/O: what is asked, what the defaults are,
 //! what a re-scan does to the answers.
 use crate::catalog::{Tool, tool};
+use crate::tui::apply::DiffLine;
 use crate::tui::connect::{Act, is_local, methods_for};
 use crate::tui::input::{Input, InputEvent};
 use crate::tui::install::{Offer, install_offer, quote_cmd};
@@ -26,7 +27,9 @@ pub enum Step {
     Pipeline,
     /// A live check of every tool chosen so far.
     Verify,
-    /// Slice 4a ends here: Link, Test and Done follow in the next slices.
+    /// The exact change to `igris.toml`, where it goes, and one write.
+    Link,
+    /// Slice 4b ends here: Test and Done follow in the next slice.
     End,
 }
 
@@ -65,6 +68,36 @@ pub enum Want {
     CheckAll,
     /// The tool's own login command, on the user's terminal.
     Attach(&'static [&'static str]),
+    /// Plan the change to `igris.toml` from the chain's answers again.
+    Plan,
+    /// Write the planned change; the app plans it once more first, so the file shown is the file written.
+    Apply,
+    /// Plan the change for the other place (this repository or the user config folder).
+    Switch,
+    /// Drop an unreadable `igris.toml` and start from the defaults.
+    StartFresh,
+}
+
+/// The change the Link question shows, planned by the app from the chain's answers (a read
+/// model like `work`: the model never reads or writes a file).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LinkView {
+    pub path: String,
+    /// The file goes in this repository (else the user's config folder).
+    pub in_repo: bool,
+    /// The other place in words, `None` when there is no other place.
+    pub other: Option<&'static str>,
+    /// The file exists already.
+    pub existed: bool,
+    /// The file already holds exactly this.
+    pub same: bool,
+    pub diff: Vec<DiffLine>,
+    /// Why there is nothing to write yet, in words.
+    pub problems: Vec<String>,
+    /// The existing file cannot be read as an `igris.toml`.
+    pub broken: bool,
+    /// The last write: what was written, or why it failed.
+    pub outcome: Option<Result<String, String>>,
 }
 
 /// What the install and check engines are doing for one agent (built by `State`).
@@ -147,6 +180,12 @@ pub struct ChainUi {
     pub proposals: Vec<Proposal>,
     /// The paths that need a human first, shown on the Pipeline question; `State` sets it.
     pub risky: Vec<String>,
+    /// The change to `igris.toml`; `State` plans it after every key on the Link question.
+    pub link: Option<LinkView>,
+    /// The Link question was answered: the file is written or already matches.
+    pub linked: bool,
+    /// The first diff line shown.
+    pub scroll: usize,
     /// What the engines are doing; `State` sets it before every key, scan result and frame.
     pub work: WorkMap,
 }
@@ -186,17 +225,23 @@ impl ChainUi {
             self.step = Step::Assistant;
             self.subject = None;
             self.verified = false;
+            self.linked = false;
+            self.link = None;
         } else if self.builder.as_deref().is_some_and(|b| !here(b)) {
             self.builder = None;
             self.reviewer = None;
             self.step = Step::Builder;
             self.subject = None;
             self.verified = false;
+            self.linked = false;
+            self.link = None;
         } else if self.reviewer.as_deref().is_some_and(|r| !here(r)) {
             self.reviewer = None;
             self.step = Step::Reviewer;
             self.subject = None;
             self.verified = false;
+            self.linked = false;
+            self.link = None;
         }
         if self.step == Step::Install
             && self
@@ -262,6 +307,8 @@ impl ChainUi {
             Step::Pipeline
         } else if !self.verified {
             Step::Verify
+        } else if !self.linked {
+            Step::Link
         } else {
             Step::End
         }
@@ -365,6 +412,7 @@ impl ChainUi {
             Step::Assistant => self.assistant_choices(snap),
             Step::Pipeline => self.pipeline_choices(),
             Step::Verify => self.verify_choices(snap),
+            Step::Link => self.link_choices(),
             Step::Workspace | Step::End => vec![],
         }
     }
@@ -394,6 +442,63 @@ impl ChainUi {
             Some("Type a command".to_string()),
         ));
         v
+    }
+
+    /// Write or continue, the other place, and what to do about a plan that failed.
+    fn link_choices(&self) -> Vec<Choice> {
+        let Some(v) = &self.link else {
+            return vec![];
+        };
+        if v.broken {
+            return vec![pick(
+                "fresh",
+                "Start from the defaults".to_string(),
+                "the unreadable file is replaced, after a backup".to_string(),
+                Some("Start from the defaults".to_string()),
+            )];
+        }
+        if !v.problems.is_empty() {
+            return vec![pick(
+                "again",
+                "Try again".to_string(),
+                String::new(),
+                Some("Try again".to_string()),
+            )];
+        }
+        let mut c = vec![if v.same {
+            pick(
+                "continue",
+                "Continue".to_string(),
+                "the file already matches".to_string(),
+                Some("Continue".to_string()),
+            )
+        } else {
+            pick(
+                "write",
+                "Write igris.toml".to_string(),
+                v.path.clone(),
+                Some("Write igris.toml".to_string()),
+            )
+        }];
+        // Right after a write the file is where the user asked: Continue is the way on.
+        if let Some(other) = v.other.filter(|_| !(v.same && v.outcome.is_some())) {
+            c.push(pick(
+                "switch",
+                format!("Put it in {other} instead"),
+                String::new(),
+                Some("Use the other place".to_string()),
+            ));
+        }
+        c
+    }
+
+    /// Move the diff window by `by` lines; the last line is the last position.
+    pub fn scroll_diff(&mut self, by: isize) {
+        let last = self
+            .link
+            .as_ref()
+            .map_or(0, |v| v.diff.len().saturating_sub(1));
+        self.scroll = self.scroll.saturating_add_signed(by).min(last);
     }
 
     /// The chosen tools with what is known of each, in the order Verify lists them.
@@ -729,13 +834,14 @@ impl ChainUi {
             }
             Step::Verify => {
                 let c = self.choices(snap).get(self.cursor)?.clone();
+                self.hint = None;
                 match c.id.as_str() {
                     "all" => Some(Want::CheckAll),
                     "continue" => {
                         self.verified = true;
                         self.step = self.first_open();
                         self.cursor = 0;
-                        None
+                        (self.step == Step::Link).then_some(Want::Plan)
                     }
                     id => {
                         let id = id.strip_prefix("tool:")?;
@@ -744,6 +850,26 @@ impl ChainUi {
                             .is_some_and(has_check)
                             .then_some(Want::Check(row.id))
                     }
+                }
+            }
+            Step::Link => {
+                let c = self.choices(snap).get(self.cursor)?.clone();
+                match c.id.as_str() {
+                    "write" => Some(Want::Apply),
+                    "switch" => {
+                        self.scroll = 0;
+                        Some(Want::Switch)
+                    }
+                    "again" => Some(Want::Plan),
+                    "fresh" => Some(Want::StartFresh),
+                    "continue" => {
+                        self.linked = true;
+                        self.step = self.first_open();
+                        self.cursor = 0;
+                        self.scroll = 0;
+                        None
+                    }
+                    _ => None,
                 }
             }
             Step::End => None,
@@ -843,7 +969,14 @@ impl ChainUi {
                 self.step = Step::Assistant;
             }
             Step::End => {
+                self.linked = false;
+                self.link = None;
+                self.step = Step::Link;
+            }
+            Step::Link => {
                 self.verified = false;
+                self.link = None;
+                self.scroll = 0;
                 self.step = Step::Verify;
             }
             Step::Verify => {
@@ -953,12 +1086,29 @@ impl ChainUi {
                 "checked".to_string(),
             ));
         }
+        if self.linked
+            && let Some(v) = &self.link
+        {
+            h.push((
+                "Link".to_string(),
+                "igris.toml".to_string(),
+                if v.in_repo {
+                    "in this repository"
+                } else {
+                    "in your user config"
+                }
+                .to_string(),
+            ));
+        }
         h
     }
 
     /// A dim line for a question with nothing to pick because the app is working: an install or a
     /// live check that is running.
     pub fn wait_line(&self, snap: &Snapshot) -> Option<String> {
+        if self.step == Step::Link {
+            return Some("Preparing the change to igris.toml.".to_string());
+        }
         if self.step == Step::Verify {
             let running: Vec<(&str, u64)> = self
                 .verify_rows(snap)
@@ -1019,6 +1169,12 @@ impl ChainUi {
                 "These paths wait for a human before a merge:".to_string(),
                 format!("{} · edit them in igris.toml", self.risky.join(", ")),
             ],
+            (Step::Link, _) => self
+                .link
+                .as_ref()
+                .and_then(|v| v.outcome.as_ref()?.as_ref().ok())
+                .map(|done| vec![done.clone()])
+                .unwrap_or_default(),
             _ => vec![],
         }
     }
@@ -1071,10 +1227,19 @@ impl ChainUi {
                 }
             }
             Step::Pipeline => self.hint.clone(),
+            Step::Link => {
+                let v = self.link.as_ref()?;
+                let mut lines = v.problems.clone();
+                if let Some(Err(e)) = &v.outcome {
+                    lines.push(format!("Could not write: {e}. Nothing was changed."));
+                }
+                (!lines.is_empty()).then(|| lines.join("\n"))
+            }
             Step::Verify => self
                 .verify_rows(snap)
                 .iter()
-                .find_map(|r| self.failure(r.id)),
+                .find_map(|r| self.failure(r.id))
+                .or_else(|| self.hint.clone()),
             Step::Builder | Step::Reviewer if !snap.agents.iter().any(|a| a.found) => {
                 Some(format!(
                     "No coding agent is installed. Install one, then press r to re-scan. {}",
@@ -2325,6 +2490,223 @@ mod tests {
         u
     }
 
+    /// On the Link question, the engines not asked yet: no view, nothing planned.
+    fn at_link(s: &Snapshot) -> ChainUi {
+        let mut u = at_verify(s);
+        passed(&mut u, &["herdr", "claude", "codex"]);
+        assert_eq!(u.enter(s), Some(Want::Plan));
+        u
+    }
+
+    fn view(diff: Vec<DiffLine>, same: bool) -> LinkView {
+        LinkView {
+            path: "/repo/igris.toml".into(),
+            in_repo: true,
+            other: Some("your user config folder"),
+            existed: !diff.iter().all(|l| matches!(l, DiffLine::Add(_))),
+            same,
+            diff,
+            ..LinkView::default()
+        }
+    }
+
+    fn added(n: usize) -> Vec<DiffLine> {
+        (0..n).map(|i| DiffLine::Add(format!("line {i}"))).collect()
+    }
+
+    fn ids(u: &ChainUi, s: &Snapshot) -> Vec<String> {
+        u.choices(s).into_iter().map(|c| c.id).collect()
+    }
+
+    #[test]
+    fn continue_on_verify_opens_link_and_asks_the_app_to_plan_the_change() {
+        let s = ready();
+        let u = at_link(&s);
+        assert_eq!((u.step, u.verified, u.linked), (Step::Link, true, false));
+        assert!(u.link.is_none(), "the model plans nothing itself");
+    }
+
+    #[test]
+    fn link_waits_while_the_app_has_not_planned_the_change() {
+        let s = ready();
+        let u = at_link(&s);
+        assert!(u.choices(&s).is_empty());
+        assert!(u.wait_line(&s).is_some_and(|w| w.contains("igris.toml")));
+    }
+
+    #[test]
+    fn a_change_to_write_leads_with_write_then_offers_the_other_place() {
+        let s = ready();
+        let mut u = at_link(&s);
+        u.link = Some(view(added(3), false));
+        assert_eq!(ids(&u, &s), ["write", "switch"]);
+        assert_eq!(u.enter(&s), Some(Want::Apply));
+        assert_eq!(
+            (u.step, u.linked),
+            (Step::Link, false),
+            "asking to write answers nothing"
+        );
+        u.cursor = 1;
+        assert_eq!(u.enter(&s), Some(Want::Switch));
+    }
+
+    #[test]
+    fn the_switch_row_names_the_other_place_and_is_absent_without_one() {
+        let s = ready();
+        let mut u = at_link(&s);
+        u.link = Some(view(added(3), false));
+        let switch = u.choices(&s).remove(1);
+        assert!(
+            switch.label.contains("your user config folder"),
+            "{switch:?}"
+        );
+        u.link.as_mut().unwrap().other = None;
+        assert_eq!(ids(&u, &s), ["write"]);
+    }
+
+    #[test]
+    fn a_file_that_already_matches_offers_continue_and_continue_ends_link() {
+        let s = ready();
+        let mut u = at_link(&s);
+        u.link = Some(view(vec![DiffLine::Same("a".into())], true));
+        assert_eq!(ids(&u, &s)[0], "continue");
+        assert_eq!(u.enter(&s), None);
+        assert_eq!((u.step, u.linked), (Step::End, true));
+    }
+
+    #[test]
+    fn problems_offer_to_try_again_and_a_broken_file_offers_the_defaults() {
+        let s = ready();
+        let mut u = at_link(&s);
+        let mut v = view(vec![], false);
+        v.problems = vec!["Cannot read /repo/igris.toml: denied".into()];
+        u.link = Some(v.clone());
+        assert_eq!(ids(&u, &s), ["again"]);
+        assert_eq!(u.enter(&s), Some(Want::Plan));
+        v.broken = true;
+        u.link = Some(v);
+        assert_eq!(ids(&u, &s), ["fresh"]);
+        assert_eq!(u.enter(&s), Some(Want::StartFresh));
+        assert!(u.blocker(&s).is_some_and(|b| b.contains("denied")));
+    }
+
+    #[test]
+    fn a_failed_write_is_said_in_words_and_changes_nothing_here() {
+        let s = ready();
+        let mut u = at_link(&s);
+        let mut v = view(added(2), false);
+        v.outcome = Some(Err("Permission denied".into()));
+        u.link = Some(v);
+        let b = u.blocker(&s).unwrap();
+        assert!(
+            b.contains("Permission denied") && b.contains("Nothing was changed"),
+            "{b}"
+        );
+        assert_eq!(ids(&u, &s)[0], "write", "the user can try again");
+    }
+
+    #[test]
+    fn a_written_file_says_where_and_continue_leads() {
+        let s = ready();
+        let mut u = at_link(&s);
+        let mut v = view(vec![DiffLine::Same("a".into())], true);
+        v.outcome = Some(Ok(
+            "Wrote /repo/igris.toml. Commit it before you run a task.".into(),
+        ));
+        u.link = Some(v);
+        assert_eq!(ids(&u, &s)[0], "continue");
+        let n = u.note().join(" ");
+        assert!(n.contains("Wrote /repo/igris.toml"), "{n}");
+    }
+
+    #[test]
+    fn after_a_write_the_other_place_is_not_offered_but_before_it_is() {
+        let s = ready();
+        let mut u = at_link(&s);
+        let mut v = view(vec![DiffLine::Same("a".into())], true);
+        u.link = Some(v.clone());
+        assert_eq!(
+            ids(&u, &s),
+            ["continue", "switch"],
+            "a file that matches may still go elsewhere"
+        );
+        v.outcome = Some(Ok("Wrote /repo/igris.toml.".into()));
+        u.link = Some(v);
+        assert_eq!(
+            ids(&u, &s),
+            ["continue"],
+            "it was just written: Continue is the way on"
+        );
+    }
+
+    #[test]
+    fn back_from_link_returns_to_verify_and_forgets_the_plan() {
+        let s = ready();
+        let mut u = at_link(&s);
+        u.link = Some(view(added(3), false));
+        u.back(&s);
+        assert_eq!(u.step, Step::Verify);
+        assert!(u.link.is_none() && !u.verified && !u.linked);
+    }
+
+    #[test]
+    fn back_from_the_end_returns_to_link_and_unanswers_it() {
+        let s = ready();
+        let mut u = at_link(&s);
+        u.link = Some(view(vec![DiffLine::Same("a".into())], true));
+        u.enter(&s);
+        assert_eq!(u.step, Step::End);
+        u.back(&s);
+        assert_eq!((u.step, u.linked, u.verified), (Step::Link, false, true));
+        assert!(u.link.is_none(), "the app plans it again");
+    }
+
+    #[test]
+    fn a_scan_never_moves_the_chain_off_link() {
+        let s = ready();
+        let mut u = at_link(&s);
+        u.link = Some(view(added(3), false));
+        u.settle(&s);
+        assert_eq!((u.step, u.linked), (Step::Link, false));
+        let mut gone = ready();
+        gone.agents.retain(|a| a.kind != "codex");
+        u.settle(&gone);
+        assert_eq!(
+            u.step,
+            Step::Reviewer,
+            "a lost agent still reopens its question"
+        );
+        assert!(u.link.is_none() && !u.linked);
+    }
+
+    #[test]
+    fn the_diff_scrolls_by_pages_and_stops_at_its_ends() {
+        let s = ready();
+        let mut u = at_link(&s);
+        u.link = Some(view(added(30), false));
+        u.scroll_diff(10);
+        assert_eq!(u.scroll, 10);
+        u.scroll_diff(100);
+        assert_eq!(u.scroll, 29, "the last line is the last position");
+        u.scroll_diff(-100);
+        assert_eq!(u.scroll, 0);
+    }
+
+    #[test]
+    fn history_names_the_file_after_link_is_answered() {
+        let s = ready();
+        let mut u = at_link(&s);
+        u.link = Some(view(vec![DiffLine::Same("a".into())], true));
+        assert!(u.history(&s).iter().all(|h| h.0 != "Link"));
+        u.enter(&s);
+        let h = u.history(&s);
+        let link = h.iter().find(|h| h.0 == "Link").unwrap();
+        assert_eq!(
+            (link.1.as_str(), link.2.as_str()),
+            ("igris.toml", "in this repository")
+        );
+    }
+
     #[test]
     fn the_pipeline_question_follows_the_reviewer_and_lists_the_proposals_then_the_typing_row() {
         let s = ready();
@@ -2509,8 +2891,12 @@ mod tests {
         assert_eq!(u.choices(&s)[0].id, "all", "codex is still unchecked");
         passed(&mut u, &["codex"]);
         assert_eq!(u.choices(&s)[0].id, "continue");
-        assert_eq!(u.enter(&s), None);
-        assert_eq!((u.step, u.verified), (Step::End, true));
+        assert_eq!(
+            u.enter(&s),
+            Some(Want::Plan),
+            "Link is next, and it is planned"
+        );
+        assert_eq!((u.step, u.verified), (Step::Link, true));
     }
 
     #[test]
@@ -2624,12 +3010,12 @@ mod tests {
     }
 
     #[test]
-    fn the_end_follows_verify_and_back_from_it_returns_to_verify() {
+    fn link_follows_verify_and_back_from_it_returns_to_verify() {
         let s = ready();
         let mut u = at_verify(&s);
         passed(&mut u, &["herdr", "claude", "codex"]);
         u.enter(&s);
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Link);
         u.back(&s);
         assert_eq!((u.step, u.verified), (Step::Verify, false));
     }

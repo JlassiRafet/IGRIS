@@ -12,7 +12,7 @@ use super::state::{Effect, State};
 use super::tools_screen::{CheckState, Install};
 use crate::catalog::tool;
 use igris_detect::Snapshot;
-use model::{ChainUi, Proposal, Want, Work, WorkMap};
+use model::{ChainUi, LinkView, Proposal, Step, Want, Work, WorkMap};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
 
@@ -61,13 +61,38 @@ pub fn run(s: &mut State, w: Want) -> Effect {
                 _ => vec![],
             };
             if due.is_empty() {
-                s.toast = Some("Nothing to check: every tool with a live check has passed.".into());
+                // The chain draws no toast: the guidance box under the question says it.
+                if let Some(c) = s.chain.as_mut() {
+                    c.hint =
+                        Some("Nothing to check: every tool with a live check has passed.".into());
+                }
             }
             for id in due {
                 if !s.verify.queue.contains(&id) {
                     s.verify.queue.push(id);
                 }
             }
+            Effect::None
+        }
+        Want::Plan => {
+            plan(s);
+            Effect::None
+        }
+        // Plan once more first: the file shown is the file on disk now, never a stale diff.
+        Want::Apply => {
+            plan(s);
+            super::review::write(s)
+        }
+        Want::Switch => {
+            super::review::switch_target(s);
+            plan(s);
+            Effect::None
+        }
+        Want::StartFresh => {
+            if let Some(snap) = s.snapshot.clone() {
+                s.pipeline.start_fresh(&snap);
+            }
+            plan(s);
             Effect::None
         }
         Want::Attach(argv) => {
@@ -148,6 +173,69 @@ pub fn feed(s: &mut State) {
         .unwrap_or_default();
 }
 
+/// On the Link question: put the chain's answers into the form and plan the change to
+/// `igris.toml` with the Review engine. One small file is read, after every key, scan and write
+/// on that question, so what is shown is the file on disk now. Nothing is written here, and the
+/// form is not marked as edited (the app still quits at once).
+pub fn plan(s: &mut State) {
+    let Some(c) = s.chain.as_ref().filter(|c| c.step == Step::Link) else {
+        return;
+    };
+    let (builder, reviewer, check) = (c.builder.clone(), c.reviewer.clone(), c.check.clone());
+    let mirrored = match (builder, reviewer, check, s.pipeline.form.as_mut()) {
+        (Some(b), Some(r), Some(cmd), Some(f)) => f.answer(&b, &r, &cmd),
+        _ => Ok(()),
+    };
+    let broken = s.pipeline.broken.clone();
+    let mut view = match mirrored {
+        // The form keeps its old agents: show the problem and no diff, never the wrong file.
+        Err(e) => LinkView {
+            problems: vec![e],
+            ..LinkView::default()
+        },
+        Ok(()) => {
+            super::review::refresh(s);
+            let r = &s.review;
+            LinkView {
+                path: r
+                    .change
+                    .as_ref()
+                    .map(|c| c.path.display().to_string())
+                    .unwrap_or_default(),
+                existed: r.change.as_ref().is_some_and(|c| c.existing.is_some()),
+                same: r
+                    .change
+                    .as_ref()
+                    .is_some_and(|c| c.existing.as_deref() == Some(c.new.as_str())),
+                diff: r
+                    .change
+                    .as_ref()
+                    .map(|c| c.diff.clone())
+                    .unwrap_or_default(),
+                problems: r.problems.clone(),
+                ..LinkView::default()
+            }
+        }
+    };
+    if let Some(msg) = broken {
+        view.broken = true;
+        view.problems = vec![format!(
+            "The existing igris.toml cannot be used ({msg}). Start from the defaults to replace it; the old file is kept as a backup."
+        )];
+    }
+    view.in_repo = super::review::in_repo(s);
+    view.other = match (view.in_repo, s.home.is_some()) {
+        (true, true) => Some("your user config folder"),
+        (false, _) => Some("this repository"),
+        (true, false) => None,
+    };
+    view.outcome = s.review.outcome.clone();
+    if let Some(c) = s.chain.as_mut() {
+        c.scroll = c.scroll.min(view.diff.len().saturating_sub(1));
+        c.link = Some(view);
+    }
+}
+
 /// Hand the chain what the engines are doing now; when that changed, re-route its questions.
 pub fn sync(s: &mut State) {
     let work = work_of(s);
@@ -159,6 +247,9 @@ pub fn sync(s: &mut State) {
         c.resettle(snap, snap);
     }
 }
+
+/// Lines the diff moves on PageUp and PageDown (about what the smallest terminal shows).
+const DIFF_PAGE: isize = 5;
 
 /// A key in the chain. `snap` is `None` during the first scan: only quit works then. The answer is
 /// an `Action` only for what the app loop already handles (quit, re-scan); everything else is
@@ -181,6 +272,8 @@ pub fn key(ui: &mut ChainUi, snap: Option<&Snapshot>, k: KeyEvent) -> Option<Act
     match k.code {
         KeyCode::Up if n > 0 => ui.cursor = (ui.cursor + n - 1) % n,
         KeyCode::Down if n > 0 => ui.cursor = (ui.cursor + 1) % n,
+        KeyCode::PageDown if ui.step == Step::Link => ui.scroll_diff(DIFF_PAGE),
+        KeyCode::PageUp if ui.step == Step::Link => ui.scroll_diff(-DIFF_PAGE),
         KeyCode::Enter => return ui.enter(snap).map(Action::Chain),
         KeyCode::Left | KeyCode::Esc => ui.back(snap),
         KeyCode::Char('r') => return Some(Action::Rescan),
@@ -652,9 +745,227 @@ mod tests {
         }
         assert_eq!(update(&mut st, Action::Chain(Want::CheckAll)), Effect::None);
         assert!(st.verify.queue.is_empty());
+        let c = st.chain.as_ref().unwrap();
+        let said = c.blocker(st.snapshot.as_ref().unwrap());
         assert!(
-            st.toast.is_some(),
-            "a key that changes nothing must say why"
+            said.is_some_and(|t| t.contains("Nothing to check")),
+            "a key that changes nothing must say why, in the chain's own box (it draws no toast)"
         );
+    }
+
+    use crate::tui::apply::DiffLine;
+    use crate::tui::detect_worker::Msg as WorkerMsg;
+    use crate::tui::state::Effect as Eff;
+
+    /// A persistent repository (and "home") on disk; the chain stands on Link with these answers.
+    fn link_app(toml: Option<&str>) -> (State, std::path::PathBuf, std::path::PathBuf) {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base = std::env::temp_dir().join(format!("igris-link-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (repo, home) = (base.join("repo"), base.join("home"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        if let Some(t) = toml {
+            std::fs::write(repo.join("igris.toml"), t).unwrap();
+        }
+        let mut st = State::new((100, 30));
+        st.repo = repo.clone();
+        st.home = Some(home.clone());
+        let mut u = ChainUi::new();
+        u.assistant = Some("cli".into());
+        u.builder = Some("claude".into());
+        u.reviewer = Some("codex".into());
+        u.check = Some("make qr".into());
+        u.verified = true;
+        u.step = Step::Link;
+        st.chain = Some(u);
+        st.apply(WorkerMsg::Detected(Box::new(ready())));
+        (st, repo, home)
+    }
+
+    fn link(st: &State) -> &super::model::LinkView {
+        st.chain.as_ref().unwrap().link.as_ref().expect("planned")
+    }
+
+    fn adds(st: &State) -> Vec<String> {
+        link(st)
+            .diff
+            .iter()
+            .filter_map(|l| match l {
+                DiffLine::Add(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_plan_mirrors_the_chains_answers_into_a_diff_and_writes_nothing() {
+        let (mut st, repo, _) = link_app(None);
+        plan(&mut st);
+        let v = link(&st);
+        assert!(v.in_repo && !v.existed && !v.same, "{v:?}");
+        assert!(v.path.ends_with("igris.toml"));
+        let a = adds(&st).join("\n");
+        assert!(
+            a.contains("builder = \"claude\"") && a.contains("reviewer = \"codex\""),
+            "{a}"
+        );
+        assert!(a.contains("command = \"make qr\""), "{a}");
+        assert!(
+            !repo.join("igris.toml").exists(),
+            "nothing is written before the yes"
+        );
+        assert!(
+            !st.dirty,
+            "a plan is not an unsaved edit: q must still quit at once"
+        );
+        assert_eq!(update(&mut st, Action::Quit), Eff::Quit);
+    }
+
+    #[test]
+    fn an_existing_file_shows_only_what_changes() {
+        let (mut st, _, _) = link_app(Some(
+            "[agents]\nbuilder = \"codex\"\nreviewer = \"codex\"\n[checks]\ncommand = \"make qr\"\n",
+        ));
+        plan(&mut st);
+        let v = link(&st);
+        assert!(v.existed && !v.same);
+        let removed: Vec<_> = v
+            .diff
+            .iter()
+            .filter(|l| matches!(l, DiffLine::Del(t) if t.contains("builder")))
+            .collect();
+        assert_eq!(removed.len(), 1, "only the builder changed: {:?}", v.diff);
+        assert!(adds(&st).iter().any(|l| l.contains("builder = \"claude\"")));
+    }
+
+    #[test]
+    fn apply_writes_the_planned_change_and_the_chain_then_offers_continue() {
+        let (mut st, repo, _) = link_app(None);
+        plan(&mut st);
+        let Eff::Write(change) = update(&mut st, Action::Chain(Want::Apply)) else {
+            panic!("a yes writes");
+        };
+        assert!(
+            !repo.join("igris.toml").exists(),
+            "the effect is not the write"
+        );
+        crate::tui::apply::apply(&change).unwrap();
+        st.finish_apply(Ok(crate::tui::apply::Applied {
+            path: change.path.clone(),
+            backup: None,
+        }));
+        let v = link(&st);
+        assert!(v.same, "the file matches after the write");
+        assert!(
+            v.outcome
+                .as_ref()
+                .is_some_and(|o| o.as_ref().is_ok_and(|t| t.contains("Wrote")))
+        );
+        let c = st.chain.as_mut().unwrap();
+        assert_eq!(c.step, Step::Link, "the user sees where it went first");
+        assert_eq!(c.choices(st.snapshot.as_ref().unwrap())[0].id, "continue");
+    }
+
+    #[test]
+    fn apply_plans_again_so_a_file_changed_on_disk_is_never_overwritten_by_a_stale_diff() {
+        let (mut st, repo, _) = link_app(None);
+        plan(&mut st);
+        std::fs::write(repo.join("igris.toml"), "# written by hand meanwhile\n").unwrap();
+        let Eff::Write(change) = update(&mut st, Action::Chain(Want::Apply)) else {
+            panic!("a yes writes");
+        };
+        assert_eq!(
+            change.existing.as_deref(),
+            Some("# written by hand meanwhile\n")
+        );
+        assert!(
+            change
+                .diff
+                .iter()
+                .any(|l| matches!(l, DiffLine::Del(t) if t.contains("by hand")))
+        );
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_chain_on_link_with_the_reason_and_the_file_untouched() {
+        let (mut st, repo, _) = link_app(None);
+        plan(&mut st);
+        update(&mut st, Action::Chain(Want::Apply));
+        st.finish_apply(Err("denied".into()));
+        let v = link(&st);
+        assert!(!v.same, "nothing was written");
+        assert_eq!(v.outcome, Some(Err("denied".into())));
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Link);
+        assert!(!repo.join("igris.toml").exists());
+    }
+
+    #[test]
+    fn switch_flips_between_this_repository_and_the_user_config_folder() {
+        let (mut st, _, home) = link_app(None);
+        plan(&mut st);
+        update(&mut st, Action::Chain(Want::Switch));
+        let v = link(&st);
+        assert!(
+            !v.in_repo && v.path.starts_with(&home.display().to_string()),
+            "{v:?}"
+        );
+        update(&mut st, Action::Chain(Want::Switch));
+        assert!(link(&st).in_repo);
+    }
+
+    #[test]
+    fn an_unreadable_file_says_so_and_start_fresh_plans_the_defaults() {
+        let (mut st, _, _) = link_app(Some("this is [ not toml"));
+        plan(&mut st);
+        let v = link(&st);
+        assert!(v.broken && !v.problems.is_empty(), "{v:?}");
+        update(&mut st, Action::Chain(Want::StartFresh));
+        let v = link(&st);
+        assert!(!v.broken && v.problems.is_empty(), "{v:?}");
+        assert!(
+            adds(&st)
+                .iter()
+                .any(|l| l.contains("command = \"make qr\""))
+        );
+    }
+
+    #[test]
+    fn an_answer_the_form_does_not_know_is_a_problem_in_words_not_a_silent_old_value() {
+        let (mut st, _, _) = link_app(Some("[agents]\nbuilder = \"codex\"\n"));
+        st.chain.as_mut().unwrap().builder = Some("no-such-agent".into());
+        plan(&mut st);
+        let v = link(&st);
+        assert!(
+            v.diff.is_empty(),
+            "no diff is shown for a builder that was not set"
+        );
+        assert!(
+            v.problems.iter().any(|p| p.contains("no-such-agent")),
+            "{v:?}"
+        );
+    }
+
+    #[test]
+    fn planning_does_nothing_off_the_link_question() {
+        let (mut st, _, _) = link_app(None);
+        st.chain.as_mut().unwrap().step = Step::Verify;
+        plan(&mut st);
+        assert!(st.chain.as_ref().unwrap().link.is_none());
+    }
+
+    #[test]
+    fn page_keys_scroll_the_diff_and_up_down_still_move_the_cursor() {
+        let (mut st, _, _) = link_app(None);
+        plan(&mut st);
+        let s = st.snapshot.clone().unwrap();
+        let c = st.chain.as_mut().unwrap();
+        key(c, Some(&s), k(KeyCode::PageDown));
+        assert!(c.scroll > 0);
+        key(c, Some(&s), k(KeyCode::PageUp));
+        assert_eq!(c.scroll, 0);
+        key(c, Some(&s), k(KeyCode::Down));
+        assert_eq!((c.cursor, c.scroll), (1, 0));
     }
 }

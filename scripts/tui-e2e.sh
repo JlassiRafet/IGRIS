@@ -277,11 +277,21 @@ echo "ok  chain: a typed command (with q and r in it) is stored and opens Verify
 # Verify: Check all runs the fakes' live checks (they answer at once); Continue appears when they pass.
 tmux send-keys -t "$CH" Enter; chain_wait "Enter  Continue" 20
 tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no result on the Verify rows"
-tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 5
+tmux send-keys -t "$CH" Enter; chain_wait "Link: write these answers to igris.toml" 5
 tmux capture-pane -t "$CH" -p | grep -q "Verify  *3 tools" || chain_fail "Verify is not in the history"
+echo "ok  chain: Verify checks every tool live and Continue appears when they pass"
+# Link: the diff shows the typed command, nothing is on disk before the yes, one Enter writes it.
+tmux capture-pane -t "$CH" -p | grep -q 'command = "make qr"' || chain_fail "the diff does not show the typed command"
+[ ! -e "$REPO/igris.toml" ] || chain_fail "igris.toml exists before the yes"
+tmux send-keys -t "$CH" Enter; chain_wait "Wrote " 5
+grep -q 'command = "make qr"' "$REPO/igris.toml" || chain_fail "igris.toml lacks the typed command"
+tmux capture-pane -t "$CH" -p | grep -q "Enter  Continue" || chain_fail "no Continue after the write"
+tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 5
+tmux capture-pane -t "$CH" -p | grep -q "Link  *igris.toml" || chain_fail "Link is not in the history"
 tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
-echo "ok  chain: Verify checks every tool live, Continue appears when they pass, and the chain reaches its end"
+rm -f "$REPO/igris.toml" "$REPO/igris.toml.bak"
+echo "ok  chain: Link shows the diff, writes only after Enter, and the chain reaches its end"
 
 # C: Herdr is not on PATH: its install is the one a runnable catalog command exists for. A fake `sh`
 #    that only sleeps stands in for the installer (nothing is downloaded), so the install shows as

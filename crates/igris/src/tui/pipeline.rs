@@ -211,6 +211,27 @@ impl PipelineForm {
         }
     }
 
+    /// Set the agents and the check command from the chain's answers, leaving every other field
+    /// as it was. An answer that is not in a list is refused and nothing at all is changed.
+    pub fn answer(&mut self, builder: &str, reviewer: &str, command: &str) -> Result<(), String> {
+        let at = |s: &Select, what: &str, label: &str| {
+            s.items
+                .iter()
+                .position(|i| i.label == label && i.enabled)
+                .ok_or_else(|| {
+                    format!("{label} is not an agent kind IGRIS can write as the {what}.")
+                })
+        };
+        let (b, r) = (
+            at(&self.builder, "builder", builder)?,
+            at(&self.reviewer, "reviewer", reviewer)?,
+        );
+        self.builder.index = b;
+        self.reviewer.index = r;
+        self.command = Input::new(command);
+        Ok(())
+    }
+
     fn label(s: &Select) -> String {
         s.current().map(|i| i.label.clone()).unwrap_or_default()
     }
@@ -565,6 +586,40 @@ mod tests {
         assert!(
             msg.contains("igris.toml") && msg.contains("unknown field `bogus`"),
             "{msg}"
+        );
+    }
+
+    #[test]
+    fn answers_set_the_agents_and_the_command_and_leave_the_rest_of_the_form() {
+        let snap = snap_with(&[("claude", Login::LoggedIn), ("codex", Login::LoggedIn)]);
+        let mut c = Config::default();
+        c.policy.risky_paths = vec!["secrets/**".into()];
+        c.agents.builder_args = vec!["--x".into()];
+        let mut f = PipelineForm::from_config(&c, &snap);
+        f.answer("claude", "codex", "make qr").unwrap();
+        let out = f.to_config().unwrap();
+        assert_eq!(
+            (
+                out.agents.builder.as_str(),
+                out.agents.reviewer.as_str(),
+                out.checks.command.as_str()
+            ),
+            ("claude", "codex", "make qr")
+        );
+        assert_eq!(out.policy.risky_paths, ["secrets/**"]);
+        assert_eq!(out.agents.builder_args, ["--x"]);
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_kind_is_refused_and_the_form_keeps_its_value() {
+        let snap = snap_with(&[("claude", Login::LoggedIn)]);
+        let mut f = PipelineForm::from_config(&Config::default(), &snap);
+        let before = f.clone();
+        let err = f.answer("claude", "nope-agent", "make qr").unwrap_err();
+        assert!(err.contains("nope-agent"), "{err}");
+        assert_eq!(
+            f, before,
+            "a refused answer changes nothing, not even the builder"
         );
     }
 }

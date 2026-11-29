@@ -23,10 +23,18 @@ pub struct ReviewUi {
     pub change: Option<Change>,
     /// Why there is nothing to apply yet, in words.
     pub problems: Vec<String>,
+    /// The last write: the words for a success, or why it failed. The chain shows it; a new
+    /// target clears it.
+    pub outcome: Option<Result<String, String>>,
 }
 
 fn user_config(s: &State) -> Option<PathBuf> {
     s.home.as_ref().map(|h| Target::UserConfig.path(&s.repo, h))
+}
+
+/// The change goes in this repository (else the user's config folder).
+pub fn in_repo(s: &State) -> bool {
+    chosen(s) == Target::Repo
 }
 
 fn chosen(s: &State) -> Target {
@@ -113,14 +121,25 @@ pub fn update(s: &mut State, a: Action) -> Effect {
 
 fn activate(s: &mut State) -> Effect {
     if s.review.focus == 0 {
-        let other = match chosen(s) {
-            Target::Repo => Target::UserConfig,
-            Target::UserConfig => Target::Repo,
-        };
-        s.review.target = Some(other);
-        s.review.scroll = 0;
+        switch_target(s);
         return Effect::None;
     }
+    write(s)
+}
+
+/// The other place: this repository or the user's config folder. Shared with the chain.
+pub fn switch_target(s: &mut State) {
+    let other = match chosen(s) {
+        Target::Repo => Target::UserConfig,
+        Target::UserConfig => Target::Repo,
+    };
+    s.review.target = Some(other);
+    s.review.scroll = 0;
+    s.review.outcome = None;
+}
+
+/// The write the planned change asks for, or why there is none. Shared with the chain.
+pub fn write(s: &mut State) -> Effect {
     match &s.review.change {
         Some(c) if c.existing.as_deref() == Some(c.new.as_str()) => {
             s.toast = Some("Nothing to apply: the file already matches.".into());
@@ -149,18 +168,25 @@ impl State {
                 } else {
                     ""
                 };
-                self.toast = Some(match done.backup {
+                let text = match done.backup {
                     Some(b) => format!(
                         "Wrote {}.{commit} The old file is kept as {}; do not commit that copy.",
                         done.path.display(),
                         b.display()
                     ),
                     None => format!("Wrote {}.{commit}", done.path.display()),
-                });
+                };
+                self.toast = Some(text.clone());
+                refresh(self);
+                self.review.outcome = Some(Ok(text));
             }
-            Err(e) => self.toast = Some(format!("Could not write: {e}. Nothing was changed.")),
+            Err(e) => {
+                self.toast = Some(format!("Could not write: {e}. Nothing was changed."));
+                refresh(self);
+                self.review.outcome = Some(Err(e));
+            }
         }
-        refresh(self);
+        super::chain::plan(self);
     }
 }
 
