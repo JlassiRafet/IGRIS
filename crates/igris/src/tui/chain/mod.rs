@@ -984,14 +984,14 @@ mod tests {
 
     #[test]
     fn switch_flips_between_this_repository_and_the_user_config_folder() {
-        let (mut st, _, home) = link_app(None);
+        let (mut st, repo, home) = link_app(None);
         plan(&mut st);
         update(&mut st, Action::Chain(Want::Switch));
         let v = link(&st);
-        assert!(
-            !v.in_repo && v.path.starts_with(&home.display().to_string()),
-            "{v:?}"
-        );
+        // The user config folder is platform-specific (APPDATA wins on Windows): ask the same
+        // function the engine uses, never assume it sits under the home folder.
+        let want = crate::tui::apply::Target::UserConfig.path(&repo, &home);
+        assert!(!v.in_repo && v.path == want.display().to_string(), "{v:?}");
         update(&mut st, Action::Chain(Want::Switch));
         assert!(link(&st).in_repo);
     }
