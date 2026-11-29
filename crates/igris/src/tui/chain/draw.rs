@@ -243,9 +243,9 @@ fn link_block(
             if ascii { "[x]" } else { "✓" }
         )
     } else if !v.existed {
-        format!("New file, {add} lines")
+        format!("New file, {add} line{}", if add == 1 { "" } else { "s" })
     } else {
-        format!("+{add} added   {sign}{del} removed   The old file is kept as a backup")
+        format!("+{add} added   {sign}{del} removed")
     };
     let from = ui.scroll.min(v.diff.len().saturating_sub(1));
     let to = (from + window).min(v.diff.len());
@@ -1679,6 +1679,34 @@ mod tests {
         assert!(
             text.contains("Preparing the change to igris.toml"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn a_new_file_of_one_line_is_singular() {
+        let s = ready_pair();
+        let u = on_link(&s, fresh_file(1), false);
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(
+            text.contains("New file, 1 line") && !text.contains("1 lines"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn at_80x24_an_existing_files_summary_keeps_the_range_and_the_scroll_hint() {
+        let s = ready_pair();
+        let mut diff = vec![DiffLine::Del("builder = \"codex\"".into())];
+        diff.extend(fresh_file(40));
+        let u = on_link(&s, diff, false);
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(
+            text.contains("+40 added") && text.contains("PgUp/PgDn scroll"),
+            "{text}"
+        );
+        assert!(
+            text.contains("kept as a backup"),
+            "the backup is still said:\n{text}"
         );
     }
 }

@@ -80,7 +80,24 @@ pub fn run(s: &mut State, w: Want) -> Effect {
         }
         // Plan once more first: the file shown is the file on disk now, never a stale diff.
         Want::Apply => {
+            let shown = s
+                .chain
+                .as_ref()
+                .and_then(|c| c.link.as_ref())
+                .map(|v| (v.path.clone(), v.diff.clone()));
             plan(s);
+            let now = s
+                .chain
+                .as_ref()
+                .and_then(|c| c.link.as_ref())
+                .map(|v| (v.path.clone(), v.diff.clone()));
+            if shown.is_some() && shown != now {
+                // The yes was for another diff: show this one and ask again.
+                if let Some(c) = s.chain.as_mut() {
+                    c.hint = Some("igris.toml changed on disk since the diff was shown. Review the new diff, then press Enter again.".into());
+                }
+                return Effect::None;
+            }
             super::review::write(s)
         }
         Want::Switch => {
@@ -182,9 +199,16 @@ pub fn plan(s: &mut State) {
         return;
     };
     let (builder, reviewer, check) = (c.builder.clone(), c.reviewer.clone(), c.check.clone());
+    if c.link.is_none() {
+        // A new visit: an earlier write or failure belongs to an earlier plan.
+        s.review.outcome = None;
+    }
     let mirrored = match (builder, reviewer, check, s.pipeline.form.as_mut()) {
-        (Some(b), Some(r), Some(cmd), Some(f)) => f.answer(&b, &r, &cmd),
-        _ => Ok(()),
+        (Some(b), Some(r), Some(cmd), Some(f)) => f
+            .answer(&b, &r, &cmd)
+            .map_err(|e| format!("{e} Press the left arrow to go back and choose another.")),
+        (_, _, _, None) => Err("The setup is not ready yet: wait for the scan to finish.".into()),
+        _ => Err("An answer is missing: press the left arrow to go back and answer it.".into()),
     };
     let broken = s.pipeline.broken.clone();
     let mut view = match mirrored {
@@ -869,22 +893,79 @@ mod tests {
     }
 
     #[test]
-    fn apply_plans_again_so_a_file_changed_on_disk_is_never_overwritten_by_a_stale_diff() {
+    fn a_file_changed_on_disk_after_the_diff_was_shown_is_shown_again_and_not_written_blind() {
         let (mut st, repo, _) = link_app(None);
         plan(&mut st);
         std::fs::write(repo.join("igris.toml"), "# written by hand meanwhile\n").unwrap();
+        assert_eq!(
+            update(&mut st, Action::Chain(Want::Apply)),
+            Eff::None,
+            "the user approved another diff: show the new one first"
+        );
+        let said = st
+            .chain
+            .as_ref()
+            .unwrap()
+            .blocker(st.snapshot.as_ref().unwrap());
+        assert!(
+            said.as_deref()
+                .is_some_and(|t| t.contains("changed on disk")),
+            "{said:?}"
+        );
+        assert!(
+            link(&st)
+                .diff
+                .iter()
+                .any(|l| matches!(l, DiffLine::Del(t) if t.contains("by hand"))),
+            "the new diff is on screen"
+        );
         let Eff::Write(change) = update(&mut st, Action::Chain(Want::Apply)) else {
-            panic!("a yes writes");
+            panic!("the second yes writes what is on screen");
         };
         assert_eq!(
             change.existing.as_deref(),
             Some("# written by hand meanwhile\n")
         );
+    }
+
+    #[test]
+    fn a_new_visit_to_link_forgets_the_last_write() {
+        let (mut st, _, _) = link_app(None);
+        plan(&mut st);
+        update(&mut st, Action::Chain(Want::Apply));
+        st.finish_apply(Err("denied".into()));
+        assert!(link(&st).outcome.is_some());
+        let snap = st.snapshot.clone().unwrap();
+        let c = st.chain.as_mut().unwrap();
+        c.back(&snap);
+        c.step = Step::Link;
+        plan(&mut st);
+        assert_eq!(
+            link(&st).outcome,
+            None,
+            "an old write or failure is not this plan's"
+        );
+    }
+
+    #[test]
+    fn a_missing_answer_is_a_problem_in_words_not_the_forms_old_value() {
+        let (mut st, _, _) = link_app(Some("[agents]\nreviewer = \"codex\"\n"));
+        st.chain.as_mut().unwrap().reviewer = None;
+        plan(&mut st);
+        let v = link(&st);
+        assert!(v.diff.is_empty(), "{v:?}");
+        assert!(v.problems.iter().any(|p| p.contains("missing")), "{v:?}");
+    }
+
+    #[test]
+    fn an_unusable_answer_says_how_to_get_out() {
+        let (mut st, _, _) = link_app(None);
+        st.chain.as_mut().unwrap().builder = Some("no-such-agent".into());
+        plan(&mut st);
         assert!(
-            change
-                .diff
-                .iter()
-                .any(|l| matches!(l, DiffLine::Del(t) if t.contains("by hand")))
+            link(&st).problems.iter().any(|p| p.contains("go back")),
+            "{:?}",
+            link(&st)
         );
     }
 

@@ -854,6 +854,7 @@ impl ChainUi {
             }
             Step::Link => {
                 let c = self.choices(snap).get(self.cursor)?.clone();
+                self.hint = None;
                 match c.id.as_str() {
                     "write" => Some(Want::Apply),
                     "switch" => {
@@ -956,6 +957,8 @@ impl ChainUi {
     /// One step back; the answer of the step landed on, and every later one, is cleared. From an
     /// install or connect question it goes back to choose another agent.
     pub fn back(&mut self, snap: &Snapshot) {
+        // A message belongs to the question it was shown on.
+        self.hint = None;
         match self.step {
             Step::Reviewer => {
                 self.builder = None;
@@ -1169,12 +1172,16 @@ impl ChainUi {
                 "These paths wait for a human before a merge:".to_string(),
                 format!("{} · edit them in igris.toml", self.risky.join(", ")),
             ],
-            (Step::Link, _) => self
-                .link
-                .as_ref()
-                .and_then(|v| v.outcome.as_ref()?.as_ref().ok())
-                .map(|done| vec![done.clone()])
-                .unwrap_or_default(),
+            (Step::Link, _) => match self.link.as_ref() {
+                Some(v) => match &v.outcome {
+                    Some(Ok(done)) => vec![done.clone()],
+                    None if v.existed && !v.same => {
+                        vec!["The old file is kept as a backup next to it.".to_string()]
+                    }
+                    _ => vec![],
+                },
+                None => vec![],
+            },
             _ => vec![],
         }
     }
@@ -1233,6 +1240,7 @@ impl ChainUi {
                 if let Some(Err(e)) = &v.outcome {
                     lines.push(format!("Could not write: {e}. Nothing was changed."));
                 }
+                lines.extend(self.hint.clone());
                 (!lines.is_empty()).then(|| lines.join("\n"))
             }
             Step::Verify => self
@@ -2636,6 +2644,20 @@ mod tests {
             ids(&u, &s),
             ["continue"],
             "it was just written: Continue is the way on"
+        );
+    }
+
+    #[test]
+    fn going_back_drops_a_hint_that_belonged_to_the_question_left() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        u.hint = Some("Nothing to check: every tool with a live check has passed.".into());
+        u.back(&s);
+        assert_eq!(u.step, Step::Pipeline);
+        assert_eq!(
+            u.blocker(&s),
+            None,
+            "the Pipeline question shows no stale Verify message"
         );
     }
 
