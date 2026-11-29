@@ -270,11 +270,11 @@ def login_shim(parent):
 
 
 def chain_screens(binary, out, scrub, chrome):
-    """The guided chain (IGRIS_CHAIN=1, slices 1 to 4a): the Assistant, Builder, Reviewer, Pipeline, Verify and end screens in the usual
+    """The guided chain (IGRIS_CHAIN=1, slices 1 to 4b): the Assistant, Builder, Reviewer, Pipeline, Verify, Link and end screens in the usual
     terminal, on a machine where the agents are logged in, in 16 colours and in an ASCII terminal."""
     repo, shim, git = demo_repo()
     (repo / "Cargo.toml").write_text('[package]\nname = "my-app"\n')  # so the Pipeline question has a proposal
-    atexit.register(lambda: (repo / "Cargo.toml").unlink(missing_ok=True))  # also when a wait times out
+    atexit.register(lambda: [(repo / f).unlink(missing_ok=True) for f in ("Cargo.toml", "igris.toml", "igris.toml.bak")])  # also when a wait times out
     private = tempfile.mkdtemp()
     runs = [("", "", shim), ("-logged-in", "", login_shim(private)), ("-16-colour", "COLORTERM=", shim), ("-ascii", "LC_ALL=C", shim)]
     shots = {}
@@ -298,6 +298,12 @@ def chain_screens(binary, out, scrub, chrome):
                 shots["chain-verify"] = t.text(True)
                 t.keys("Enter"); t.wait("Enter  Continue", 30); time.sleep(0.8)
                 shots["chain-verify-done"] = t.text(True)
+                t.keys("Enter"); t.wait("Link: write these answers to igris.toml"); time.sleep(0.8)
+                shots["chain-link"] = t.text(True)
+                t.keys("PageDown"); time.sleep(0.8)
+                shots["chain-link-scrolled"] = t.text(True)
+                t.keys("Enter"); t.wait("Wrote "); time.sleep(0.8)
+                shots["chain-link-written"] = t.text(True)
                 t.keys("Enter"); t.wait("This preview ends here"); time.sleep(0.8)
                 shots["chain-end"] = t.text(True)
         finally:

@@ -1,6 +1,7 @@
 //! The chain screen: header band, history of answered questions, the active question with its
 //! hint right under the options, and a one-line footer. Pure drawing of a `ChainUi`.
 use super::model::{ChainUi, Choice, Mark, Step, Work, name};
+use crate::tui::apply::DiffLine;
 use crate::tui::input::Input;
 use crate::tui::style::{GLOW, GUIDE, GUIDE_GLOW, LIGHT_BLUE, Role, SHEEN, rgb};
 use crate::tui::theme::{ColorDepth, Glyphs, Theme};
@@ -133,6 +134,10 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
             let options = ui.choices(snap);
             lines.push(Line::raw(""));
             lines.push(question(ui, &m, t));
+            // The planned change sits under the question; the options keep their rows below it.
+            let block = link_block(ui, options.len(), room, body.width, &m, t);
+            let room = room.saturating_sub(block.len()).max(1);
+            lines.extend(block);
             let rows = if let Some(field) = &ui.typing {
                 vec![(field_row(field, &m, t), None)]
             } else if options.is_empty() {
@@ -196,6 +201,83 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
         ])),
         a.footer,
     );
+}
+
+/// Most diff lines shown at once, however tall the terminal is.
+const DIFF_WINDOW_MAX: usize = 12;
+
+/// The Link question's change: one summary line, then a window of the diff that leaves `options`
+/// rows (and the action row, counted in `room` already) on screen. Empty with nothing to show.
+fn link_block(
+    ui: &ChainUi,
+    options: usize,
+    room: usize,
+    width: u16,
+    m: &Marks,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let Some(v) = ui
+        .link
+        .as_ref()
+        .filter(|v| ui.step == Step::Link && !v.diff.is_empty())
+    else {
+        return vec![];
+    };
+    let ascii = t.glyphs == Glyphs::Ascii;
+    let inner = usize::from(width).saturating_sub(4);
+    // The options win over the diff: with no spare row the diff is left out, and with one the
+    // summary alone stays.
+    if room < options + 1 {
+        ui.window.set(0);
+        return vec![];
+    }
+    let window = (room - options - 1).min(DIFF_WINDOW_MAX);
+    ui.window.set(window);
+    let (add, del) = v.diff.iter().fold((0, 0), |(a, d), l| match l {
+        DiffLine::Add(_) => (a + 1, d),
+        DiffLine::Del(_) => (a, d + 1),
+        DiffLine::Same(_) => (a, d),
+    });
+    let sign = if ascii { "-" } else { "−" };
+    let mut summary = if v.same {
+        format!(
+            "{} No changes: the file already matches",
+            if ascii { "[x]" } else { "✓" }
+        )
+    } else if !v.existed {
+        format!("New file, {add} line{}", if add == 1 { "" } else { "s" })
+    } else {
+        format!("+{add} added   {sign}{del} removed")
+    };
+    let from = ui.scroll.min(v.diff.len().saturating_sub(1));
+    let to = (from + window).min(v.diff.len());
+    if v.diff.len() > window && window > 0 {
+        summary.push_str(&format!(
+            " · lines {}-{} of {} · PgUp/PgDn scroll",
+            from + 1,
+            to,
+            v.diff.len()
+        ));
+    }
+    let rail = || Span::styled(format!("{}   ", m.rail), t.style(Role::Dim));
+    let mut rows = vec![Line::from(vec![
+        rail(),
+        Span::styled(widgets::fit(t, &summary, inner), t.style(Role::Info)),
+    ])];
+    for l in &v.diff[from..to] {
+        let (mark, text, style) = match l {
+            DiffLine::Same(x) => (" ", x, t.style(Role::Dim)),
+            DiffLine::Add(x) => ("+", x, t.style(Role::Ok)),
+            DiffLine::Del(x) => (if ascii { "-" } else { "−" }, x, t.style(Role::Bad)),
+        };
+        rows.push(Line::from(vec![
+            rail(),
+            Span::styled(mark, style),
+            Span::raw(" "),
+            Span::styled(widgets::fit(t, text, inner.saturating_sub(2)), style),
+        ]));
+    }
+    rows
 }
 
 /// How many rows `text` takes when wrapped greedily at `width` columns, one row at least per line.
@@ -262,6 +344,7 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
         ),
         Step::Pipeline => ("Pipeline", ": how does IGRIS check the work?".to_string()),
         Step::Verify => ("Verify", ": check every tool you chose, live".to_string()),
+        Step::Link => ("Link", ": write these answers to igris.toml?".to_string()),
         Step::End => ("", String::new()),
     };
     Line::from(vec![
@@ -1421,5 +1504,224 @@ mod tests {
                 "at height {h}:\n{text}"
             );
         }
+    }
+
+    use crate::tui::apply::DiffLine;
+    use crate::tui::chain::model::LinkView;
+
+    /// The Link question with a planned change of `n` added lines.
+    fn on_link(s: &Snapshot, diff: Vec<DiffLine>, same: bool) -> ChainUi {
+        let mut u = on_pipeline(s, &[("cargo test", "found Cargo.toml")]);
+        u.enter(s);
+        for id in ["herdr", "claude", "codex"] {
+            u.work.insert(id.into(), Work::Passed { ms: 900 });
+        }
+        u.enter(s);
+        assert_eq!(u.step, Step::Link);
+        u.link = Some(LinkView {
+            path: "/home/dev/repo/igris.toml".into(),
+            in_repo: true,
+            other: Some("your user config folder"),
+            existed: diff.iter().any(|l| !matches!(l, DiffLine::Add(_))),
+            same,
+            diff,
+            ..LinkView::default()
+        });
+        u
+    }
+
+    fn fresh_file(n: usize) -> Vec<DiffLine> {
+        (0..n)
+            .map(|i| DiffLine::Add(format!("key{i} = \"value\"")))
+            .collect()
+    }
+
+    #[test]
+    fn the_link_question_shows_the_summary_the_diff_and_the_write_action() {
+        let s = ready_pair();
+        let u = on_link(&s, fresh_file(4), false);
+        for (glyphs, w) in [(Glyphs::Unicode, 120), (Glyphs::Ascii, 80)] {
+            let text = render(&u, &s, glyphs, w, 30).join("\n");
+            for want in [
+                "Link: write these answers to igris.toml?",
+                "New file, 4 lines",
+                "+ key0 = \"value\"",
+                "Write igris.toml",
+                "Put it in your user config folder instead",
+            ] {
+                assert!(text.contains(want), "missing {want}:\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_changed_file_counts_what_is_added_and_removed_and_says_the_old_one_is_kept() {
+        let s = ready_pair();
+        let u = on_link(
+            &s,
+            vec![
+                DiffLine::Same("[agents]".into()),
+                DiffLine::Del("builder = \"codex\"".into()),
+                DiffLine::Add("builder = \"claude\"".into()),
+            ],
+            false,
+        );
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(
+            text.contains("+1 added") && text.contains("−1 removed"),
+            "{text}"
+        );
+        assert!(text.contains("kept as a backup"), "{text}");
+        let ascii = render(&u, &s, Glyphs::Ascii, 100, 30).join("\n");
+        assert!(
+            ascii.contains("-1 removed") && !ascii.contains('−'),
+            "{ascii}"
+        );
+    }
+
+    #[test]
+    fn a_file_that_already_matches_says_so_and_offers_continue() {
+        let s = ready_pair();
+        let u = on_link(&s, vec![DiffLine::Same("a".into())], true);
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(
+            text.contains("already matches") && text.contains("Continue"),
+            "{text}"
+        );
+        assert!(!text.contains("Write igris.toml"), "{text}");
+    }
+
+    #[test]
+    fn at_80x24_a_long_file_shows_a_window_of_the_diff_the_options_and_the_action() {
+        let s = ready_pair();
+        let u = on_link(&s, fresh_file(40), false);
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        for want in [
+            "Link: write these answers",
+            "New file, 40 lines",
+            "key0 =",
+            "PgDn",
+            "Write igris.toml",
+            "Put it in your user config folder instead",
+            "q quit",
+        ] {
+            assert!(text.contains(want), "missing {want}:\n{text}");
+        }
+        assert!(
+            !text.contains("key39"),
+            "only a window of the diff is shown:\n{text}"
+        );
+    }
+
+    #[test]
+    fn paging_moves_the_window_and_says_which_lines_are_shown() {
+        let s = ready_pair();
+        let mut u = on_link(&s, fresh_file(40), false);
+        u.scroll_diff(20);
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(text.contains("key20 ="), "{text}");
+        assert!(!text.contains("key0 ="), "{text}");
+        assert!(text.contains("21-"), "the range starts at line 21:\n{text}");
+    }
+
+    #[test]
+    fn a_short_terminal_still_shows_the_options_and_the_call_to_action_of_the_link_question() {
+        let s = ready_pair();
+        let u = on_link(&s, fresh_file(40), false);
+        for h in 16..=24 {
+            let text = render(&u, &s, Glyphs::Unicode, 80, h).join("\n");
+            assert!(
+                text.contains("Write igris.toml") && text.contains("Put it in your user config"),
+                "at height {h}:\n{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_very_short_terminal_draws_the_link_question_without_panicking() {
+        // Fewer rows than the options need: the diff gives way, nothing underflows.
+        let s = ready_pair();
+        let u = on_link(&s, fresh_file(40), false);
+        for h in 6..=15 {
+            let text = render(&u, &s, Glyphs::Unicode, 80, h).join("\n");
+            assert!(!text.contains("key39"), "at height {h}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_failed_write_shows_its_reason_in_the_guidance_box() {
+        let s = ready_pair();
+        let mut u = on_link(&s, fresh_file(4), false);
+        u.link.as_mut().unwrap().outcome = Some(Err("Permission denied".into()));
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(
+            text.contains("Needs a step") && text.contains("Permission denied"),
+            "{text}"
+        );
+        assert!(text.contains("Write igris.toml"), "{text}");
+    }
+
+    #[test]
+    fn a_written_file_says_where_it_went() {
+        let s = ready_pair();
+        let mut u = on_link(&s, vec![DiffLine::Same("a".into())], true);
+        u.link.as_mut().unwrap().outcome = Some(Ok(
+            "Wrote /home/dev/repo/igris.toml. Commit it before you run a task.".into(),
+        ));
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(text.contains("Wrote /home/dev/repo/igris.toml"), "{text}");
+    }
+
+    #[test]
+    fn while_the_change_is_not_planned_yet_the_question_waits_in_words() {
+        let s = ready_pair();
+        let mut u = on_link(&s, vec![], false);
+        u.link = None;
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(
+            text.contains("Preparing the change to igris.toml"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_new_file_of_one_line_is_singular() {
+        let s = ready_pair();
+        let u = on_link(&s, fresh_file(1), false);
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(
+            text.contains("New file, 1 line") && !text.contains("1 lines"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn at_80x24_an_existing_files_summary_keeps_the_range_and_the_scroll_hint() {
+        let s = ready_pair();
+        let mut diff = vec![DiffLine::Del("builder = \"codex\"".into())];
+        diff.extend(fresh_file(40));
+        let u = on_link(&s, diff, false);
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(
+            text.contains("+40 added") && text.contains("PgUp/PgDn scroll"),
+            "{text}"
+        );
+        assert!(
+            text.contains("kept as a backup"),
+            "the backup is still said:\n{text}"
+        );
+    }
+
+    #[test]
+    fn a_page_never_exceeds_the_rows_the_diff_window_shows_even_with_an_error_box() {
+        let s = ready_pair();
+        let mut u = on_link(&s, fresh_file(40), false);
+        u.link.as_mut().unwrap().outcome = Some(Err(
+            "Permission denied while writing a very long path name that wraps the box".into(),
+        ));
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        let shown = text.lines().filter(|l| l.contains("+ key")).count();
+        assert!(shown > 0, "{text}");
+        assert_eq!(u.page(), shown, "a page is exactly the window:\n{text}");
     }
 }

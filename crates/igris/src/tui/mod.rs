@@ -522,6 +522,8 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
             }
             _ => {}
         }
+        // After the key and its effect: the Link question shows the file as it is now.
+        chain::plan(&mut state);
     }
 }
 
