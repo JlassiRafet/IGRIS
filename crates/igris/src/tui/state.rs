@@ -174,6 +174,7 @@ impl State {
         let prev = self.snapshot.replace(*snap);
         super::install::after_scan(self);
         // After the install bookkeeping, so the chain sees an install that this scan settled.
+        super::chain::feed(self);
         let work = super::chain::work_of(self);
         if let (Some(c), Some(s)) = (self.chain.as_mut(), self.snapshot.as_ref()) {
             c.work = work;

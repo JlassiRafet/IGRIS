@@ -18,7 +18,7 @@ Nothing outside /tmp/igris-demo, a temporary HOME and preview/ is written.
               width). Use it to hide facts about your own machine, such as the hardware on the Check screen.
 --only NAME   build one of: wordmark, screens, igris, pipeline, chain (chain is never part of a full rebuild).
 """
-import argparse, html, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse, atexit, html, os, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -270,9 +270,11 @@ def login_shim(parent):
 
 
 def chain_screens(binary, out, scrub, chrome):
-    """The guided chain (IGRIS_CHAIN=1, slices 1 to 3): the Assistant, Builder, Reviewer and end screens in the usual
+    """The guided chain (IGRIS_CHAIN=1, slices 1 to 4a): the Assistant, Builder, Reviewer, Pipeline, Verify and end screens in the usual
     terminal, on a machine where the agents are logged in, in 16 colours and in an ASCII terminal."""
     repo, shim, git = demo_repo()
+    (repo / "Cargo.toml").write_text('[package]\nname = "my-app"\n')  # so the Pipeline question has a proposal
+    atexit.register(lambda: (repo / "Cargo.toml").unlink(missing_ok=True))  # also when a wait times out
     private = tempfile.mkdtemp()
     runs = [("", "", shim), ("-logged-in", "", login_shim(private)), ("-16-colour", "COLORTERM=", shim), ("-ascii", "LC_ALL=C", shim)]
     shots = {}
@@ -288,6 +290,14 @@ def chain_screens(binary, out, scrub, chrome):
             t.keys("Enter"); t.wait("Reviewer: who checks"); time.sleep(0.8)
             shots[f"chain-reviewer{name}"] = t.text(True)
             if name == "-logged-in":
+                t.keys("Enter"); t.wait("Pipeline: how does IGRIS check the work"); time.sleep(0.8)
+                shots["chain-pipeline"] = t.text(True)
+                t.keys("Down", "Enter"); t.wait("type the command that proves"); t.keys("make check", literal=True); time.sleep(0.8)
+                shots["chain-pipeline-typing"] = t.text(True)
+                t.keys("Escape", pause=0.6); t.keys("Up"); t.keys("Enter"); t.wait("Verify: check every tool you chose"); time.sleep(0.8)
+                shots["chain-verify"] = t.text(True)
+                t.keys("Enter"); t.wait("Enter  Continue", 30); time.sleep(0.8)
+                shots["chain-verify-done"] = t.text(True)
                 t.keys("Enter"); t.wait("This preview ends here"); time.sleep(0.8)
                 shots["chain-end"] = t.text(True)
         finally:

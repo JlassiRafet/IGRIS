@@ -114,6 +114,48 @@ pub fn suggest(snap: &Snapshot) -> Agents {
     a
 }
 
+/// A check command IGRIS can propose because of a file in the repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detected {
+    pub file: &'static str,
+    pub command: &'static str,
+}
+
+/// The usual test command of each ecosystem found in `repo`, in a fixed order. Only files are
+/// read; nothing is run. The user's choice is what gets stored, so this only proposes.
+pub fn detect_checks(repo: &Path) -> Vec<Detected> {
+    // shortcut: one command per ecosystem and no monorepo awareness; a repository that needs
+    // another command types its own in the chain.
+    let has_test_script = |p: PathBuf| {
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            // `npm init` writes a placeholder that exits 1: it is not a test command.
+            .is_some_and(|v| {
+                v["scripts"]["test"]
+                    .as_str()
+                    .is_some_and(|s| !s.contains("no test specified"))
+            })
+    };
+    [
+        ("Cargo.toml", "cargo test"),
+        ("package.json", "npm test"),
+        ("pyproject.toml", "pytest"),
+        ("go.mod", "go test ./..."),
+    ]
+    .into_iter()
+    .filter(|(file, _)| {
+        let p = repo.join(file);
+        if *file == "package.json" {
+            has_test_script(p)
+        } else {
+            p.is_file()
+        }
+    })
+    .map(|(file, command)| Detected { file, command })
+    .collect()
+}
+
 fn list(v: &[String]) -> ListEditor {
     ListEditor { items: v.to_vec() }
 }
@@ -330,6 +372,73 @@ mod tests {
             "every supported kind is there once"
         );
         assert_eq!(f.builder.current().unwrap().label, "claude");
+    }
+
+    fn repo_with(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let d = tmp(name);
+        for (f, body) in files {
+            std::fs::write(d.join(f), body).unwrap();
+        }
+        d
+    }
+
+    fn commands(repo: &Path) -> Vec<(String, String)> {
+        detect_checks(repo)
+            .into_iter()
+            .map(|c| (c.file.to_string(), c.command.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_rust_repository_is_checked_with_cargo_test() {
+        let d = repo_with("det-rust", &[("Cargo.toml", "[package]\n")]);
+        assert_eq!(commands(&d), [("Cargo.toml".into(), "cargo test".into())]);
+    }
+
+    #[test]
+    fn a_node_repository_needs_a_test_script_before_npm_test_is_offered() {
+        let with = repo_with(
+            "det-node",
+            &[("package.json", r#"{"scripts":{"test":"vitest"}}"#)],
+        );
+        assert_eq!(
+            commands(&with),
+            [("package.json".into(), "npm test".into())]
+        );
+        let without = repo_with("det-node-none", &[("package.json", r#"{"name":"x"}"#)]);
+        assert!(commands(&without).is_empty(), "npm test would fail at once");
+        let placeholder = repo_with(
+            "det-node-placeholder",
+            &[(
+                "package.json",
+                r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#,
+            )],
+        );
+        assert!(
+            commands(&placeholder).is_empty(),
+            "the placeholder `npm init` writes always fails"
+        );
+        let broken = repo_with("det-node-broken", &[("package.json", "{ not json")]);
+        assert!(commands(&broken).is_empty());
+    }
+
+    #[test]
+    fn python_and_go_repositories_get_their_usual_command() {
+        let py = repo_with("det-py", &[("pyproject.toml", "[project]\n")]);
+        assert_eq!(commands(&py), [("pyproject.toml".into(), "pytest".into())]);
+        let go = repo_with("det-go", &[("go.mod", "module x\n")]);
+        assert_eq!(commands(&go), [("go.mod".into(), "go test ./...".into())]);
+    }
+
+    #[test]
+    fn several_ecosystems_keep_a_fixed_order_and_an_empty_repository_has_none() {
+        let d = repo_with(
+            "det-many",
+            &[("go.mod", ""), ("Cargo.toml", ""), ("pyproject.toml", "")],
+        );
+        let files: Vec<_> = commands(&d).into_iter().map(|c| c.0).collect();
+        assert_eq!(files, ["Cargo.toml", "pyproject.toml", "go.mod"]);
+        assert!(commands(&tmp("det-empty")).is_empty());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The chain screen: header band, history of answered questions, the active question with its
 //! hint right under the options, and a one-line footer. Pure drawing of a `ChainUi`.
 use super::model::{ChainUi, Choice, Mark, Step, Work, name};
+use crate::tui::input::Input;
 use crate::tui::style::{GLOW, GUIDE, GUIDE_GLOW, LIGHT_BLUE, Role, SHEEN, rgb};
 use crate::tui::theme::{ColorDepth, Glyphs, Theme};
 use crate::tui::widgets::{Glint, glint};
@@ -63,7 +64,7 @@ fn marks(t: &Theme) -> Marks {
 }
 
 /// Rows that are not options: the blank line above the question, the question, and the action row
-/// that closes the tree.
+/// that closes the tree. Each dim note line under the options adds one more.
 const FIXED_ROWS: usize = 3;
 /// Rows of a box that are not text: the two borders.
 const BOX_FRAME: usize = 2;
@@ -113,13 +114,15 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
             ])
         })
         .collect();
+    let notes = ui.note();
+    let fixed = FIXED_ROWS + notes.len();
     // The box is as tall as its wrapped text, but leaves the question and two options on screen.
     let box_rows = blocker.as_deref().map_or(0, |text| {
         let wanted = wrapped_rows(text, body.width.saturating_sub(BOX_SIDES)) + BOX_FRAME;
-        let cap = (body.height as usize).saturating_sub(lines.len() + FIXED_ROWS + 2);
+        let cap = (body.height as usize).saturating_sub(lines.len() + fixed + 2);
         wanted.min(cap.max(BOX_FRAME + 1)) as u16
     });
-    let used = lines.len() + FIXED_ROWS + usize::from(box_rows);
+    let used = lines.len() + fixed + usize::from(box_rows);
     let room = (body.height as usize).saturating_sub(used).max(1);
     match ui.step {
         Step::End => lines.push(Line::styled(
@@ -130,7 +133,9 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
             let options = ui.choices(snap);
             lines.push(Line::raw(""));
             lines.push(question(ui, &m, t));
-            let rows = if options.is_empty() {
+            let rows = if let Some(field) = &ui.typing {
+                vec![(field_row(field, &m, t), None)]
+            } else if options.is_empty() {
                 ui.wait_line(snap)
                     .map(|w| {
                         let row = Line::from(vec![
@@ -150,6 +155,16 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
                 .unwrap_or(0);
             let start = (at + 1).saturating_sub(room);
             lines.extend(rows.into_iter().skip(start).take(room).map(|(l, _)| l));
+            for note in &notes {
+                let room = usize::from(body.width).saturating_sub(4);
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{}   ", m.rail), t.style(Role::Dim)),
+                    Span::styled(
+                        widgets::fit(t, &ascii_safe(note, t), room),
+                        t.style(Role::Dim),
+                    ),
+                ]));
+            }
             lines.push(action_row(ui, &options, &m, t, tick));
         }
     }
@@ -168,10 +183,16 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
             r,
         );
     }
+    // `q` is a letter while the command field is open: only Ctrl-C quits then.
+    let (quit_key, quit_verb) = if ui.typing.is_some() {
+        ("Ctrl-C", " quit")
+    } else {
+        ("q", " quit")
+    };
     f.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled("q", t.style(Role::Key)),
-            Span::styled(" quit", t.style(Role::Dim)),
+            Span::styled(quit_key, t.style(Role::Key)),
+            Span::styled(quit_verb, t.style(Role::Dim)),
         ])),
         a.footer,
     );
@@ -235,6 +256,12 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
                 _ => format!(": make {who} ready"),
             },
         ),
+        Step::Pipeline if ui.typing.is_some() => (
+            "Pipeline",
+            ": type the command that proves the work is done".to_string(),
+        ),
+        Step::Pipeline => ("Pipeline", ": how does IGRIS check the work?".to_string()),
+        Step::Verify => ("Verify", ": check every tool you chose, live".to_string()),
         Step::End => ("", String::new()),
     };
     Line::from(vec![
@@ -276,6 +303,19 @@ fn option_rows(
     rows
 }
 
+/// The open text field: the typed text with the caret where the next character goes.
+fn field_row(field: &Input, m: &Marks, t: &Theme) -> Line<'static> {
+    let caret = if t.glyphs == Glyphs::Ascii {
+        "_"
+    } else {
+        "▏"
+    };
+    Line::from(vec![
+        Span::styled(format!("{}   ", m.rail), t.style(Role::Dim)),
+        Span::styled(widgets::input_line(t, field, caret), t.style(Role::Text)),
+    ])
+}
+
 /// The call to action closes the tree: the corner, the Enter key, then the label with its glint.
 /// The other keys follow as plain keycaps. With nothing to confirm (the app is working) there is no
 /// call to action, only the keys that still work.
@@ -296,6 +336,15 @@ fn action_row(
         format!("{}{} ", m.close, m.dash.repeat(2)),
         t.style(Role::Dim),
     )];
+    if ui.typing.is_some() {
+        // Every letter goes into the field, so `r` and `q` are not offered here.
+        spans.push(Span::styled(m.enter.to_string(), t.style(Role::Key)));
+        spans.push(Span::raw("  "));
+        spans.extend(shine("Use this command", tick, t));
+        spans.push(Span::raw("   "));
+        spans.extend(key("Esc", "close the field"));
+        return Line::from(spans);
+    }
     if let Some(c) = options.get(ui.cursor) {
         let words = c.cta.clone().unwrap_or_else(|| format!("Use {}", c.label));
         spans.push(Span::styled(m.enter.to_string(), t.style(Role::Key)));
@@ -1221,6 +1270,155 @@ mod tests {
                 spans[0].style,
                 t.style(Role::Guide)
                     .add_modifier(ratatui::style::Modifier::BOLD)
+            );
+        }
+    }
+
+    // ---- Pipeline and Verify (slice 4a) ----
+
+    fn ready_pair() -> Snapshot {
+        snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)])
+    }
+
+    fn on_pipeline(s: &Snapshot, proposals: &[(&str, &str)]) -> ChainUi {
+        let mut u = at_builder(s);
+        u.proposals = proposals
+            .iter()
+            .map(|(c, w)| crate::tui::chain::model::Proposal {
+                command: (*c).into(),
+                why: (*w).into(),
+            })
+            .collect();
+        u.risky = vec![".env*".into(), "**/auth/**".into()];
+        u.enter(s);
+        u.enter(s);
+        assert_eq!(u.step, Step::Pipeline);
+        u
+    }
+
+    #[test]
+    fn the_pipeline_question_lists_the_commands_the_risk_paths_and_one_call_to_action() {
+        let s = ready_pair();
+        let u = on_pipeline(&s, &[("cargo test", "found Cargo.toml")]);
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        for want in [
+            "Pipeline: how does IGRIS check the work?",
+            "cargo test",
+            "found Cargo.toml",
+            "Type my own command",
+            "These paths wait for a human before a merge:",
+            ".env*, **/auth/** · edit them in igris.toml",
+            "Check with this command",
+        ] {
+            assert!(text.contains(want), "missing {want}:\n{text}");
+        }
+        assert_eq!(text.matches("Check with this command").count(), 1);
+    }
+
+    #[test]
+    fn the_open_field_shows_the_typed_text_a_caret_and_only_the_keys_that_still_work() {
+        let s = ready_pair();
+        let mut u = on_pipeline(&s, &[]);
+        u.enter(&s);
+        u.typing = Some(Input::new("make verify"));
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(text.contains("make verify▏"), "{text}");
+        assert!(text.contains("Use this command") && text.contains("Esc close the field"));
+        assert!(
+            !text.contains("re-scan"),
+            "r is a letter while typing:\n{text}"
+        );
+        assert!(
+            !text.contains("q quit"),
+            "q is a letter while typing:\n{text}"
+        );
+        assert!(text.contains("Ctrl-C quit"), "{text}");
+        assert!(
+            !text.contains("Enter confirms"),
+            "the action row already says it:\n{text}"
+        );
+        let ascii = render(&u, &s, Glyphs::Ascii, 80, 24).join("\n");
+        assert!(ascii.contains("make verify_"), "{ascii}");
+    }
+
+    #[test]
+    fn the_verify_rows_say_the_role_and_the_result_and_check_all_leads() {
+        let s = ready_pair();
+        let mut u = on_pipeline(&s, &[("cargo test", "found Cargo.toml")]);
+        u.enter(&s);
+        u.work.insert("claude".into(), Work::Passed { ms: 2100 });
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        for want in [
+            "Verify: check every tool you chose, live",
+            "Check the tools now",
+            "Claude Code",
+            "Builder · replied in 2.1 s",
+            "Reviewer · not checked yet",
+            "Workspace · not checked yet",
+        ] {
+            assert!(text.contains(want), "missing {want}:\n{text}");
+        }
+        let ascii = render(&u, &s, Glyphs::Ascii, 80, 24).join("\n");
+        assert!(!ascii.contains('·'), "ASCII has no middle dot:\n{ascii}");
+    }
+
+    #[test]
+    fn a_running_check_shows_the_wait_line_and_no_call_to_action() {
+        let s = ready_pair();
+        let mut u = on_pipeline(&s, &[("cargo test", "found Cargo.toml")]);
+        u.enter(&s);
+        u.work.insert("claude".into(), Work::Checking { secs: 7 });
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(text.contains("Checking Claude Code: 00:07"), "{text}");
+        assert!(!text.contains("Check all"), "{text}");
+    }
+
+    #[test]
+    fn at_80x24_six_history_lines_the_rows_the_failure_box_and_the_action_are_visible() {
+        let s = ready_pair();
+        let mut u = on_pipeline(&s, &[("cargo test", "found Cargo.toml")]);
+        u.enter(&s);
+        u.work.insert(
+            "herdr".into(),
+            Work::CheckFailed {
+                reason: "herdr did not answer within 20 seconds, so the workspace cannot start"
+                    .into(),
+                fix: Some("run herdr --version in a terminal and read its error".into()),
+            },
+        );
+        assert_eq!(u.history(&s).len(), 6, "the six answered lines");
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        for want in [
+            "Pipeline",
+            "Verify: check every tool you chose, live",
+            "Check again",
+            "Herdr",
+            "Needs a step",
+            "Fix: run herdr --version",
+            "q quit",
+        ] {
+            assert!(text.contains(want), "missing {want}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_short_terminal_still_shows_the_note_and_the_call_to_action_of_the_pipeline_question() {
+        let s = ready_pair();
+        let u = on_pipeline(
+            &s,
+            &[
+                ("make check", "in igris.toml"),
+                ("cargo test", "found Cargo.toml"),
+                ("npm test", "found package.json"),
+                ("pytest", "found pyproject.toml"),
+            ],
+        );
+        for h in 14..=24 {
+            let text = render(&u, &s, Glyphs::Unicode, 80, h).join("\n");
+            assert!(
+                text.contains("These paths wait for a human")
+                    && text.contains("Check with this command"),
+                "at height {h}:\n{text}"
             );
         }
     }

@@ -259,13 +259,30 @@ tmux send-keys -t "$CH" Down Enter; chain_wait "Reviewer: who checks" 5
 tmux send-keys -t "$CH" Enter; chain_wait "Connect: make Claude Code ready" 5
 tmux capture-pane -t "$CH" -p | grep -q "Log in" || chain_fail "the Connect question has no Log in"
 tmux send-keys -t "$CH" Down Down Down; chain_wait "Enter  Check Claude Code" 5
-tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 20
+tmux send-keys -t "$CH" Enter; chain_wait "Pipeline: how does IGRIS check the work" 20
 tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no latency line after the live check"
 tmux capture-pane -t "$CH" -p | grep -q "Decision" || chain_fail "no Decision line after the reviewer"
 tmux capture-pane -t "$CH" -p | grep -q "Terminal only" || chain_fail "the Assistant answer is not in the history"
+tmux capture-pane -t "$CH" -p | grep -q "These paths wait for a human" || chain_fail "the risk paths are not shown on the Pipeline question"
+echo "ok  chain: Connect offers the login and a live check, and a passed check reaches the Pipeline question"
+# The repository has no known test file, so the only row is "Type my own command". `q` and `r` are
+# letters in the field (the command below contains both), Enter stores it, and nothing is run.
+tmux capture-pane -t "$CH" -p | grep -q "Type my own command" || chain_fail "no typing row on the Pipeline question"
+tmux send-keys -t "$CH" Enter; chain_wait "type the command that proves the work is done" 5
+tmux send-keys -t "$CH" -l "make qr"; sleep 0.3
+tmux capture-pane -t "$CH" -p | grep -q "make qr" || chain_fail "typed text is not in the field"
+tmux capture-pane -t "$CH" -p | grep -q "EXIT=" && chain_fail "q quit the app while typing"
+tmux send-keys -t "$CH" Enter; chain_wait "Verify: check every tool you chose" 5
+tmux capture-pane -t "$CH" -p | grep -q "Pipeline  *make qr" || chain_fail "the typed command is not in the history"
+echo "ok  chain: a typed command (with q and r in it) is stored and opens Verify; nothing is run"
+# Verify: Check all runs the fakes' live checks (they answer at once); Continue appears when they pass.
+tmux send-keys -t "$CH" Enter; chain_wait "Enter  Continue" 20
+tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no result on the Verify rows"
+tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 5
+tmux capture-pane -t "$CH" -p | grep -q "Verify  *3 tools" || chain_fail "Verify is not in the history"
 tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
-echo "ok  chain: Connect offers the login and a live check, and a passed check reaches the end"
+echo "ok  chain: Verify checks every tool live, Continue appears when they pass, and the chain reaches its end"
 
 # C: Herdr is not on PATH: its install is the one a runnable catalog command exists for. A fake `sh`
 #    that only sleeps stands in for the installer (nothing is downloaded), so the install shows as
