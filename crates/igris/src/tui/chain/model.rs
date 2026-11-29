@@ -209,6 +209,10 @@ impl ChainUi {
             self.step = self.from;
         }
         self.route(snap);
+        // The field belongs to the Pipeline question: a scan that sends the user elsewhere closes it.
+        if self.step != Step::Pipeline {
+            self.typing = None;
+        }
         self.reset_cursor(snap);
     }
 
@@ -718,6 +722,7 @@ impl ChainUi {
                         self.check = Some(self.proposals.get(at)?.command.clone());
                         self.hint = None;
                         self.step = self.first_open();
+                        self.cursor = 0;
                     }
                 }
                 None
@@ -729,6 +734,7 @@ impl ChainUi {
                     "continue" => {
                         self.verified = true;
                         self.step = self.first_open();
+                        self.cursor = 0;
                         None
                     }
                     id => {
@@ -779,6 +785,7 @@ impl ChainUi {
                 self.typing = None;
                 self.hint = None;
                 self.step = self.first_open();
+                self.cursor = 0;
             }
             Some(_) => {
                 self.hint = Some(
@@ -2697,5 +2704,43 @@ mod tests {
             "a line break becomes a space"
         );
         assert_eq!(u.step, Step::Pipeline, "a paste never answers the question");
+    }
+
+    #[test]
+    fn a_scan_that_reopens_the_builder_closes_the_command_field() {
+        let s = ready();
+        let mut u = at_pipeline(&s, vec![]);
+        u.enter(&s);
+        u.typing = Some(Input::new("make ver"));
+        // The scan lost the builder: the chain asks the Builder again.
+        let gone = snap(&[("codex", true, LoggedIn)]);
+        u.resettle(&gone, &s);
+        assert_eq!(u.step, Step::Builder);
+        assert!(
+            u.typing.is_none(),
+            "Enter must not answer Pipeline without a builder"
+        );
+    }
+
+    #[test]
+    fn verify_starts_on_its_first_row_whatever_row_opened_it() {
+        let s = ready();
+        let proposals = vec![
+            proposal("make check", "in igris.toml"),
+            proposal("cargo test", "found Cargo.toml"),
+            proposal("npm test", "found package.json"),
+            proposal("pytest", "found pyproject.toml"),
+        ];
+        let mut u = at_pipeline(&s, proposals.clone());
+        u.cursor = 3;
+        u.enter(&s);
+        assert_eq!((u.step, u.cursor), (Step::Verify, 0), "a proposal row");
+        let mut u = at_pipeline(&s, proposals);
+        u.cursor = 4;
+        u.enter(&s);
+        u.typing = Some(Input::new("make verify"));
+        u.submit_typed();
+        assert_eq!((u.step, u.cursor), (Step::Verify, 0), "the typing row");
+        assert_eq!(u.choices(&s)[u.cursor].id, "all");
     }
 }

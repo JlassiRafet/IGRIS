@@ -134,7 +134,7 @@ pub fn detect_checks(repo: &Path) -> Vec<Detected> {
             .is_some_and(|v| {
                 v["scripts"]["test"]
                     .as_str()
-                    .is_some_and(|s| !s.contains("no test specified"))
+                    .is_some_and(|s| !s.trim().is_empty() && !s.contains("no test specified"))
             })
     };
     [
@@ -418,6 +418,19 @@ mod tests {
             commands(&placeholder).is_empty(),
             "the placeholder `npm init` writes always fails"
         );
+        for (name, script) in [("empty", ""), ("blank", "   ")] {
+            let d = repo_with(
+                &format!("det-node-{name}"),
+                &[(
+                    "package.json",
+                    &format!(r#"{{"scripts":{{"test":"{script}"}}}}"#),
+                )],
+            );
+            assert!(
+                commands(&d).is_empty(),
+                "a {name} test script is not a command"
+            );
+        }
         let broken = repo_with("det-node-broken", &[("package.json", "{ not json")]);
         assert!(commands(&broken).is_empty());
     }

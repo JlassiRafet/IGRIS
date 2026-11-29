@@ -269,8 +269,7 @@ echo "ok  chain: Connect offers the login and a live check, and a passed check r
 # letters in the field (the command below contains both), Enter stores it, and nothing is run.
 tmux capture-pane -t "$CH" -p | grep -q "Type my own command" || chain_fail "no typing row on the Pipeline question"
 tmux send-keys -t "$CH" Enter; chain_wait "type the command that proves the work is done" 5
-tmux send-keys -t "$CH" -l "make qr"; sleep 0.3
-tmux capture-pane -t "$CH" -p | grep -q "make qr" || chain_fail "typed text is not in the field"
+tmux send-keys -t "$CH" -l "make qr"; chain_wait "make qr" 5
 tmux capture-pane -t "$CH" -p | grep -q "EXIT=" && chain_fail "q quit the app while typing"
 tmux send-keys -t "$CH" Enter; chain_wait "Verify: check every tool you chose" 5
 tmux capture-pane -t "$CH" -p | grep -q "Pipeline  *make qr" || chain_fail "the typed command is not in the history"
