@@ -76,6 +76,8 @@ pub enum Want {
     Switch,
     /// Drop an unreadable `igris.toml` and start from the defaults.
     StartFresh,
+    /// The file matches: plan once more, and end Link only if it still does.
+    Confirm,
 }
 
 /// The change the Link question shows, planned by the app from the chain's answers (a read
@@ -98,6 +100,9 @@ pub struct LinkView {
     pub broken: bool,
     /// The last write: what was written, or why it failed.
     pub outcome: Option<Result<String, String>>,
+    /// The file goes to the user config, but this repository has its own `igris.toml`, which is
+    /// loaded first: the write would not change how this repository runs.
+    pub shadowed: bool,
 }
 
 /// What the install and check engines are doing for one agent (built by `State`).
@@ -186,6 +191,8 @@ pub struct ChainUi {
     pub linked: bool,
     /// The first diff line shown.
     pub scroll: usize,
+    /// How many diff lines the last frame showed (the drawing sets it), so a page never skips one.
+    pub window: std::cell::Cell<usize>,
     /// What the engines are doing; `State` sets it before every key, scan result and frame.
     pub work: WorkMap,
 }
@@ -490,6 +497,19 @@ impl ChainUi {
             ));
         }
         c
+    }
+
+    /// The file still matches: Link is answered.
+    pub fn confirm_link(&mut self) {
+        self.linked = true;
+        self.step = self.first_open();
+        self.cursor = 0;
+        self.scroll = 0;
+    }
+
+    /// Lines a page key moves: exactly the window the last frame showed, so none is skipped.
+    pub fn page(&self) -> usize {
+        self.window.get().max(1)
     }
 
     /// Move the diff window by `by` lines; the last line is the last position.
@@ -863,13 +883,7 @@ impl ChainUi {
                     }
                     "again" => Some(Want::Plan),
                     "fresh" => Some(Want::StartFresh),
-                    "continue" => {
-                        self.linked = true;
-                        self.step = self.first_open();
-                        self.cursor = 0;
-                        self.scroll = 0;
-                        None
-                    }
+                    "continue" => Some(Want::Confirm),
                     _ => None,
                 }
             }
@@ -1173,13 +1187,22 @@ impl ChainUi {
                 format!("{} · edit them in igris.toml", self.risky.join(", ")),
             ],
             (Step::Link, _) => match self.link.as_ref() {
-                Some(v) => match &v.outcome {
-                    Some(Ok(done)) => vec![done.clone()],
-                    None if v.existed && !v.same => {
-                        vec!["The old file is kept as a backup next to it.".to_string()]
+                Some(v) => {
+                    let mut notes = match &v.outcome {
+                        Some(Ok(done)) => vec![done.clone()],
+                        None if v.existed && !v.same => {
+                            vec!["The old file is kept as a backup next to it.".to_string()]
+                        }
+                        _ => vec![],
+                    };
+                    if v.shadowed {
+                        notes.push(
+                            "The repository's igris.toml takes precedence: this will not apply here."
+                                .to_string(),
+                        );
                     }
-                    _ => vec![],
-                },
+                    notes
+                }
                 None => vec![],
             },
             _ => vec![],
@@ -2578,7 +2601,13 @@ mod tests {
         let mut u = at_link(&s);
         u.link = Some(view(vec![DiffLine::Same("a".into())], true));
         assert_eq!(ids(&u, &s)[0], "continue");
-        assert_eq!(u.enter(&s), None);
+        assert_eq!(
+            u.enter(&s),
+            Some(Want::Confirm),
+            "the app checks the file once more before Link ends"
+        );
+        assert_eq!((u.step, u.linked), (Step::Link, false));
+        u.confirm_link();
         assert_eq!((u.step, u.linked), (Step::End, true));
     }
 
@@ -2677,6 +2706,7 @@ mod tests {
         let mut u = at_link(&s);
         u.link = Some(view(vec![DiffLine::Same("a".into())], true));
         u.enter(&s);
+        u.confirm_link();
         assert_eq!(u.step, Step::End);
         u.back(&s);
         assert_eq!((u.step, u.linked, u.verified), (Step::Link, false, true));
@@ -2721,6 +2751,7 @@ mod tests {
         u.link = Some(view(vec![DiffLine::Same("a".into())], true));
         assert!(u.history(&s).iter().all(|h| h.0 != "Link"));
         u.enter(&s);
+        u.confirm_link();
         let h = u.history(&s);
         let link = h.iter().find(|h| h.0 == "Link").unwrap();
         assert_eq!(

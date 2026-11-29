@@ -228,9 +228,11 @@ fn link_block(
     // The options win over the diff: with no spare row the diff is left out, and with one the
     // summary alone stays.
     if room < options + 1 {
+        ui.window.set(0);
         return vec![];
     }
     let window = (room - options - 1).min(DIFF_WINDOW_MAX);
+    ui.window.set(window);
     let (add, del) = v.diff.iter().fold((0, 0), |(a, d), l| match l {
         DiffLine::Add(_) => (a + 1, d),
         DiffLine::Del(_) => (a, d + 1),
@@ -1708,5 +1710,18 @@ mod tests {
             text.contains("kept as a backup"),
             "the backup is still said:\n{text}"
         );
+    }
+
+    #[test]
+    fn a_page_never_exceeds_the_rows_the_diff_window_shows_even_with_an_error_box() {
+        let s = ready_pair();
+        let mut u = on_link(&s, fresh_file(40), false);
+        u.link.as_mut().unwrap().outcome = Some(Err(
+            "Permission denied while writing a very long path name that wraps the box".into(),
+        ));
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        let shown = text.lines().filter(|l| l.contains("+ key")).count();
+        assert!(shown > 0, "{text}");
+        assert_eq!(u.page(), shown, "a page is exactly the window:\n{text}");
     }
 }

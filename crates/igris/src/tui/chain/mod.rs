@@ -105,6 +105,22 @@ pub fn run(s: &mut State, w: Want) -> Effect {
             plan(s);
             Effect::None
         }
+        Want::Confirm => {
+            plan(s);
+            let same = s
+                .chain
+                .as_ref()
+                .and_then(|c| c.link.as_ref())
+                .is_some_and(|v| v.same);
+            if let Some(c) = s.chain.as_mut() {
+                if same {
+                    c.confirm_link();
+                } else {
+                    c.hint = Some("igris.toml changed on disk since the diff was shown. Review the new plan below.".into());
+                }
+            }
+            Effect::None
+        }
         Want::StartFresh => {
             if let Some(snap) = s.snapshot.clone() {
                 s.pipeline.start_fresh(&snap);
@@ -254,6 +270,7 @@ pub fn plan(s: &mut State) {
         (true, false) => None,
     };
     view.outcome = s.review.outcome.clone();
+    view.shadowed = !view.in_repo && s.repo.join("igris.toml").exists();
     if let Some(c) = s.chain.as_mut() {
         c.scroll = c.scroll.min(view.diff.len().saturating_sub(1));
         c.link = Some(view);
@@ -271,9 +288,6 @@ pub fn sync(s: &mut State) {
         c.resettle(snap, snap);
     }
 }
-
-/// Lines the diff moves on PageUp and PageDown (about what the smallest terminal shows).
-const DIFF_PAGE: isize = 5;
 
 /// A key in the chain. `snap` is `None` during the first scan: only quit works then. The answer is
 /// an `Action` only for what the app loop already handles (quit, re-scan); everything else is
@@ -296,8 +310,8 @@ pub fn key(ui: &mut ChainUi, snap: Option<&Snapshot>, k: KeyEvent) -> Option<Act
     match k.code {
         KeyCode::Up if n > 0 => ui.cursor = (ui.cursor + n - 1) % n,
         KeyCode::Down if n > 0 => ui.cursor = (ui.cursor + 1) % n,
-        KeyCode::PageDown if ui.step == Step::Link => ui.scroll_diff(DIFF_PAGE),
-        KeyCode::PageUp if ui.step == Step::Link => ui.scroll_diff(-DIFF_PAGE),
+        KeyCode::PageDown if ui.step == Step::Link => ui.scroll_diff(ui.page() as isize),
+        KeyCode::PageUp if ui.step == Step::Link => ui.scroll_diff(-(ui.page() as isize)),
         KeyCode::Enter => return ui.enter(snap).map(Action::Chain),
         KeyCode::Left | KeyCode::Esc => ui.back(snap),
         KeyCode::Char('r') => return Some(Action::Rescan),
@@ -1048,5 +1062,74 @@ mod tests {
         assert_eq!(c.scroll, 0);
         key(c, Some(&s), k(KeyCode::Down));
         assert_eq!((c.cursor, c.scroll), (1, 0));
+    }
+
+    #[test]
+    fn continue_on_a_matching_file_ends_link_after_a_fresh_check() {
+        let (mut st, repo, _) = link_app(None);
+        plan(&mut st);
+        let Eff::Write(change) = update(&mut st, Action::Chain(Want::Apply)) else {
+            panic!("writes");
+        };
+        crate::tui::apply::apply(&change).unwrap();
+        st.finish_apply(Ok(crate::tui::apply::Applied {
+            path: repo.join("igris.toml"),
+            backup: None,
+        }));
+        assert_eq!(update(&mut st, Action::Chain(Want::Confirm)), Eff::None);
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!((c.step, c.linked), (Step::End, true));
+    }
+
+    #[test]
+    fn continue_after_the_file_vanished_keeps_link_open_with_the_new_plan() {
+        let (mut st, repo, _) = link_app(None);
+        plan(&mut st);
+        let Eff::Write(change) = update(&mut st, Action::Chain(Want::Apply)) else {
+            panic!("writes");
+        };
+        crate::tui::apply::apply(&change).unwrap();
+        st.finish_apply(Ok(crate::tui::apply::Applied {
+            path: repo.join("igris.toml"),
+            backup: None,
+        }));
+        std::fs::remove_file(repo.join("igris.toml")).unwrap();
+        assert_eq!(update(&mut st, Action::Chain(Want::Confirm)), Eff::None);
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!(
+            (c.step, c.linked),
+            (Step::Link, false),
+            "not answered: the file is gone"
+        );
+        assert!(!link(&st).same, "the new plan is on screen");
+        let said = c.blocker(st.snapshot.as_ref().unwrap());
+        assert!(said.is_some_and(|t| t.contains("changed on disk")));
+    }
+
+    #[test]
+    fn a_user_config_write_says_when_the_repository_file_takes_precedence() {
+        let (mut st, _, _) = link_app(Some("[agents]\nbuilder = \"codex\"\n"));
+        plan(&mut st);
+        assert!(!link(&st).shadowed, "the repository file is the target");
+        update(&mut st, Action::Chain(Want::Switch));
+        assert!(link(&st).shadowed);
+        let notes = st.chain.as_ref().unwrap().note().join(" ");
+        assert!(notes.contains("takes precedence"), "{notes}");
+    }
+
+    #[test]
+    fn a_user_config_write_with_no_repository_file_is_not_shadowed() {
+        let (mut st, _, _) = link_app(None);
+        plan(&mut st);
+        update(&mut st, Action::Chain(Want::Switch));
+        assert!(!link(&st).shadowed);
+        assert!(
+            st.chain
+                .as_ref()
+                .unwrap()
+                .note()
+                .iter()
+                .all(|n| !n.contains("precedence"))
+        );
     }
 }
