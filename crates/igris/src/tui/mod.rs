@@ -511,7 +511,12 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
                 }
             }
             Some(Effect::RunChecks) => detect_worker::spawn_checks(tx.clone(), state.repo.clone()),
-            Some(Effect::RunSample) => detect_worker::spawn_sample(tx.clone(), state.repo.clone()),
+            Some(Effect::RunSample) => {
+                detect_worker::spawn_sample(tx.clone(), state.repo.clone(), None)
+            }
+            Some(Effect::ResumeSample(id)) => {
+                detect_worker::spawn_sample(tx.clone(), state.repo.clone(), Some(id))
+            }
             Some(Effect::Write(change)) => {
                 let result =
                     apply::apply(&change).map_err(|e| format!("{}: {e}", change.path.display()));

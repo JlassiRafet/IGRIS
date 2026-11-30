@@ -82,8 +82,19 @@ pub enum Want {
     Confirm,
     /// Run the sample task on a throwaway repository (one run at a time).
     Sample,
+    /// Carry on the blocked sample task after the user answered its agent in the pane.
+    Resume,
     /// Leave Test: remove a throwaway repository that a blocked run kept.
     Finish,
+}
+
+/// How the Test question ended, for the history and the Done headline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tried {
+    #[default]
+    Skipped,
+    Passed,
+    Failed,
 }
 
 /// What the Test question shows, read from the engines by `State` (a read model like `work`).
@@ -96,6 +107,8 @@ pub struct TestView {
     pub sample_running: bool,
     /// What the sample task ended with, in words.
     pub sample: Option<Result<String, String>>,
+    /// The sample task waits for an answer in an agent's pane (its task is kept).
+    pub waiting: bool,
 }
 
 /// The change the Link question shows, planned by the app from the chain's answers (a read
@@ -209,8 +222,8 @@ pub struct ChainUi {
     pub linked: bool,
     /// The Test question was answered: the sample passed, was skipped, or the user finished without it.
     pub tested: bool,
-    /// The sample task passed (the history says so).
-    pub passed: bool,
+    /// How Test ended.
+    pub tried: Tried,
     /// The doctor's checks and the sample task; `State` sets it before every key and frame.
     pub test: TestView,
     /// The first diff line shown.
@@ -559,27 +572,69 @@ impl ChainUi {
                 String::new(),
                 Some("Continue".to_string()),
             )],
-            Some(Err(_)) => vec![
-                pick(
+            Some(Err(_)) => {
+                let mut c = vec![];
+                // A blocked task is carried on in the same repository, once the user answered.
+                if t.waiting {
+                    c.push(pick(
+                        "carry",
+                        "Carry on".to_string(),
+                        "after you answered it in the Herdr pane".to_string(),
+                        Some("Carry on".to_string()),
+                    ));
+                }
+                c.push(pick(
                     "retry",
-                    "Try the sample again".to_string(),
+                    if t.waiting {
+                        "Start over"
+                    } else {
+                        "Try the sample again"
+                    }
+                    .to_string(),
                     "a new throwaway repository".to_string(),
                     Some("Try again".to_string()),
-                ),
-                pick(
+                ));
+                c.push(pick(
                     "finish",
                     "Finish without it".to_string(),
                     "the setup is saved; fix what failed, then try a task".to_string(),
                     Some("Finish".to_string()),
-                ),
-            ],
+                ));
+                c
+            }
         }
     }
 
     /// Done: what to type now, and how to add a chat assistant later. Read from the chain's own
     /// answers, never from the dashboard's Tools screen.
     pub fn done_lines(&self) -> Vec<String> {
-        crate::tui::test_screen::next_steps(self.assistant.as_deref())
+        let mut v = vec![];
+        if self.wrote_into_repo() {
+            v.push(
+                "Commit igris.toml before your first task: IGRIS runs from the committed base."
+                    .to_string(),
+            );
+        }
+        v.extend(crate::tui::test_screen::next_steps(
+            self.assistant.as_deref(),
+        ));
+        v
+    }
+
+    /// Link wrote `igris.toml` into this repository, so the repository has an uncommitted file.
+    fn wrote_into_repo(&self) -> bool {
+        self.link
+            .as_ref()
+            .is_some_and(|v| v.in_repo && matches!(v.outcome, Some(Ok(_))))
+    }
+
+    /// The fix text of a failing check; the dirty-repository check names the file Link wrote.
+    fn fix_text(&self, id: &str, fix: &str) -> String {
+        if id == "clean" && self.wrote_into_repo() {
+            "commit igris.toml before your first task".to_string()
+        } else {
+            fix.to_string()
+        }
     }
 
     /// The file still matches: Link is answered.
@@ -975,16 +1030,17 @@ impl ChainUi {
                 self.hint = None;
                 match c.id.as_str() {
                     "sample" | "retry" => Some(Want::Sample),
+                    "carry" => Some(Want::Resume),
                     "skip" => {
-                        self.finish_test(false);
+                        self.finish_test(Tried::Skipped);
                         None
                     }
                     "continue" => {
-                        self.finish_test(true);
+                        self.finish_test(Tried::Passed);
                         None
                     }
                     "finish" => {
-                        self.finish_test(false);
+                        self.finish_test(Tried::Failed);
                         Some(Want::Finish)
                     }
                     _ => None,
@@ -995,9 +1051,9 @@ impl ChainUi {
     }
 
     /// Test is answered: on to Done.
-    fn finish_test(&mut self, passed: bool) {
+    fn finish_test(&mut self, tried: Tried) {
         self.tested = true;
-        self.passed = passed;
+        self.tried = tried;
         self.step = self.first_open();
         self.cursor = 0;
     }
@@ -1098,7 +1154,7 @@ impl ChainUi {
             }
             Step::End => {
                 self.tested = false;
-                self.passed = false;
+                self.tried = Tried::Skipped;
                 self.step = Step::Test;
             }
             // A running sample is not abandoned: its worker cannot be stopped from here.
@@ -1240,7 +1296,12 @@ impl ChainUi {
             h.push((
                 "Test".to_string(),
                 "sample task".to_string(),
-                if self.passed { "passed" } else { "skipped" }.to_string(),
+                match self.tried {
+                    Tried::Passed => "passed",
+                    Tried::Skipped => "skipped",
+                    Tried::Failed => "did not pass",
+                }
+                .to_string(),
             ));
         }
         h
@@ -1332,13 +1393,17 @@ impl ChainUi {
                         .failing
                         .iter()
                         .take(2)
-                        .map(|(id, fix)| format!("{id}: {fix}")),
+                        .map(|(id, fix)| format!("{id}: {}", self.fix_text(id, fix))),
                 );
                 if n > 2 {
                     v.push(format!("and {} more: igris doctor lists them all", n - 2));
                 }
                 v
             }
+            (Step::Test, _) => match &self.test.sample {
+                Some(Ok(done)) => vec![done.clone()],
+                _ => vec![],
+            },
             (Step::Link, _) => match self.link.as_ref() {
                 Some(v) => {
                     let mut notes = match &v.outcome {
@@ -1414,9 +1479,13 @@ impl ChainUi {
                 let Some(Err(why)) = &self.test.sample else {
                     return None;
                 };
-                let mut text = format!("The sample task did not pass: {why}");
+                let mut text = if self.test.waiting {
+                    format!("The sample task is waiting for you: {why}")
+                } else {
+                    format!("The sample task did not pass: {why}")
+                };
                 for (id, fix) in &self.test.failing {
-                    text.push_str(&format!("\nCheck {id} fails: {fix}"));
+                    text.push_str(&format!("\nCheck {id} fails: {}", self.fix_text(id, fix)));
                 }
                 Some(text)
             }

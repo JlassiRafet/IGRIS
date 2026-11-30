@@ -129,6 +129,7 @@ pub fn run(s: &mut State, w: Want) -> Effect {
             Effect::None
         }
         Want::Sample => super::test_screen::start_sample(s),
+        Want::Resume => super::test_screen::resume_sample(s),
         Want::Finish => {
             super::sample::clear();
             Effect::None
@@ -303,6 +304,7 @@ fn test_view(s: &State) -> TestView {
             .collect(),
         sample_running: s.test.sample_running,
         sample: s.test.sample.clone(),
+        waiting: s.test.blocked.is_some(),
     }
 }
 
@@ -1284,7 +1286,7 @@ mod tests {
     fn a_failed_sample_says_why_and_offers_retry_or_finish() {
         let mut st = at_test();
         start_due(&mut st);
-        st.apply(WorkerMsg::Checked(vec![check("clean", false)]));
+        st.apply(WorkerMsg::Checked(vec![check("base", false)]));
         run(&mut st, Want::Sample);
         st.apply(WorkerMsg::Sampled(Err(
             "failed: the review rejected it".into()
@@ -1296,7 +1298,7 @@ mod tests {
         let said = c.blocker(snap).unwrap();
         assert!(said.contains("the review rejected it"), "{said}");
         assert!(
-            said.contains("fix clean"),
+            said.contains("fix base"),
             "the failing check and its fix: {said}"
         );
         assert!(!c.tested, "a failed sample is not a pass");
@@ -1393,5 +1395,95 @@ mod tests {
             assert!(said.contains(want), "{want}: {said}");
         }
         assert!(said.contains("Chat later"), "the cli assistant: {said}");
+    }
+
+    fn blocked(st: &mut State) {
+        run(st, Want::Sample);
+        st.apply(WorkerMsg::SampleBlocked(
+            "t1".into(),
+            "Claude Code asks to trust the folder. Answer it in the Herdr pane".into(),
+        ));
+        sync(st);
+    }
+
+    #[test]
+    fn a_blocked_sample_waits_for_you_and_carry_on_resumes_the_same_task() {
+        let mut st = at_test();
+        blocked(&mut st);
+        assert_eq!(ids(&st), ["carry", "retry", "finish"]);
+        let snap = st.snapshot.clone().unwrap();
+        let said = st.chain.as_ref().unwrap().blocker(&snap).unwrap();
+        assert!(said.contains("waiting for you"), "{said}");
+        assert!(!said.contains("did not pass"), "{said}");
+        assert_eq!(enter(&mut st), Eff::ResumeSample("t1".into()));
+        assert!(st.test.sample_running);
+        assert_eq!(run(&mut st, Want::Resume), Eff::None, "one run at a time");
+    }
+
+    #[test]
+    fn a_carried_on_sample_that_passes_ends_the_test() {
+        let mut st = at_test();
+        blocked(&mut st);
+        enter(&mut st);
+        st.apply(WorkerMsg::Sampled(Ok("done: all green".into())));
+        sync(&mut st);
+        assert_eq!(ids(&st), ["continue"]);
+        assert!(
+            st.test.blocked.is_none(),
+            "the task is not waiting any more"
+        );
+    }
+
+    #[test]
+    fn start_over_after_a_block_runs_a_new_sample_and_forgets_the_old_task() {
+        let mut st = at_test();
+        blocked(&mut st);
+        st.chain.as_mut().unwrap().cursor = 1;
+        assert_eq!(enter(&mut st), Eff::RunSample);
+        assert!(st.test.blocked.is_none());
+    }
+
+    #[test]
+    fn finishing_after_a_failed_sample_is_recorded_as_failed_not_skipped() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Err("failed: x".into())));
+        sync(&mut st);
+        st.chain.as_mut().unwrap().cursor = 1;
+        enter(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!((c.step, c.tried), (Step::End, model::Tried::Failed));
+        let h = c.history(st.snapshot.as_ref().unwrap());
+        assert!(
+            h.iter().any(|l| l.0 == "Test" && l.2 == "did not pass"),
+            "{h:?}"
+        );
+    }
+
+    #[test]
+    fn a_passed_sample_shows_its_result_line() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok("done: all green".into())));
+        sync(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        assert!(c.note().join(" ").contains("done: all green"));
+    }
+
+    #[test]
+    fn a_file_written_into_the_repository_is_named_as_the_dirty_check_and_on_done() {
+        let mut st = at_test();
+        start_due(&mut st);
+        st.apply(WorkerMsg::Checked(vec![check("clean", false)]));
+        sync(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        let note = c.note().join(" ");
+        assert!(note.contains("commit igris.toml"), "{note}");
+        assert!(!note.contains("commit or stash"), "{note}");
+        st.chain.as_mut().unwrap().cursor = 1;
+        enter(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        let first = c.done_lines().remove(0);
+        assert!(first.contains("Commit igris.toml"), "{first}");
     }
 }

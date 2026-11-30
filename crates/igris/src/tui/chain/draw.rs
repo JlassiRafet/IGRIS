@@ -1,6 +1,6 @@
 //! The chain screen: header band, history of answered questions, the active question with its
 //! hint right under the options, and a one-line footer. Pure drawing of a `ChainUi`.
-use super::model::{ChainUi, Choice, Mark, Step, Work, name};
+use super::model::{ChainUi, Choice, Mark, Step, Tried, Work, name};
 use crate::tui::apply::DiffLine;
 use crate::tui::input::Input;
 use crate::tui::style::{GLOW, GUIDE, GUIDE_GLOW, LIGHT_BLUE, Role, SHEEN, rgb};
@@ -128,12 +128,14 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
     match ui.step {
         Step::End => {
             lines.push(Line::raw(""));
+            let (mark, headline) = if ui.tried == Tried::Failed {
+                (Role::Info, "Setup is saved; the sample task did not pass.")
+            } else {
+                (Role::Ok, "Setup is done.")
+            };
             lines.push(Line::from(vec![
-                Span::styled(format!("{} ", m.done), t.style(Role::Ok)),
-                Span::styled(
-                    "Setup is done.",
-                    t.style(Role::Text).add_modifier(Modifier::BOLD),
-                ),
+                Span::styled(format!("{} ", m.done), t.style(mark)),
+                Span::styled(headline, t.style(Role::Text).add_modifier(Modifier::BOLD)),
             ]));
             let inner = usize::from(body.width).saturating_sub(4);
             for l in ui.done_lines() {
@@ -379,6 +381,9 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
             "Test",
             match &ui.test.sample {
                 _ if ui.test.sample_running => ": running the sample task".to_string(),
+                Some(Err(_)) if ui.test.waiting => {
+                    ": the sample task is waiting for you".to_string()
+                }
                 None => ": run one small task to see it work?".to_string(),
                 Some(Ok(_)) => ": the sample task passed".to_string(),
                 Some(Err(_)) => ": the sample task did not pass".to_string(),
@@ -1851,5 +1856,36 @@ mod tests {
         assert!(text.contains("Needs a step"), "{text}");
         assert!(text.contains("did not pass: blocked"), "{text}");
         assert!(text.contains("Try the sample again"), "{text}");
+    }
+
+    #[test]
+    fn done_after_a_failed_sample_does_not_claim_success() {
+        let (s, mut u) = at_done("cli");
+        u.tried = Tried::Failed;
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(text.contains("the sample task did not pass"), "{text}");
+        assert!(!text.contains("Setup is done."), "{text}");
+        assert!(
+            text.contains("did not pass") && text.contains("Test"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_blocked_sample_says_it_waits_for_you_and_offers_carry_on() {
+        let (s, mut u) = at_done("cli");
+        u.tested = false;
+        u.step = Step::Test;
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            waiting: true,
+            sample: Some(Err("Claude Code asks to trust the folder".into())),
+            ..Default::default()
+        };
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        for want in ["waiting for you", "Carry on", "Start over"] {
+            assert!(text.contains(want), "{want}:\n{text}");
+        }
+        assert!(!text.contains("did not pass"), "{text}");
     }
 }

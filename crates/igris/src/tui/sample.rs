@@ -50,12 +50,22 @@ pub fn clear() {
     clear_in(&std::env::temp_dir());
 }
 
-/// Only a finished run is a pass; the words after the status say why for the others.
-fn verdict(status: Status, said: &str) -> Result<String, String> {
+/// How a sample task ended. Only a finished run is a pass; a blocked one keeps its task id, so the
+/// user can answer the agent in its pane and carry on.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Passed(String),
+    Failed(String),
+    /// The task id and what it waits for, in words.
+    Blocked(String, String),
+}
+
+fn outcome(status: Status, id: &str, said: &str) -> Outcome {
     let line = format!("{status:?}: {said}").to_lowercase();
     match status {
-        Status::Done | Status::Merged => Ok(line),
-        _ => Err(line),
+        Status::Done | Status::Merged => Outcome::Passed(line),
+        Status::Blocked => Outcome::Blocked(id.to_string(), said.to_string()),
+        _ => Outcome::Failed(line),
     }
 }
 
@@ -82,6 +92,14 @@ fn git(dir: &Path, args: &[&str]) -> Result<(), Box<dyn Error>> {
     }
 }
 
+/// The user's config with the two settings the throwaway repository needs.
+fn sample_cfg(cfg: &Config) -> Config {
+    let mut sample = cfg.clone();
+    sample.checks.command = CHECK.into();
+    sample.policy.base = "main".into();
+    sample
+}
+
 /// Make a throwaway repository under `root` (a `main` branch with one commit), hand it, a copy of
 /// the config and a keep flag to `run`, and remove the repository afterwards unless it set the flag.
 pub fn sample_task_with<R>(
@@ -105,15 +123,23 @@ pub fn sample_task_with<R>(
     )?;
     git(repo, &["add", "README.md"])?;
     git(repo, &["commit", "-q", "-m", "Initial commit"])?;
-    let mut sample = cfg.clone();
-    sample.checks.command = CHECK.into();
-    sample.policy.base = "main".into();
-    run(repo, &sample, &scratch.keep)
+    run(repo, &sample_cfg(cfg), &scratch.keep)
+}
+
+fn said_of(r: &igris_core::orchestrate::Report) -> &str {
+    if r.next.is_empty() {
+        &r.reason
+    } else {
+        &r.next
+    }
 }
 
 /// The real thing: the user's own agents, the user's own config, one tiny task.
-pub fn run_sample_in(repo: &Path) -> Result<String, String> {
-    let cfg = Config::load(repo, None).map_err(|e| e.to_string())?;
+pub fn run_sample_in(repo: &Path) -> Outcome {
+    let cfg = match Config::load(repo, None) {
+        Ok(c) => c,
+        Err(e) => return Outcome::Failed(e.to_string()),
+    };
     sample_task_with(&std::env::temp_dir(), &cfg, |scratch, cfg, keep| {
         let o = Orchestrator {
             herdr: crate::herdr_of(cfg),
@@ -122,16 +148,33 @@ pub fn run_sample_in(repo: &Path) -> Result<String, String> {
             config_path: None,
         };
         let r = o.run(scratch, TASK, false)?;
-        let said = if r.next.is_empty() {
-            &r.reason
-        } else {
-            &r.next
-        };
         keep.set(r.status == Status::Blocked);
-        Ok(verdict(r.status, said))
+        Ok(outcome(r.status, &r.id, said_of(&r)))
     })
-    .map_err(|e| e.to_string())
-    .and_then(|v| v)
+    .unwrap_or_else(|e| Outcome::Failed(e.to_string()))
+}
+
+/// Carry on a blocked sample task after the user answered the agent in its pane: no key is pressed.
+/// The kept repository goes away unless the task is blocked again.
+pub fn resume_in(repo: &Path, id: &str) -> Outcome {
+    let cfg = match Config::load(repo, None) {
+        Ok(c) => sample_cfg(&c),
+        Err(e) => return Outcome::Failed(e.to_string()),
+    };
+    let o = Orchestrator {
+        herdr: crate::herdr_of(&cfg),
+        cfg: &cfg,
+        home: igris_home(),
+        config_path: None,
+    };
+    let out = match o.resume(id) {
+        Ok(r) => outcome(r.status, &r.id, said_of(&r)),
+        Err(e) => Outcome::Failed(e.to_string()),
+    };
+    if !matches!(out, Outcome::Blocked(..)) {
+        clear();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -196,15 +239,24 @@ mod tests {
     }
 
     #[test]
-    fn only_a_finished_run_is_a_pass() {
+    fn only_a_finished_run_is_a_pass_and_a_block_keeps_its_task() {
         use igris_core::orchestrate::Status::*;
         for ok in [Done, Merged] {
-            assert!(verdict(ok, "all green").is_ok(), "{ok:?}");
+            assert_eq!(
+                outcome(ok, "t1", "all green"),
+                Outcome::Passed(format!("{}: all green", format!("{ok:?}").to_lowercase()))
+            );
         }
-        for bad in [Failed, Blocked, NeedsApproval, Running] {
-            let e = verdict(bad, "why").unwrap_err();
+        for bad in [Failed, NeedsApproval, Running] {
+            let Outcome::Failed(e) = outcome(bad, "t1", "why") else {
+                panic!("{bad:?} is a failure");
+            };
             assert!(e.ends_with("why"), "{bad:?}: {e}");
         }
+        assert_eq!(
+            outcome(Blocked, "t1", "asks to trust"),
+            Outcome::Blocked("t1".into(), "asks to trust".into())
+        );
     }
 
     #[test]

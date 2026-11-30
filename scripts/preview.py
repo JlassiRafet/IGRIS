@@ -270,7 +270,7 @@ def login_shim(parent):
 
 
 def chain_screens(binary, out, scrub, chrome):
-    """The guided chain (IGRIS_CHAIN=1, slices 1 to 4b): the Assistant, Builder, Reviewer, Pipeline, Verify, Link and end screens in the usual
+    """The guided chain (IGRIS_CHAIN=1, slices 1 to 4c): the Assistant, Builder, Reviewer, Pipeline, Verify, Link, Test and Done screens in the usual
     terminal, on a machine where the agents are logged in, in 16 colours and in an ASCII terminal."""
     repo, shim, git = demo_repo()
     (repo / "Cargo.toml").write_text('[package]\nname = "my-app"\n')  # so the Pipeline question has a proposal

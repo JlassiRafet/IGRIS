@@ -22,6 +22,8 @@ pub struct TestUi {
     pub sample_running: bool,
     /// What the sample task ended with, in words.
     pub sample: Option<Result<String, String>>,
+    /// The sample task is blocked on an agent's question: its task id.
+    pub blocked: Option<String>,
 }
 
 pub fn update(s: &mut State, a: Action) -> Effect {
@@ -59,7 +61,18 @@ pub fn start_sample(s: &mut State) -> Effect {
     }
     s.test.sample_running = true;
     s.test.sample = None;
+    s.test.blocked = None;
     Effect::RunSample
+}
+
+/// Carry on the blocked sample task, unless a run is going or nothing is blocked.
+pub fn resume_sample(s: &mut State) -> Effect {
+    let Some(id) = s.test.blocked.clone().filter(|_| !s.test.sample_running) else {
+        return Effect::None;
+    };
+    s.test.sample_running = true;
+    s.test.sample = None;
+    Effect::ResumeSample(id)
 }
 
 /// Run the checks, unless they are running already.
