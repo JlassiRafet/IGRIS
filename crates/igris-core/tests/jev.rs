@@ -229,3 +229,30 @@ fn a_call_that_runs_too_long_is_killed_and_a_missing_curl_says_so() {
     let e = j.judge("x").unwrap_err();
     assert!(e.what.contains("curl"), "{e}");
 }
+
+#[test]
+fn curl_is_told_first_to_ignore_the_users_curlrc() {
+    // A `.curlrc` can switch off certificate checks, trace the request or add a second URL, and
+    // curl reads it even with `--config -`. `-q` must be the very first argument.
+    let d = tmp("curlrc");
+    judge(&d, BODY, 200).judge("x").unwrap();
+    assert_eq!(read(&d, "args").lines().next(), Some("-q"));
+}
+
+#[test]
+fn a_helper_that_keeps_the_pipe_open_cannot_stretch_the_time_limit() {
+    // curl exits, but a child it started still holds stdout: waiting for the pipe to close would
+    // wait for that child, not for the limit.
+    let d = tmp("orphan");
+    let mut j = JevJudge::with_key(Some(KEY.into())).unwrap();
+    j.curl = fake(&d, BODY, 200, "sleep 8 &");
+    j.timeout = Duration::from_secs(1);
+    let started = std::time::Instant::now();
+    let r = j.judge("x");
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(r.is_err(), "an answer that never finished is not an answer");
+}

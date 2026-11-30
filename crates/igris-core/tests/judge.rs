@@ -194,3 +194,17 @@ fn a_risky_word_matches_the_word_and_its_forms_not_a_different_word() {
         assert!(!risky(no), "{no}");
     }
 }
+
+#[test]
+fn a_word_the_user_listed_exactly_is_never_overridden_by_the_look_alike_list() {
+    let mut c = cfg();
+    c.policy.risky_words = vec!["author".into(), "dropdown".into()];
+    let risky = |t: &str| answer(&decide(t, &c, &[]), "needs_approval") == "yes";
+    assert!(risky("list the author of each post"), "listed on purpose");
+    assert!(risky("add a dropdown menu"), "listed on purpose");
+    // The look-alike rule still protects a word that is only a prefix match of an entry.
+    assert!(
+        !risky("authors page layout"),
+        "a different word stays unmatched"
+    );
+}

@@ -26,18 +26,21 @@ done
 
 mkdir -p "$dir"
 echo "1/4 Virtual environment in $venv"
-[ -x "$venv/bin/python" ] || "$py" -m venv "$venv" \
+# Always run it: on an existing environment `venv` repairs what is missing (an interrupted run can
+# leave python without pip) and keeps what is there, the downloaded weights included.
+"$py" -m venv "$venv" \
   || fail "could not create a virtual environment (on Debian or Ubuntu install python3-venv)"
-pip="$venv/bin/python -m pip"
+# One word: the path may hold spaces, so every call site quotes it and adds `-m pip` itself.
+vpy="$venv/bin/python"
 
 echo "2/4 PyTorch for the CPU (about 200 MB)"
 case "$(uname -s)" in
-  Darwin) $pip install torch ;;
-  *) $pip install torch --index-url https://download.pytorch.org/whl/cpu ;;
+  Darwin) "$vpy" -m pip install torch ;;
+  *) "$vpy" -m pip install torch --index-url https://download.pytorch.org/whl/cpu ;;
 esac
 
 echo "3/4 Laya $LAYA_VERSION"
-$pip install "laya==$LAYA_VERSION"
+"$vpy" -m pip install "laya==$LAYA_VERSION"
 
 echo "4/4 The model (about 800 MB, once) and a check"
 tmp="$(mktemp -d)"

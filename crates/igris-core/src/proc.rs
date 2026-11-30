@@ -3,6 +3,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// What is read back from the command, so a runaway process cannot fill memory.
@@ -22,12 +23,18 @@ pub enum RunError {
     Io(String),
 }
 
-fn read_capped(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+/// How long output may take to finish after the program has exited: a child it started can keep
+/// the pipe open long after that, and the limit must still hold.
+const DRAIN: Duration = Duration::from_secs(2);
+
+fn read_capped(mut r: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = vec![];
         let _ = (&mut r).take(MAX_OUTPUT).read_to_end(&mut buf);
-        buf
-    })
+        let _ = tx.send(buf);
+    });
+    rx
 }
 
 /// Start `cmd` (its stdio is set here), write `stdin` and close it, and wait up to `timeout`.
@@ -68,10 +75,15 @@ pub fn run_with(cmd: &mut Command, stdin: &[u8], timeout: Duration) -> Result<Ra
             Err(e) => return Err(RunError::Io(e.to_string())),
         }
     };
+    let until = Instant::now() + DRAIN;
+    let take = |rx: mpsc::Receiver<Vec<u8>>| {
+        rx.recv_timeout(until.saturating_duration_since(Instant::now()))
+            .map_err(|_| RunError::TimedOut)
+    };
     Ok(Ran {
         status,
-        out: out.join().unwrap_or_default(),
-        err: err.join().unwrap_or_default(),
+        out: take(out)?,
+        err: take(err)?,
     })
 }
 
