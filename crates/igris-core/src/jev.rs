@@ -110,15 +110,24 @@ impl Judge for JevJudge {
             self.key.expose()
         ));
         let mut cmd = Command::new(&self.curl);
-        cmd.args(["--silent", "--show-error", "--proto", "=https", "--tlsv1.2"])
-            .arg("--max-time")
-            .arg(self.timeout.as_secs().max(1).to_string())
-            .args(["--config", "-", "--url", URL])
-            .args(["--header", "Content-Type: application/json"])
-            .args(["--user-agent", "igris"])
-            .arg("--data-binary")
-            .arg(format!("@{}", file.display()))
-            .args(["--write-out", "\n%{http_code}"]);
+        // `-q` first: curl otherwise reads the user's `.curlrc`, which can turn certificate checks
+        // off, trace the request (header included) or add a second URL.
+        cmd.args([
+            "-q",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+        ])
+        .arg("--max-time")
+        .arg(self.timeout.as_secs().max(1).to_string())
+        .args(["--config", "-", "--url", URL])
+        .args(["--header", "Content-Type: application/json"])
+        .args(["--user-agent", "igris"])
+        .arg("--data-binary")
+        .arg(format!("@{}", file.display()))
+        .args(["--write-out", "\n%{http_code}"]);
         // curl's own limit is the timeout; ours is a little longer, so a hung curl is still killed.
         let ran = run_with(
             &mut cmd,
