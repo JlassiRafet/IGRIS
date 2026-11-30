@@ -1,0 +1,17 @@
+{
+ "providers": {},
+ "system": {
+  "available_ram_gb": 8.0,
+  "backend": "CPU (x86)",
+  "cpu_cores": 12,
+  "cpu_name": "CPU",
+  "gpu_available_gb": null,
+  "gpu_count": 0,
+  "gpu_name": null,
+  "gpu_vram_gb": null,
+  "gpus": [],
+  "has_gpu": false,
+  "total_ram_gb": 16.0,
+  "unified_memory": false
+ }
+}
