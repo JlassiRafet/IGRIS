@@ -79,7 +79,8 @@ fn not_installed() -> JudgeError {
     }
 }
 
-/// The task as one line of at most `MAX_TASK_CHARS` characters; a null byte cannot be sent.
+/// The task as one line of at most `MAX_TASK_CHARS` characters (every line break and control
+/// character becomes a space); a null byte cannot be sent.
 fn one_line(task: &str) -> Result<String, JudgeError> {
     if task.contains('\0') {
         return Err(JudgeError {
@@ -90,7 +91,16 @@ fn one_line(task: &str) -> Result<String, JudgeError> {
     }
     Ok(task
         .chars()
-        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        // Laya splits its batch with Python's `splitlines()`: besides CR and LF that breaks on the
+        // Unicode line and paragraph separators and on several control characters, and a clause
+        // after one would be judged as a second task whose answers are never read.
+        .map(|c| {
+            if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+                ' '
+            } else {
+                c
+            }
+        })
         .take(MAX_TASK_CHARS)
         .collect())
 }
