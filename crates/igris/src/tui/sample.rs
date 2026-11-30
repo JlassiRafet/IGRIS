@@ -2,7 +2,8 @@
 //! orchestrator, so the user sees the whole pipeline work once.
 use igris_core::config::Config;
 use igris_core::decide::igris_home;
-use igris_core::orchestrate::Orchestrator;
+use igris_core::orchestrate::{Orchestrator, Status};
+use std::cell::Cell;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,12 +12,60 @@ pub const TASK: &str = "Create a file named HELLO.txt that contains the word hel
 /// Fixed, not taken from the user's config: it only has to prove the file exists.
 pub const CHECK: &str = "test -f HELLO.txt";
 
-/// Removes the throwaway repository when dropped, on success, error and panic alike.
-struct Scratch(PathBuf);
+/// Removes the throwaway repository when dropped, on success, error and panic alike, unless the
+/// run asked to keep it (a blocked agent waits for an answer that needs the repository).
+struct Scratch {
+    dir: PathBuf,
+    keep: Cell<bool>,
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if !self.keep.get() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+fn dir_in(root: &Path) -> PathBuf {
+    root.join(format!("igris-sample-{}", std::process::id()))
+}
+
+/// Remove a throwaway repository that a blocked run kept. Nothing there is not an error.
+pub fn clear_in(root: &Path) {
+    let _ = std::fs::remove_dir_all(dir_in(root));
+}
+
+/// Clears the kept repository when dropped, at the end of the app.
+pub struct Clear;
+
+impl Drop for Clear {
+    fn drop(&mut self) {
+        clear();
+    }
+}
+
+/// Remove the kept repository from the temp folder.
+pub fn clear() {
+    clear_in(&std::env::temp_dir());
+}
+
+/// How a sample task ended. Only a finished run is a pass; a blocked one keeps its task id, so the
+/// user can answer the agent in its pane and carry on.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Passed(String),
+    Failed(String),
+    /// The task id and what it waits for, in words.
+    Blocked(String, String),
+}
+
+fn outcome(status: Status, id: &str, said: &str) -> Outcome {
+    let line = format!("{status:?}: {said}").to_lowercase();
+    match status {
+        Status::Done | Status::Merged => Outcome::Passed(line),
+        Status::Blocked => Outcome::Blocked(id.to_string(), said.to_string()),
+        _ => Outcome::Failed(line),
     }
 }
 
@@ -43,17 +92,30 @@ fn git(dir: &Path, args: &[&str]) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Make a throwaway repository under `root` (a `main` branch with one commit), hand it and a copy of
-/// the config to `run`, and remove the repository afterwards.
+/// The user's config with the two settings the throwaway repository needs.
+fn sample_cfg(cfg: &Config) -> Config {
+    let mut sample = cfg.clone();
+    sample.checks.command = CHECK.into();
+    sample.policy.base = "main".into();
+    sample
+}
+
+/// Make a throwaway repository under `root` (a `main` branch with one commit), hand it, a copy of
+/// the config and a keep flag to `run`, and remove the repository afterwards unless it set the flag.
 pub fn sample_task_with<R>(
     root: &Path,
     cfg: &Config,
-    run: impl FnOnce(&Path, &Config) -> Result<R, Box<dyn Error>>,
+    run: impl FnOnce(&Path, &Config, &Cell<bool>) -> Result<R, Box<dyn Error>>,
 ) -> Result<R, Box<dyn Error>> {
-    let dir = root.join(format!("igris-sample-{}", std::process::id()));
+    let dir = dir_in(root);
+    // A repository kept by an earlier blocked run is replaced, never reused.
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
-    let scratch = Scratch(dir);
-    let repo = &scratch.0;
+    let scratch = Scratch {
+        dir,
+        keep: Cell::new(false),
+    };
+    let repo = &scratch.dir;
     git(repo, &["init", "-q", "-b", "main"])?;
     std::fs::write(
         repo.join("README.md"),
@@ -61,16 +123,24 @@ pub fn sample_task_with<R>(
     )?;
     git(repo, &["add", "README.md"])?;
     git(repo, &["commit", "-q", "-m", "Initial commit"])?;
-    let mut sample = cfg.clone();
-    sample.checks.command = CHECK.into();
-    sample.policy.base = "main".into();
-    run(repo, &sample)
+    run(repo, &sample_cfg(cfg), &scratch.keep)
+}
+
+fn said_of(r: &igris_core::orchestrate::Report) -> &str {
+    if r.next.is_empty() {
+        &r.reason
+    } else {
+        &r.next
+    }
 }
 
 /// The real thing: the user's own agents, the user's own config, one tiny task.
-pub fn run_sample_in(repo: &Path) -> Result<String, String> {
-    let cfg = Config::load(repo, None).map_err(|e| e.to_string())?;
-    sample_task_with(&std::env::temp_dir(), &cfg, |scratch, cfg| {
+pub fn run_sample_in(repo: &Path) -> Outcome {
+    let cfg = match Config::load(repo, None) {
+        Ok(c) => c,
+        Err(e) => return Outcome::Failed(e.to_string()),
+    };
+    sample_task_with(&std::env::temp_dir(), &cfg, |scratch, cfg, keep| {
         let o = Orchestrator {
             herdr: crate::herdr_of(cfg),
             cfg,
@@ -79,14 +149,33 @@ pub fn run_sample_in(repo: &Path) -> Result<String, String> {
             judge: None,
         };
         let r = o.run(scratch, TASK, false)?;
-        let said = if r.next.is_empty() {
-            &r.reason
-        } else {
-            &r.next
-        };
-        Ok(format!("{:?}: {said}", r.status).to_lowercase())
+        keep.set(r.status == Status::Blocked);
+        Ok(outcome(r.status, &r.id, said_of(&r)))
     })
-    .map_err(|e| e.to_string())
+    .unwrap_or_else(|e| Outcome::Failed(e.to_string()))
+}
+
+/// Carry on a blocked sample task after the user answered the agent in its pane: no key is pressed.
+/// The kept repository goes away unless the task is blocked again.
+pub fn resume_in(repo: &Path, id: &str) -> Outcome {
+    let cfg = match Config::load(repo, None) {
+        Ok(c) => sample_cfg(&c),
+        Err(e) => return Outcome::Failed(e.to_string()),
+    };
+    let o = Orchestrator {
+        herdr: crate::herdr_of(&cfg),
+        cfg: &cfg,
+        home: igris_home(),
+        config_path: None,
+    };
+    let out = match o.resume(id) {
+        Ok(r) => outcome(r.status, &r.id, said_of(&r)),
+        Err(e) => Outcome::Failed(e.to_string()),
+    };
+    if !matches!(out, Outcome::Blocked(..)) {
+        clear();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -115,7 +204,7 @@ mod tests {
     #[test]
     fn the_throwaway_repository_is_real_and_uses_the_fixed_check() {
         let root = tmp("ok");
-        let seen = sample_task_with(&root, &user_cfg(), |repo, cfg| {
+        let seen = sample_task_with(&root, &user_cfg(), |repo, cfg, _| {
             let log = Command::new("git")
                 .args(["log", "--oneline"])
                 .current_dir(repo)
@@ -142,12 +231,49 @@ mod tests {
     fn the_throwaway_repository_is_removed_after_an_error_too() {
         let root = tmp("err");
         let mut path = None;
-        let r: Result<(), _> = sample_task_with(&root, &user_cfg(), |repo, _| {
+        let r: Result<(), _> = sample_task_with(&root, &user_cfg(), |repo, _, _| {
             path = Some(repo.to_path_buf());
             Err("boom".into())
         });
         assert_eq!(r.unwrap_err().to_string(), "boom");
         assert!(!path.unwrap().exists());
+    }
+
+    #[test]
+    fn only_a_finished_run_is_a_pass_and_a_block_keeps_its_task() {
+        use igris_core::orchestrate::Status::*;
+        for ok in [Done, Merged] {
+            assert_eq!(
+                outcome(ok, "t1", "all green"),
+                Outcome::Passed(format!("{}: all green", format!("{ok:?}").to_lowercase()))
+            );
+        }
+        for bad in [Failed, NeedsApproval, Running] {
+            let Outcome::Failed(e) = outcome(bad, "t1", "why") else {
+                panic!("{bad:?} is a failure");
+            };
+            assert!(e.ends_with("why"), "{bad:?}: {e}");
+        }
+        assert_eq!(
+            outcome(Blocked, "t1", "asks to trust"),
+            Outcome::Blocked("t1".into(), "asks to trust".into())
+        );
+    }
+
+    #[test]
+    fn a_blocked_run_keeps_its_repository_until_it_is_cleared() {
+        let root = tmp("keep");
+        let mut path = None;
+        let _: Result<(), _> = sample_task_with(&root, &user_cfg(), |repo, _, keep| {
+            path = Some(repo.to_path_buf());
+            keep.set(true);
+            Ok(())
+        });
+        let path = path.unwrap();
+        assert!(path.exists(), "kept for `igris continue`");
+        clear_in(&root);
+        assert!(!path.exists(), "removed once the user is done");
+        clear_in(&root); // nothing left: not an error
     }
 
     #[test]

@@ -12,7 +12,7 @@ use super::state::{Effect, State};
 use super::tools_screen::{CheckState, Install};
 use crate::catalog::tool;
 use igris_detect::Snapshot;
-use model::{ChainUi, LinkView, Proposal, Step, Want, Work, WorkMap};
+use model::{ChainUi, LinkView, Proposal, Step, TestView, Want, Work, WorkMap};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
 
@@ -126,6 +126,12 @@ pub fn run(s: &mut State, w: Want) -> Effect {
                 s.pipeline.start_fresh(&snap);
             }
             plan(s);
+            Effect::None
+        }
+        Want::Sample => super::test_screen::start_sample(s),
+        Want::Resume => super::test_screen::resume_sample(s),
+        Want::Finish => {
+            super::sample::clear();
             Effect::None
         }
         Want::Attach(argv) => {
@@ -277,12 +283,51 @@ pub fn plan(s: &mut State) {
     }
 }
 
+/// The Test question opens on its own with the doctor's checks: true when they must start now
+/// (the loop spawns them). Once per visit: a running or finished run asks for nothing.
+pub fn start_due(s: &mut State) -> bool {
+    let on_test = s.chain.as_ref().is_some_and(|c| c.step == Step::Test);
+    on_test && s.test.checks.is_none() && super::test_screen::rerun(s) == Effect::RunChecks
+}
+
+/// What the Test question reads from the engines, and a clean slate once it is left.
+fn test_view(s: &State) -> TestView {
+    TestView {
+        checked: s.test.checks.is_some(),
+        failing: s
+            .test
+            .checks
+            .iter()
+            .flatten()
+            .filter(|c| !c.ok)
+            .map(|c| (c.id.to_string(), c.fix.clone()))
+            .collect(),
+        sample_running: s.test.sample_running,
+        sample: s.test.sample.clone(),
+        waiting: s.test.blocked.is_some(),
+    }
+}
+
 /// Hand the chain what the engines are doing now; when that changed, re-route its questions.
 pub fn sync(s: &mut State) {
+    let on_test = s.chain.as_ref().is_some_and(|c| c.step == Step::Test);
+    // Off Test nothing of it is kept, so the next visit checks again. A run in flight finishes
+    // first. The dashboard (no chain) keeps its own results.
+    if s.chain.is_some() && !on_test && !s.test.sample_running && !s.test.running {
+        s.test.checks = None;
+        s.test.sample = None;
+    }
+    let view = test_view(s);
     let work = work_of(s);
     let (Some(c), Some(snap)) = (s.chain.as_mut(), s.snapshot.as_ref()) else {
         return;
     };
+    c.test = view;
+    // A result can shrink the choices (Carry on, Start over, Finish become Continue): keep the
+    // cursor on a row that exists, or Enter would do nothing.
+    if c.step == Step::Test && c.cursor >= c.choices(snap).len() {
+        c.cursor = 0;
+    }
     if c.work != work {
         c.work = work;
         c.resettle(snap, snap);
@@ -1078,7 +1123,7 @@ mod tests {
         }));
         assert_eq!(update(&mut st, Action::Chain(Want::Confirm)), Eff::None);
         let c = st.chain.as_ref().unwrap();
-        assert_eq!((c.step, c.linked), (Step::End, true));
+        assert_eq!((c.step, c.linked), (Step::Test, true));
     }
 
     #[test]
@@ -1131,5 +1176,345 @@ mod tests {
                 .iter()
                 .all(|n| !n.contains("precedence"))
         );
+    }
+
+    // ---- Slice 4c: Test and Done ----
+
+    fn check(id: &'static str, ok: bool) -> crate::doctor::Check {
+        crate::doctor::Check {
+            id,
+            ok,
+            detail: String::new(),
+            fix: if ok {
+                String::new()
+            } else {
+                format!("fix {id}")
+            },
+        }
+    }
+
+    /// Link answered with a written file: the chain stands on Test.
+    fn at_test() -> State {
+        let (mut st, repo, _) = link_app(None);
+        plan(&mut st);
+        let Eff::Write(change) = update(&mut st, Action::Chain(Want::Apply)) else {
+            panic!("writes");
+        };
+        crate::tui::apply::apply(&change).unwrap();
+        st.finish_apply(Ok(crate::tui::apply::Applied {
+            path: repo.join("igris.toml"),
+            backup: None,
+        }));
+        update(&mut st, Action::Chain(Want::Confirm));
+        sync(&mut st);
+        st
+    }
+
+    fn ids(st: &State) -> Vec<String> {
+        let c = st.chain.as_ref().unwrap();
+        c.choices(st.snapshot.as_ref().unwrap())
+            .into_iter()
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// Press Enter on the highlighted row.
+    fn enter(st: &mut State) -> Eff {
+        let snap = st.snapshot.clone().unwrap();
+        match st.chain.as_mut().unwrap().enter(&snap) {
+            Some(w) => update(st, Action::Chain(w)),
+            None => Eff::None,
+        }
+    }
+
+    #[test]
+    fn linking_opens_test_and_the_checks_start_once_with_no_key() {
+        let mut st = at_test();
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Test);
+        assert!(start_due(&mut st), "the checks start by themselves");
+        assert!(st.test.running);
+        assert!(!start_due(&mut st), "once: they are running");
+        st.apply(WorkerMsg::Checked(vec![check("repo", true)]));
+        assert!(!start_due(&mut st), "once: they have a result");
+    }
+
+    #[test]
+    fn the_checks_do_not_start_off_the_test_question() {
+        let (mut st, _, _) = link_app(None);
+        assert!(!start_due(&mut st));
+        assert!(!st.test.running);
+    }
+
+    #[test]
+    fn while_the_checks_run_nothing_can_be_picked() {
+        let mut st = at_test();
+        start_due(&mut st);
+        sync(&mut st);
+        assert!(ids(&st).is_empty());
+        let c = st.chain.as_ref().unwrap();
+        assert!(c.wait_line(st.snapshot.as_ref().unwrap()).is_some());
+    }
+
+    #[test]
+    fn the_sample_is_first_and_enter_is_the_yes() {
+        let mut st = at_test();
+        start_due(&mut st);
+        st.apply(WorkerMsg::Checked(vec![check("repo", true)]));
+        sync(&mut st);
+        assert_eq!(ids(&st), ["sample", "skip"]);
+        assert_eq!(enter(&mut st), Eff::RunSample);
+        assert!(st.test.sample_running);
+    }
+
+    #[test]
+    fn a_second_sample_while_one_runs_is_ignored() {
+        let mut st = at_test();
+        assert_eq!(run(&mut st, Want::Sample), Eff::RunSample);
+        assert_eq!(run(&mut st, Want::Sample), Eff::None, "no second run");
+        sync(&mut st);
+        assert!(ids(&st).is_empty(), "nothing to pick while it runs");
+    }
+
+    #[test]
+    fn a_passed_sample_continues_to_done_and_the_setup_is_tested() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok("done: all green".into())));
+        sync(&mut st);
+        assert_eq!(ids(&st), ["continue"]);
+        enter(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!((c.step, c.tested), (Step::End, true));
+    }
+
+    #[test]
+    fn a_failed_sample_says_why_and_offers_retry_or_finish() {
+        let mut st = at_test();
+        start_due(&mut st);
+        st.apply(WorkerMsg::Checked(vec![check("base", false)]));
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Err(
+            "failed: the review rejected it".into()
+        )));
+        sync(&mut st);
+        assert_eq!(ids(&st), ["retry", "finish"]);
+        let c = st.chain.as_ref().unwrap();
+        let snap = st.snapshot.as_ref().unwrap();
+        let said = c.blocker(snap).unwrap();
+        assert!(said.contains("the review rejected it"), "{said}");
+        assert!(
+            said.contains("fix base"),
+            "the failing check and its fix: {said}"
+        );
+        assert!(!c.tested, "a failed sample is not a pass");
+    }
+
+    #[test]
+    fn retry_runs_the_sample_again_and_finish_ends_without_it() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Err("blocked: waiting".into())));
+        sync(&mut st);
+        assert_eq!(enter(&mut st), Eff::RunSample);
+        st.apply(WorkerMsg::Sampled(Err("blocked: waiting".into())));
+        sync(&mut st);
+        st.chain.as_mut().unwrap().cursor = 1;
+        enter(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!((c.step, c.tested), (Step::End, true));
+    }
+
+    #[test]
+    fn skipping_the_sample_ends_the_chain() {
+        let mut st = at_test();
+        start_due(&mut st);
+        st.apply(WorkerMsg::Checked(vec![check("repo", true)]));
+        sync(&mut st);
+        st.chain.as_mut().unwrap().cursor = 1;
+        assert_eq!(enter(&mut st), Eff::None);
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::End);
+    }
+
+    #[test]
+    fn back_walks_done_then_test_then_link_and_clears_each_answer() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok("done".into())));
+        sync(&mut st);
+        enter(&mut st);
+        let snap = st.snapshot.clone().unwrap();
+        let c = st.chain.as_mut().unwrap();
+        c.back(&snap);
+        assert_eq!((c.step, c.tested), (Step::Test, false));
+        c.back(&snap);
+        assert_eq!((c.step, c.linked), (Step::Link, false));
+    }
+
+    #[test]
+    fn back_does_nothing_while_the_sample_runs() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        sync(&mut st);
+        let snap = st.snapshot.clone().unwrap();
+        let c = st.chain.as_mut().unwrap();
+        c.back(&snap);
+        assert_eq!(c.step, Step::Test, "a running sample is not abandoned");
+    }
+
+    #[test]
+    fn leaving_test_forgets_its_results_so_the_next_visit_runs_fresh() {
+        let mut st = at_test();
+        start_due(&mut st);
+        st.apply(WorkerMsg::Checked(vec![check("repo", true)]));
+        st.apply(WorkerMsg::Sampled(Err("failed: x".into())));
+        let snap = st.snapshot.clone().unwrap();
+        st.chain.as_mut().unwrap().back(&snap);
+        sync(&mut st);
+        assert!(st.test.checks.is_none() && st.test.sample.is_none());
+    }
+
+    #[test]
+    fn a_rescan_that_drops_an_agent_clears_the_test_answer_too() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok("done".into())));
+        sync(&mut st);
+        enter(&mut st);
+        st.apply(WorkerMsg::Detected(Box::new(snap(&[(
+            "codex", true, LoggedIn,
+        )]))));
+        let c = st.chain.as_ref().unwrap();
+        assert!(!c.tested && !c.linked, "{:?}", (c.step, c.tested, c.linked));
+    }
+
+    #[test]
+    fn done_names_the_commands_and_reads_the_chains_own_assistant() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok("done".into())));
+        sync(&mut st);
+        enter(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        let said = c.done_lines().join("\n");
+        for want in ["igris run --task", "igris doctor", "igris continue <id>"] {
+            assert!(said.contains(want), "{want}: {said}");
+        }
+        assert!(said.contains("Chat later"), "the cli assistant: {said}");
+    }
+
+    fn blocked(st: &mut State) {
+        run(st, Want::Sample);
+        st.apply(WorkerMsg::SampleBlocked(
+            "t1".into(),
+            "Claude Code asks to trust the folder. Answer it in the Herdr pane".into(),
+        ));
+        sync(st);
+    }
+
+    #[test]
+    fn a_blocked_sample_waits_for_you_and_carry_on_resumes_the_same_task() {
+        let mut st = at_test();
+        blocked(&mut st);
+        assert_eq!(ids(&st), ["carry", "retry", "finish"]);
+        let snap = st.snapshot.clone().unwrap();
+        let said = st.chain.as_ref().unwrap().blocker(&snap).unwrap();
+        assert!(said.contains("waiting for you"), "{said}");
+        assert!(!said.contains("did not pass"), "{said}");
+        assert_eq!(enter(&mut st), Eff::ResumeSample("t1".into()));
+        assert!(st.test.sample_running);
+        assert_eq!(run(&mut st, Want::Resume), Eff::None, "one run at a time");
+    }
+
+    #[test]
+    fn a_carried_on_sample_that_passes_ends_the_test() {
+        let mut st = at_test();
+        blocked(&mut st);
+        enter(&mut st);
+        st.apply(WorkerMsg::Sampled(Ok("done: all green".into())));
+        sync(&mut st);
+        assert_eq!(ids(&st), ["continue"]);
+        assert!(
+            st.test.blocked.is_none(),
+            "the task is not waiting any more"
+        );
+    }
+
+    #[test]
+    fn start_over_after_a_block_runs_a_new_sample_and_forgets_the_old_task() {
+        let mut st = at_test();
+        blocked(&mut st);
+        st.chain.as_mut().unwrap().cursor = 1;
+        assert_eq!(enter(&mut st), Eff::RunSample);
+        assert!(st.test.blocked.is_none());
+    }
+
+    #[test]
+    fn finishing_after_a_failed_sample_is_recorded_as_failed_not_skipped() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Err("failed: x".into())));
+        sync(&mut st);
+        st.chain.as_mut().unwrap().cursor = 1;
+        enter(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!((c.step, c.tried), (Step::End, model::Tried::Failed));
+        let h = c.history(st.snapshot.as_ref().unwrap());
+        assert!(
+            h.iter().any(|l| l.0 == "Test" && l.2 == "did not pass"),
+            "{h:?}"
+        );
+    }
+
+    #[test]
+    fn a_passed_sample_shows_its_result_line() {
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok("done: all green".into())));
+        sync(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        assert!(c.note().join(" ").contains("done: all green"));
+    }
+
+    #[test]
+    fn a_file_written_into_the_repository_is_named_as_the_dirty_check_and_on_done() {
+        let mut st = at_test();
+        start_due(&mut st);
+        st.apply(WorkerMsg::Checked(vec![check("clean", false)]));
+        sync(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        let note = c.note().join(" ");
+        assert!(note.contains("commit igris.toml"), "{note}");
+        assert!(!note.contains("commit or stash"), "{note}");
+        st.chain.as_mut().unwrap().cursor = 1;
+        enter(&mut st);
+        let c = st.chain.as_ref().unwrap();
+        let first = c.done_lines().remove(0);
+        assert!(first.contains("Commit igris.toml"), "{first}");
+    }
+
+    #[test]
+    fn a_result_that_shrinks_the_choices_puts_the_cursor_on_a_valid_row() {
+        let mut st = at_test();
+        blocked(&mut st);
+        st.chain.as_mut().unwrap().cursor = 1; // Start over
+        run(&mut st, Want::Resume);
+        st.apply(WorkerMsg::Sampled(Ok("done: all green".into())));
+        sync(&mut st);
+        assert_eq!(ids(&st), ["continue"]);
+        enter(&mut st);
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::End, "Enter works");
+    }
+
+    #[test]
+    fn the_commit_warning_survives_back_to_link_and_a_confirm_of_the_unchanged_file() {
+        let mut st = at_test();
+        let snap = st.snapshot.clone().unwrap();
+        st.chain.as_mut().unwrap().back(&snap); // Test -> Link, the plan is dropped
+        plan(&mut st); // a new visit: the write outcome is not carried
+        assert_eq!(update(&mut st, Action::Chain(Want::Confirm)), Eff::None);
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!(c.step, Step::Test);
+        let first = c.done_lines().remove(0);
+        assert!(first.contains("Commit igris.toml"), "{first}");
     }
 }

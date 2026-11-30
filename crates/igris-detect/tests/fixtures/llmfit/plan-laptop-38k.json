@@ -1,0 +1,152 @@
+{
+  "estimate_notice": "Estimate-based output using current llmfit fit/speed heuristics; not an exact benchmark.",
+  "model_name": "Qwen/Qwen3-4B-Instruct-2507",
+  "provider": "Alibaba",
+  "context": 38000,
+  "quantization": "Q4_K_M",
+  "disk_size_gb": 2.33303149568,
+  "kv_quant": "fp16",
+  "target_tps": null,
+  "minimum": {
+    "vram_gb": 8.051537355055,
+    "ram_gb": 8.0,
+    "cpu_cores": 4
+  },
+  "recommended": {
+    "vram_gb": 9.661844826066,
+    "ram_gb": 12.0,
+    "cpu_cores": 8
+  },
+  "run_paths": [
+    {
+      "path": "gpu",
+      "feasible": true,
+      "minimum": {
+        "vram_gb": 8.051537355055,
+        "ram_gb": 8.0,
+        "cpu_cores": 4
+      },
+      "recommended": {
+        "vram_gb": 9.661844826066,
+        "ram_gb": 12.0,
+        "cpu_cores": 8
+      },
+      "estimated_tps": 62.89670768342123,
+      "fit_level": "TooTight",
+      "notes": [
+        "Estimated from quant/context memory and fit headroom thresholds"
+      ]
+    },
+    {
+      "path": "cpu_offload",
+      "feasible": true,
+      "minimum": {
+        "vram_gb": 2.0,
+        "ram_gb": 8.051537355055,
+        "cpu_cores": 4
+      },
+      "recommended": {
+        "vram_gb": 4.0,
+        "ram_gb": 9.661844826066,
+        "cpu_cores": 8
+      },
+      "estimated_tps": 31.448353841710617,
+      "fit_level": "TooTight",
+      "notes": [
+        "RAM is the primary memory pool for CPU offload"
+      ]
+    },
+    {
+      "path": "cpu_only",
+      "feasible": true,
+      "minimum": {
+        "vram_gb": null,
+        "ram_gb": 8.051537355055,
+        "cpu_cores": 4
+      },
+      "recommended": {
+        "vram_gb": null,
+        "ram_gb": 9.661844826066,
+        "cpu_cores": 8
+      },
+      "estimated_tps": 6.00377664250839,
+      "fit_level": "TooTight",
+      "notes": [
+        "CPU-only fit is always capped at Marginal in current heuristics"
+      ]
+    }
+  ],
+  "current": {
+    "fit_level": "TooTight",
+    "run_mode": "Gpu",
+    "estimated_tps": 69.18637845176336
+  },
+  "upgrade_deltas": [
+    {
+      "resource": "vram_gb",
+      "add_gb": 5.4723968883000005,
+      "add_cores": null,
+      "target_fit": "Good",
+      "path": "gpu",
+      "description": "+5.5 GB VRAM -> Good"
+    },
+    {
+      "resource": "vram_gb",
+      "add_gb": 9.419228925091668,
+      "add_cores": null,
+      "target_fit": "Perfect",
+      "path": "gpu",
+      "description": "+9.4 GB VRAM -> Perfect"
+    },
+    {
+      "resource": "ram_gb",
+      "add_gb": 1.7000000000000002,
+      "add_cores": null,
+      "target_fit": "Marginal",
+      "path": "gpu",
+      "description": "+1.7 GB RAM -> Runnable"
+    }
+  ],
+  "kv_alternatives": [
+    {
+      "kv_quant": "fp16",
+      "memory_required_gb": 8.051537355055,
+      "kv_cache_gb": 5.218505859375,
+      "savings_fraction": 0.0,
+      "note": null,
+      "supported": true
+    },
+    {
+      "kv_quant": "fp8",
+      "memory_required_gb": 5.4422844253675,
+      "kv_cache_gb": 2.6092529296875,
+      "savings_fraction": 0.5,
+      "note": "vLLM and llama.cpp builds with fp8 KV support",
+      "supported": true
+    },
+    {
+      "kv_quant": "q8_0",
+      "memory_required_gb": 5.4422844253675,
+      "kv_cache_gb": 2.6092529296875,
+      "savings_fraction": 0.5,
+      "note": "llama.cpp --cache-type-k q8_0 --cache-type-v q8_0",
+      "supported": true
+    },
+    {
+      "kv_quant": "q4_0",
+      "memory_required_gb": 4.13765796052375,
+      "kv_cache_gb": 1.30462646484375,
+      "savings_fraction": 0.75,
+      "note": "llama.cpp --cache-type-k q4_0 --cache-type-v q4_0 (quality drop)",
+      "supported": true
+    },
+    {
+      "kv_quant": "tq",
+      "memory_required_gb": 3.72017749177375,
+      "kv_cache_gb": 0.8871459960937501,
+      "savings_fraction": 0.83,
+      "note": "Experimental: not in upstream vLLM, see 0xSero/turboquant",
+      "supported": true
+    }
+  ]
+}
