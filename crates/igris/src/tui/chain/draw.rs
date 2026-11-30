@@ -1,6 +1,6 @@
 //! The chain screen: header band, history of answered questions, the active question with its
 //! hint right under the options, and a one-line footer. Pure drawing of a `ChainUi`.
-use super::model::{ChainUi, Choice, Mark, Step, Work, name};
+use super::model::{ChainUi, Choice, Mark, Step, Tried, Work, name};
 use crate::tui::apply::DiffLine;
 use crate::tui::input::Input;
 use crate::tui::style::{GLOW, GUIDE, GUIDE_GLOW, LIGHT_BLUE, Role, SHEEN, rgb};
@@ -126,10 +126,24 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
     let used = lines.len() + fixed + usize::from(box_rows);
     let room = (body.height as usize).saturating_sub(used).max(1);
     match ui.step {
-        Step::End => lines.push(Line::styled(
-            "This preview ends here: the next questions come in the next release candidate.",
-            t.style(Role::Dim),
-        )),
+        Step::End => {
+            lines.push(Line::raw(""));
+            let (mark, headline) = if ui.tried == Tried::Failed {
+                (Role::Info, "Setup is saved; the sample task did not pass.")
+            } else {
+                (Role::Ok, "Setup is done.")
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{} ", m.done), t.style(mark)),
+                Span::styled(headline, t.style(Role::Text).add_modifier(Modifier::BOLD)),
+            ]));
+            let inner = usize::from(body.width).saturating_sub(4);
+            for l in ui.done_lines() {
+                for row in wrap(&ascii_safe(&l, t), inner) {
+                    lines.push(Line::styled(row, t.style(Role::Dim)));
+                }
+            }
+        }
         _ => {
             let options = ui.choices(snap);
             lines.push(Line::raw(""));
@@ -280,6 +294,24 @@ fn link_block(
     rows
 }
 
+/// `text` broken at spaces into rows of at most `width` columns; a row after the first is
+/// indented two columns. A word longer than a row stays whole (the terminal clips it).
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let w = |s: &str| unicode_width::UnicodeWidthStr::width(s);
+    let mut rows: Vec<String> = vec![];
+    for word in text.split(' ') {
+        match rows.last_mut() {
+            Some(row) if w(row) + 1 + w(word) <= width => {
+                row.push(' ');
+                row.push_str(word);
+            }
+            Some(_) => rows.push(format!("  {word}")),
+            None => rows.push(word.to_string()),
+        }
+    }
+    rows
+}
+
 /// How many rows `text` takes when wrapped greedily at `width` columns, one row at least per line.
 fn wrapped_rows(text: &str, width: u16) -> usize {
     let width = usize::from(width.max(1));
@@ -345,6 +377,18 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
         Step::Pipeline => ("Pipeline", ": how does IGRIS check the work?".to_string()),
         Step::Verify => ("Verify", ": check every tool you chose, live".to_string()),
         Step::Link => ("Link", ": write these answers to igris.toml?".to_string()),
+        Step::Test => (
+            "Test",
+            match &ui.test.sample {
+                _ if ui.test.sample_running => ": running the sample task".to_string(),
+                Some(Err(_)) if ui.test.waiting => {
+                    ": the sample task is waiting for you".to_string()
+                }
+                None => ": run one small task to see it work?".to_string(),
+                Some(Ok(_)) => ": the sample task passed".to_string(),
+                Some(Err(_)) => ": the sample task did not pass".to_string(),
+            },
+        ),
         Step::End => ("", String::new()),
     };
     Line::from(vec![
@@ -1723,5 +1767,125 @@ mod tests {
         let shown = text.lines().filter(|l| l.contains("+ key")).count();
         assert!(shown > 0, "{text}");
         assert_eq!(u.page(), shown, "a page is exactly the window:\n{text}");
+    }
+
+    fn at_done(assistant: &str) -> (Snapshot, ChainUi) {
+        let s = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)]);
+        let mut u = at_builder(&s);
+        u.assistant = Some(assistant.into());
+        u.builder = Some("claude".into());
+        u.reviewer = Some("codex".into());
+        u.check = Some("cargo test".into());
+        u.verified = true;
+        u.linked = true;
+        u.tested = true;
+        u.link = Some(crate::tui::chain::model::LinkView {
+            in_repo: true,
+            ..Default::default()
+        });
+        u.step = Step::End;
+        (s, u)
+    }
+
+    #[test]
+    fn done_shows_every_command_and_the_whole_chat_line_at_80x24() {
+        let (s, u) = at_done("cli");
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        for want in [
+            "Setup is done.",
+            "igris run --task",
+            "igris doctor",
+            "igris continue <id>",
+            "Chat later",
+            "set up a chat app in Hermes.",
+        ] {
+            assert!(text.contains(want), "{want}:\n{text}");
+        }
+        assert!(!text.contains('…'), "no clipped line:\n{text}");
+    }
+
+    #[test]
+    fn done_with_hermes_chosen_has_no_chat_later_line() {
+        let (s, u) = at_done("hermes");
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(
+            !text.contains("Chat later") && text.contains("Chat: copy"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_test_question_shows_both_rows_the_quota_and_the_failing_checks_at_80x24() {
+        let (s, mut u) = at_done("cli");
+        u.tested = false;
+        u.step = Step::Test;
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            failing: vec![
+                ("clean".into(), "commit or stash them".into()),
+                ("base".into(), "create it".into()),
+                ("herdr".into(), "see herdr".into()),
+            ],
+            ..Default::default()
+        };
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        for want in [
+            "Test: run one small task",
+            "Run the sample task",
+            "spends your agents' quota",
+            "Skip it",
+            "3 checks fail",
+            "and 1 more",
+            "Enter  Run the sample task",
+        ] {
+            assert!(text.contains(want), "{want}:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_failed_sample_puts_its_reason_in_the_guidance_box() {
+        let (s, mut u) = at_done("cli");
+        u.tested = false;
+        u.step = Step::Test;
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            sample: Some(Err("blocked: Claude Code asks to trust the folder".into())),
+            ..Default::default()
+        };
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(text.contains("Needs a step"), "{text}");
+        assert!(text.contains("did not pass: blocked"), "{text}");
+        assert!(text.contains("Try the sample again"), "{text}");
+    }
+
+    #[test]
+    fn done_after_a_failed_sample_does_not_claim_success() {
+        let (s, mut u) = at_done("cli");
+        u.tried = Tried::Failed;
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(text.contains("the sample task did not pass"), "{text}");
+        assert!(!text.contains("Setup is done."), "{text}");
+        assert!(
+            text.contains("did not pass") && text.contains("Test"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_blocked_sample_says_it_waits_for_you_and_offers_carry_on() {
+        let (s, mut u) = at_done("cli");
+        u.tested = false;
+        u.step = Step::Test;
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            waiting: true,
+            sample: Some(Err("Claude Code asks to trust the folder".into())),
+            ..Default::default()
+        };
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        for want in ["waiting for you", "Carry on", "Start over"] {
+            assert!(text.contains(want), "{want}:\n{text}");
+        }
+        assert!(!text.contains("did not pass"), "{text}");
     }
 }

@@ -1,0 +1,38 @@
+{
+ "providers": {},
+ "system": {
+  "available_ram_gb": 3.575,
+  "backend": "CUDA",
+  "cpu_cores": 12,
+  "cpu_name": "CPU",
+  "gpu_available_gb": 4.0,
+  "gpu_count": 2,
+  "gpu_name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+  "gpu_vram_gb": 4.0,
+  "gpus": [
+   {
+    "backend": "CUDA",
+    "count": 1,
+    "free_vram_gb": 4.0,
+    "memory_bandwidth_gbps": null,
+    "name": "NVIDIA GeForce RTX 3050 Laptop GPU",
+    "pcie_links": [],
+    "unified_memory": false,
+    "vram_gb": 4.0
+   },
+   {
+    "backend": "Vulkan",
+    "count": 1,
+    "free_vram_gb": 0.5,
+    "memory_bandwidth_gbps": null,
+    "name": "Radeon Vega Series / Radeon Vega Mobile Series",
+    "pcie_links": [],
+    "unified_memory": false,
+    "vram_gb": 0.5
+   }
+  ],
+  "has_gpu": true,
+  "total_ram_gb": 7.15,
+  "unified_memory": false
+ }
+}

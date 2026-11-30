@@ -481,7 +481,8 @@ pub fn build(s: &Snapshot) -> View {
 pub(crate) mod tests {
     use super::*;
     use igris_detect::{
-        Agent, Decision, Gpu, HerdrInfo, Hermes, Jev, Laya, LocalLlm, Login, Machine, Snapshot,
+        Agent, Decision, Gpu, GpuKind, HerdrInfo, Hermes, Jev, Laya, LocalLlm, Login, Machine,
+        Snapshot,
     };
 
     pub(crate) fn agent(kind: &str, found: bool, login: Login, method: Option<&str>) -> Agent {
@@ -513,6 +514,7 @@ pub(crate) mod tests {
                 gpus: Some(vec![Gpu {
                     name: "NVIDIA GeForce RTX 3050 Laptop GPU".into(),
                     vram_mb: 4096,
+                    kind: GpuKind::Discrete,
                 }]),
                 disk_free_gb: Some(387.7),
             },
