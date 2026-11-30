@@ -431,7 +431,19 @@ pub static TOOLS: &[Tool] = &[
         }],
         ..listed("jev", "Jev", &[Group::Decision])
     },
-    listed("laya", "Laya", &[Group::Decision]),
+    // Laya has no installer of its own that fits IGRIS (default pip pulls CUDA PyTorch on Linux and
+    // the weights download only when online), so the line is IGRIS's own script: it makes a venv
+    // under the IGRIS folder, installs CPU PyTorch and a pinned Laya, and fetches the weights.
+    Tool {
+        install_line: Some(
+            "curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install-laya.sh | sh",
+        ),
+        install_source: Some(InstallSource {
+            url: "https://pypi.org/project/laya/",
+            read_on: "2026-11-30",
+        }),
+        ..listed("laya", "Laya", &[Group::Decision])
+    },
     // Assistants: Hermes is above; OpenClaw has a verified handoff; the rest are listed by name.
     Tool {
         methods: &[

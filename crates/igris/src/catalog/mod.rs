@@ -262,7 +262,7 @@ mod tests {
             ids(|t| t.install_line.is_some()),
             [
                 "agy", "amp", "claude", "cursor", "devin", "droid", "grok", "hermes", "kiro",
-                "maki", "muse", "omp", "opencode"
+                "laya", "maki", "muse", "omp", "opencode"
             ]
         );
         assert_eq!(
@@ -271,7 +271,7 @@ mod tests {
                 "agy", "claude", "cursor", "devin", "droid", "grok", "hermes", "maki", "muse",
                 "omp"
             ],
-            "Amp, Kiro and OpenCode document no native Windows line"
+            "Amp, Kiro, Laya and OpenCode have no native Windows line"
         );
         assert_eq!(
             ids(|t| t.no_install_reason.is_some()),
@@ -414,6 +414,21 @@ mod tests {
         assert_eq!(sel("rules"), Some(true));
         assert_eq!(sel("jev"), Some(false));
         assert_eq!(sel("laya"), Some(false));
+    }
+
+    #[test]
+    fn laya_installs_with_the_igris_script_on_macos_and_linux_only() {
+        let t = tool("laya").unwrap();
+        let line = t.install_line.expect("a line to copy");
+        assert!(
+            line.contains("/JlassiRafet/IGRIS/") && line.ends_with("scripts/install-laya.sh | sh"),
+            "{line}"
+        );
+        assert!(t.install.is_none(), "IGRIS never runs it");
+        assert!(
+            t.install_line_windows.is_none(),
+            "no Windows script is verified yet"
+        );
     }
 
     #[test]
