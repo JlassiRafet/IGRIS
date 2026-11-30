@@ -290,6 +290,8 @@ def chain_screens(binary, out, scrub, chrome):
             t.keys("Enter"); t.wait("Reviewer: who checks"); time.sleep(0.8)
             shots[f"chain-reviewer{name}"] = t.text(True)
             if name == "-logged-in":
+                t.keys("Enter"); t.wait("Decision: who judges how risky a task is"); time.sleep(0.8)
+                shots["chain-decision"] = t.text(True)
                 t.keys("Enter"); t.wait("Pipeline: how does IGRIS check the work"); time.sleep(0.8)
                 shots["chain-pipeline"] = t.text(True)
                 t.keys("Down", "Enter"); t.wait("type the command that proves"); t.keys("make check", literal=True); time.sleep(0.8)

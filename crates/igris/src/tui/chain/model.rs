@@ -17,6 +17,8 @@ pub enum Step {
     Workspace,
     Builder,
     Reviewer,
+    /// Who judges the task text: the built-in rules, Laya on this machine, or Jev (hosted).
+    Decision,
     /// How requests reach IGRIS: a chat assistant, or the command line only.
     Assistant,
     /// How to get the `subject` agent installed (or why IGRIS cannot do it).
@@ -197,6 +199,8 @@ pub struct ChainUi {
     pub step: Step,
     pub builder: Option<String>,
     pub reviewer: Option<String>,
+    /// `rules`, `laya` or `jev`: the answer of the Decision question.
+    pub decision: Option<String>,
     /// `cli` (no assistant) or `hermes`.
     pub assistant: Option<String>,
     /// The question the `Install` question was opened from, so Back returns to it.
@@ -293,11 +297,25 @@ impl ChainUi {
             self.tested = false;
             self.link = None;
         }
+        let lost = match self.decision.as_deref() {
+            Some("laya") => !snap.decision.laya.found,
+            Some("jev") => !snap.decision.jev.key,
+            _ => false,
+        };
+        if lost {
+            // The chosen backend can no longer run: the question is asked again, and what was
+            // answered after it is asked again too.
+            self.decision = None;
+            self.verified = false;
+            self.linked = false;
+            self.tested = false;
+            self.link = None;
+        }
         if self.step == Step::Install
-            && self
-                .subject
-                .as_deref()
-                .is_some_and(|k| snap.agents.iter().any(|a| a.kind == k && a.found))
+            && self.subject.as_deref().is_some_and(|k| {
+                snap.agents.iter().any(|a| a.kind == k && a.found)
+                    || (k == "laya" && snap.decision.laya.found)
+            })
         {
             // It was installed by hand and the scan found it: back to the list.
             self.subject = None;
@@ -353,7 +371,9 @@ impl ChainUi {
 
     /// The first question after the agents that has no answer yet.
     fn first_open(&self) -> Step {
-        if self.check.is_none() {
+        if self.decision.is_none() {
+            Step::Decision
+        } else if self.check.is_none() {
             Step::Pipeline
         } else if !self.verified {
             Step::Verify
@@ -462,6 +482,7 @@ impl ChainUi {
             },
             Step::Connect => self.connect_choices(snap),
             Step::Assistant => self.assistant_choices(snap),
+            Step::Decision => self.decision_choices(snap),
             Step::Pipeline => self.pipeline_choices(),
             Step::Verify => self.verify_choices(snap),
             Step::Link => self.link_choices(),
@@ -765,6 +786,55 @@ impl ChainUi {
         v
     }
 
+    /// Rules first; Laya and Jev say what they cost before they are chosen. A missing Laya is
+    /// installed from here, a Jev without a key says how to set one.
+    fn decision_choices(&self, snap: &Snapshot) -> Vec<Choice> {
+        let (laya, key) = (snap.decision.laya.found, snap.decision.jev.key);
+        let row = |id: &str, label: &str, note: String, ready: bool, cta: &str| Choice {
+            id: id.to_string(),
+            label: label.to_string(),
+            note,
+            mark: if ready { Mark::Ready } else { Mark::Dim },
+            warn: None,
+            cta: Some(cta.to_string()),
+        };
+        vec![
+            row(
+                "rules",
+                "Rules",
+                "built in: your risky paths and words".to_string(),
+                true,
+                "Use Rules",
+            ),
+            row(
+                "laya",
+                "Laya",
+                if laya {
+                    "this machine, CPU, 15 s a task, 1.8 GB".to_string()
+                } else {
+                    "not installed: Enter shows how".to_string()
+                },
+                laya,
+                if laya {
+                    "Use Laya"
+                } else {
+                    "Show how to install Laya"
+                },
+            ),
+            row(
+                "jev",
+                "Jev",
+                if key {
+                    "hosted: sends your task text away".to_string()
+                } else {
+                    "needs TYPESAFE_API_KEY; sends your task text".to_string()
+                },
+                key,
+                "Use Jev",
+            ),
+        ]
+    }
+
     fn agent_choices(&self, snap: &Snapshot) -> Vec<Choice> {
         ordered(snap)
             .into_iter()
@@ -913,7 +983,7 @@ impl ChainUi {
                     .position(|c| c.id == "hermes" && c.mark == Mark::Ready)
                     .or_else(|| c.iter().position(|c| c.id == "cli"))
             }
-            Step::Pipeline | Step::Verify | Step::Test => Some(0),
+            Step::Decision | Step::Pipeline | Step::Verify | Step::Test => Some(0),
             _ => None,
         }
     }
@@ -931,6 +1001,22 @@ impl ChainUi {
                     self.step = Step::Install;
                     self.subject = Some(a.kind.clone());
                     self.cursor = 0;
+                }
+                None
+            }
+            Step::Decision => {
+                let c = self.choices(snap).get(self.cursor)?.clone();
+                match (c.id.as_str(), c.mark) {
+                    ("laya", Mark::Dim) => {
+                        self.from = Step::Decision;
+                        self.step = Step::Install;
+                        self.subject = Some("laya".into());
+                        self.cursor = 0;
+                    }
+                    ("jev", Mark::Dim) => {
+                        self.hint = tool("jev").map(|t| env_hint(t, "TYPESAFE_API_KEY"));
+                    }
+                    (id, _) => self.answer(id, snap),
                 }
                 None
             }
@@ -1127,7 +1213,10 @@ impl ChainUi {
         } else {
             self.step
         };
-        if at == Step::Assistant {
+        if at == Step::Decision {
+            self.decision = Some(kind.to_string());
+            self.step = self.first_open();
+        } else if at == Step::Assistant {
             self.assistant = Some(kind.to_string());
             self.step = Step::Builder;
         } else if self.builder.is_none() {
@@ -1187,10 +1276,14 @@ impl ChainUi {
             Step::Pipeline => {
                 // The open field closes first; with none open the question before is asked again.
                 if self.typing.take().is_none() {
-                    self.reviewer = None;
-                    self.step = Step::Reviewer;
+                    self.decision = None;
+                    self.step = Step::Decision;
                 }
                 self.hint = None;
+            }
+            Step::Decision => {
+                self.reviewer = None;
+                self.step = Step::Reviewer;
             }
             Step::Install => {
                 self.step = self.from;
@@ -1262,13 +1355,13 @@ impl ChainUi {
             };
             h.push(("Reviewer".to_string(), name(r), s));
         }
-        // The decision layer is not a question while only the built-in rules can be chosen.
-        if self.reviewer.is_some() {
-            h.push((
-                "Decision".to_string(),
-                "Rules".to_string(),
-                "built in".to_string(),
-            ));
+        if let Some(d) = &self.decision {
+            let (name, status) = match d.as_str() {
+                "laya" => ("Laya", "local, on this machine"),
+                "jev" => ("Jev", "hosted: task text is sent"),
+                _ => ("Rules", "built in"),
+            };
+            h.push(("Decision".to_string(), name.to_string(), status.to_string()));
         }
         if let Some(c) = &self.check {
             let n = self.risky.len();
@@ -1721,10 +1814,13 @@ mod tests {
         )
     }
 
-    /// Answer the Builder and Reviewer questions with their defaults.
+    /// Answer the Builder, Reviewer and Decision questions with their defaults (Rules).
     fn finish_agents(u: &mut ChainUi, s: &Snapshot) {
         u.enter(s);
         u.enter(s);
+        if u.step == Step::Decision {
+            u.enter(s);
+        }
     }
 
     #[test]
@@ -1741,16 +1837,34 @@ mod tests {
         assert_eq!(h.len(), 1, "only the workspace is answered: {h:?}");
     }
 
+    fn with_decision(mut s: Snapshot, laya: bool, key: bool) -> Snapshot {
+        s.decision.laya.found = laya;
+        s.decision.jev.key = key;
+        s
+    }
+
+    /// The chain on the Decision question: Builder and Reviewer answered with their defaults.
+    fn at_decision(s: &Snapshot) -> ChainUi {
+        let mut u = started(s);
+        u.enter(s);
+        u.enter(s);
+        assert_eq!(u.step, Step::Decision);
+        u
+    }
+
     #[test]
-    fn decision_is_a_history_line_after_the_reviewer_never_a_question() {
+    fn decision_is_a_question_after_the_reviewer_with_rules_first() {
         let s = ready();
         let mut u = started(&s);
-        assert_eq!(u.step, Step::Builder);
-        assert!(u.history(&s).iter().all(|(q, _, _)| q != "Decision"));
         u.enter(&s);
         assert_eq!(u.step, Step::Reviewer);
         assert!(u.history(&s).iter().all(|(q, _, _)| q != "Decision"));
         u.enter(&s);
+        assert_eq!(u.step, Step::Decision);
+        assert_eq!(ids(&u, &s), ["rules", "laya", "jev"]);
+        assert_eq!(u.cursor, 0, "Rules is the highlighted default");
+        assert!(u.history(&s).iter().all(|(q, _, _)| q != "Decision"));
+        assert_eq!(u.enter(&s), None);
         assert_eq!(u.step, Step::Pipeline);
         let h = u.history(&s);
         let order: Vec<&str> = h.iter().map(|(q, _, _)| q.as_str()).collect();
@@ -1760,6 +1874,145 @@ mod tests {
         );
         let d = h.iter().find(|(q, _, _)| q == "Decision").unwrap();
         assert_eq!((d.1.as_str(), d.2.as_str()), ("Rules", "built in"));
+        assert_eq!(u.decision.as_deref(), Some("rules"));
+    }
+
+    #[test]
+    fn the_decision_rows_say_what_each_one_costs_before_it_is_chosen() {
+        let s = with_decision(ready(), false, false);
+        let u = at_decision(&s);
+        let c = u.choices(&s);
+        let note = |id: &str| c.iter().find(|c| c.id == id).unwrap().note.clone();
+        assert!(note("rules").contains("built in"), "{}", note("rules"));
+        let laya = note("laya");
+        assert!(laya.contains("not installed"), "{laya}");
+        let s2 = with_decision(ready(), true, false);
+        let ready_note = u
+            .choices(&s2)
+            .into_iter()
+            .find(|c| c.id == "laya")
+            .unwrap()
+            .note;
+        for want in ["CPU", "15 s", "1.8 GB"] {
+            assert!(ready_note.contains(want), "{want} in {ready_note}");
+        }
+        let jev = note("jev");
+        assert!(jev.contains("sends your task text"), "{jev}");
+    }
+
+    #[test]
+    fn laya_not_installed_opens_its_install_and_installed_answers() {
+        let s = with_decision(ready(), false, false);
+        let mut u = at_decision(&s);
+        u.cursor = 1;
+        assert_eq!(u.enter(&s), None);
+        assert_eq!(
+            (u.step, u.subject.as_deref()),
+            (Step::Install, Some("laya"))
+        );
+        assert_eq!(u.decision, None, "nothing is answered while it is missing");
+        u.back(&s);
+        assert_eq!(u.step, Step::Decision);
+
+        let s = with_decision(ready(), true, false);
+        let mut u = at_decision(&s);
+        u.cursor = 1;
+        assert_eq!(u.enter(&s), None);
+        assert_eq!(
+            (u.step, u.decision.as_deref()),
+            (Step::Pipeline, Some("laya"))
+        );
+        let h = u.history(&s);
+        let d = h.iter().find(|(q, _, _)| q == "Decision").unwrap();
+        assert_eq!(
+            (d.1.as_str(), d.2.as_str()),
+            ("Laya", "local, on this machine")
+        );
+    }
+
+    #[test]
+    fn laya_is_installed_by_the_users_own_copy_and_run_and_the_question_waits() {
+        let s = with_decision(ready(), false, false);
+        let mut u = at_decision(&s);
+        u.cursor = 1;
+        u.enter(&s);
+        assert_eq!(u.step, Step::Install);
+        // A vendor-style script is copied and run by the user, never run by IGRIS (Windows has
+        // no line at all).
+        let ids = ids(&u, &s);
+        assert!(!ids.iter().any(|i| i == "install"), "{ids:?}");
+        if ids.iter().any(|i| i == "copy") {
+            let at = ids.iter().position(|i| i == "copy").unwrap();
+            u.cursor = at;
+            assert_eq!(u.enter(&s), Some(Want::Copy("laya")));
+        }
+        assert_eq!((u.step, u.decision.clone()), (Step::Install, None));
+    }
+
+    #[test]
+    fn laya_installed_by_hand_while_the_install_is_open_returns_to_the_question() {
+        let s = with_decision(ready(), false, false);
+        let mut u = at_decision(&s);
+        u.cursor = 1;
+        u.enter(&s);
+        assert_eq!(u.step, Step::Install);
+        u.settle(&with_decision(ready(), true, false));
+        assert_eq!((u.step, u.subject.as_deref()), (Step::Decision, None));
+        assert_eq!(
+            u.decision, None,
+            "found is not chosen: the question is asked again"
+        );
+    }
+
+    #[test]
+    fn jev_without_a_key_says_how_to_set_it_and_with_one_answers() {
+        let s = with_decision(ready(), false, false);
+        let mut u = at_decision(&s);
+        u.cursor = 2;
+        assert_eq!(u.enter(&s), None);
+        assert_eq!((u.step, u.decision.clone()), (Step::Decision, None));
+        let hint = u.hint.clone().expect("a hint");
+        assert!(hint.contains("TYPESAFE_API_KEY"), "{hint}");
+
+        let s = with_decision(ready(), false, true);
+        let mut u = at_decision(&s);
+        u.cursor = 2;
+        u.enter(&s);
+        assert_eq!(
+            (u.step, u.decision.as_deref()),
+            (Step::Pipeline, Some("jev"))
+        );
+        let h = u.history(&s);
+        let d = h.iter().find(|(q, _, _)| q == "Decision").unwrap();
+        assert_eq!(
+            (d.1.as_str(), d.2.as_str()),
+            ("Jev", "hosted: task text is sent")
+        );
+    }
+
+    #[test]
+    fn back_from_the_pipeline_and_from_the_decision_clear_one_answer_each() {
+        let s = ready();
+        let mut u = at_decision(&s);
+        u.enter(&s);
+        assert_eq!(u.step, Step::Pipeline);
+        u.back(&s);
+        assert_eq!((u.step, u.decision.clone()), (Step::Decision, None));
+        u.back(&s);
+        assert_eq!((u.step, u.reviewer.clone()), (Step::Reviewer, None));
+    }
+
+    #[test]
+    fn a_scan_that_loses_the_chosen_backend_asks_the_question_again() {
+        for (laya, key, pick) in [(true, false, 1), (false, true, 2)] {
+            let s = with_decision(ready(), laya, key);
+            let mut u = at_decision(&s);
+            u.cursor = pick;
+            u.enter(&s);
+            assert_eq!(u.step, Step::Pipeline);
+            u.settle(&with_decision(ready(), false, false));
+            assert_eq!((u.step, u.decision.clone()), (Step::Decision, None));
+        }
     }
 
     #[test]
@@ -1936,6 +2189,8 @@ mod tests {
         finish_agents(&mut u, &s);
         assert_eq!(u.step, Step::Pipeline);
         u.back(&s);
+        assert_eq!((u.step, u.decision.clone()), (Step::Decision, None));
+        u.back(&s);
         assert_eq!((u.step, u.reviewer.clone()), (Step::Reviewer, None));
         u.back(&s);
         assert_eq!((u.step, u.builder.clone()), (Step::Builder, None));
@@ -1983,8 +2238,10 @@ mod tests {
         u.enter(&s);
         assert_eq!(
             (u.step, u.reviewer.as_deref()),
-            (Step::Pipeline, Some("codex"))
+            (Step::Decision, Some("codex"))
         );
+        u.enter(&s);
+        assert_eq!(u.step, Step::Pipeline);
         assert_eq!(u.assistant.as_deref(), Some("cli"));
         assert_eq!(
             u.history(&s).len(),
@@ -2003,6 +2260,8 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].warn.as_deref(), Some("same agent, new session"));
         assert_ne!(c[0].mark, Mark::Warn);
+        u.enter(&s);
+        assert_eq!(u.step, Step::Decision);
         u.enter(&s);
         assert_eq!(u.step, Step::Pipeline);
     }
@@ -2281,6 +2540,7 @@ mod tests {
         let mut u = started(&before);
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         u.work
             .insert("claude".into(), Work::Installing { secs: 30 });
@@ -2304,6 +2564,7 @@ mod tests {
         let mut u = started(&s);
         u.enter(&s);
         u.enter(&s);
+        u.enter(&s);
         assert_eq!(u.step, Step::Pipeline);
     }
 
@@ -2313,6 +2574,7 @@ mod tests {
         let mut u = started(&s);
         u.builder = Some("qodercli".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         u.work.insert(
             "qodercli".into(),
@@ -2344,6 +2606,7 @@ mod tests {
         let mut u = started(&s);
         u.builder = Some(kind.into());
         u.reviewer = Some(other.into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         u.settle(&s);
         assert_eq!((u.step, u.subject.as_deref()), (Step::Connect, Some(kind)));
@@ -2719,7 +2982,10 @@ mod tests {
         );
         u.enter(&s);
         u.enter(&s);
+        u.enter(&s);
         assert_eq!(u.step, Step::Pipeline);
+        u.back(&s);
+        assert_eq!(u.step, Step::Decision);
         u.back(&s);
         assert_eq!(u.step, Step::Reviewer);
         assert_eq!(
@@ -3071,14 +3337,14 @@ mod tests {
     }
 
     #[test]
-    fn back_closes_the_field_first_then_returns_to_the_reviewer() {
+    fn back_closes_the_field_first_then_returns_to_the_decision() {
         let s = ready();
         let mut u = at_pipeline(&s, vec![]);
         u.enter(&s);
         u.back(&s);
         assert_eq!((u.step, u.typing.is_none()), (Step::Pipeline, true));
         u.back(&s);
-        assert_eq!((u.step, u.reviewer.clone()), (Step::Reviewer, None));
+        assert_eq!((u.step, u.decision.clone()), (Step::Decision, None));
     }
 
     #[test]
@@ -3349,6 +3615,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("gemini".into());
         u.reviewer = Some("claude".into());
+        u.decision = Some("rules".into());
         u.check = Some("cargo test".into());
         u.settle(&s);
         assert_eq!(u.step, Step::Verify);

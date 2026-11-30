@@ -1126,16 +1126,17 @@ mod tests {
     }
 
     #[test]
-    fn a_picker_changes_the_value_and_cannot_land_on_soon() {
+    fn a_picker_changes_the_value_and_cannot_land_on_a_backend_that_cannot_run() {
         let mut s = on_pipeline(None);
         focus(&mut s, Field::Backend);
         app_update(&mut s, Action::Activate);
         press(&mut s, KeyCode::Down);
         press(&mut s, KeyCode::Down);
         press(&mut s, KeyCode::Enter);
+        // Laya is installed on the test machine, Jev has no key: the second Down stays on Laya.
         assert_eq!(
             value_text(s.pipeline.form.as_ref().unwrap(), Field::Backend),
-            "rules"
+            "laya (local)"
         );
     }
 
@@ -1394,20 +1395,21 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_lists_detected_agents_first_and_soon_items_stay_dim_and_unchoosable() {
+    fn the_picker_lists_detected_agents_first_and_a_backend_without_its_key_stays_dim_and_unchoosable()
+     {
         let mut s = on_pipeline(None);
         focus(&mut s, Field::Backend);
         app_update(&mut s, Action::Activate);
         let (text, _) = render(&s, 100, 40);
         assert!(
-            text.contains("jev") && text.contains("Soon") && text.contains("laya"),
+            text.contains("jev") && text.contains("no key") && text.contains("laya"),
             "{text}"
         );
         press(&mut s, KeyCode::Down);
         press(&mut s, KeyCode::Enter);
         assert_eq!(
             value_text(s.pipeline.form.as_ref().unwrap(), Field::Backend),
-            "rules"
+            "laya (local)"
         );
     }
 

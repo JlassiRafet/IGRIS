@@ -221,13 +221,14 @@ pub fn plan(s: &mut State) {
         return;
     };
     let (builder, reviewer, check) = (c.builder.clone(), c.reviewer.clone(), c.check.clone());
+    let d = c.decision.clone().unwrap_or_else(|| "rules".into());
     if c.link.is_none() {
         // A new visit: an earlier write or failure belongs to an earlier plan.
         s.review.outcome = None;
     }
     let mirrored = match (builder, reviewer, check, s.pipeline.form.as_mut()) {
         (Some(b), Some(r), Some(cmd), Some(f)) => f
-            .answer(&b, &r, &cmd)
+            .answer(&b, &r, &cmd, &d)
             .map_err(|e| format!("{e} Press the left arrow to go back and choose another.")),
         (_, _, _, None) => Err("The setup is not ready yet: wait for the scan to finish.".into()),
         _ => Err("An answer is missing: press the left arrow to go back and answer it.".into()),
@@ -498,6 +499,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         st.chain = Some(u);
         st.apply(Msg::Detected(Box::new(s)));
@@ -623,6 +625,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         st.chain = Some(u);
         st.tools
@@ -673,8 +676,8 @@ mod tests {
         }
         assert_eq!(u.step, Step::Pipeline);
         assert_eq!(
-            keys, 3,
-            "B1: one Enter per question: assistant, builder, reviewer"
+            keys, 4,
+            "B1: one Enter per question: assistant, builder, reviewer, decision"
         );
     }
 
@@ -684,7 +687,7 @@ mod tests {
         let s = ready();
         let mut u = ChainUi::new();
         u.settle(&s);
-        for _ in 0..3 {
+        for _ in 0..4 {
             key(&mut u, Some(&s), k(KeyCode::Enter));
         }
         assert_eq!(u.step, Step::Pipeline);
@@ -767,6 +770,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.check = Some("cargo test".into());
         u.step = Step::Verify;
         st.chain = Some(u);
@@ -815,6 +819,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.check = Some("cargo test".into());
         u.step = Step::Verify;
         st.chain = Some(u);
@@ -859,6 +864,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.check = Some("make qr".into());
         u.verified = true;
         u.step = Step::Link;
@@ -904,6 +910,27 @@ mod tests {
             "a plan is not an unsaved edit: q must still quit at once"
         );
         assert_eq!(update(&mut st, Action::Quit), Eff::Quit);
+    }
+
+    #[test]
+    fn the_chosen_decision_model_is_in_the_diff_and_one_that_cannot_run_is_a_problem() {
+        let (mut st, _, _) = link_app(None);
+        st.chain.as_mut().unwrap().decision = Some("laya".into());
+        plan(&mut st);
+        let a = adds(&st).join("\n");
+        assert!(a.contains("backend = \"laya\""), "{a}");
+
+        // Jev has no key on this machine: nothing is written for it, and the reason is in words.
+        let (mut st, _, _) = link_app(None);
+        st.chain.as_mut().unwrap().decision = Some("jev".into());
+        plan(&mut st);
+        let v = link(&st);
+        assert!(v.diff.is_empty(), "{:?}", v.diff);
+        assert!(
+            v.problems.iter().any(|p| p.contains("jev")),
+            "{:?}",
+            v.problems
+        );
     }
 
     #[test]

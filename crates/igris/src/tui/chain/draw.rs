@@ -166,7 +166,13 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
                     .into_iter()
                     .collect()
             } else {
-                option_rows(&options, ui.cursor, &m, t, ui.step != Step::Assistant)
+                option_rows(
+                    &options,
+                    ui.cursor,
+                    &m,
+                    t,
+                    !matches!(ui.step, Step::Assistant | Step::Decision),
+                )
             };
             let at = rows
                 .iter()
@@ -356,6 +362,7 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
         ),
         Step::Builder => ("Builder", ": which agent writes the code?".to_string()),
         Step::Reviewer => ("Reviewer", ": who checks the builder's work?".to_string()),
+        Step::Decision => ("Decision", ": who judges how risky a task is?".to_string()),
         Step::Assistant => ("Assistant", ": how do you send tasks to IGRIS?".to_string()),
         Step::Install => ("Install", format!(": {who} is not installed")),
         Step::Connect => (
@@ -1095,6 +1102,7 @@ mod tests {
         let mut u = at_builder(&s);
         u.builder = Some(kind.into());
         u.reviewer = Some(other.into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         u.settle(&s);
         (s, u)
@@ -1211,6 +1219,7 @@ mod tests {
         let mut u = at_builder(&s);
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         u.work
             .insert("claude".into(), Work::Installing { secs: 42 });
@@ -1417,6 +1426,7 @@ mod tests {
             })
             .collect();
         u.risky = vec![".env*".into(), "**/auth/**".into()];
+        u.enter(s);
         u.enter(s);
         u.enter(s);
         assert_eq!(u.step, Step::Pipeline);
@@ -1775,6 +1785,7 @@ mod tests {
         u.assistant = Some(assistant.into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.check = Some("cargo test".into());
         u.verified = true;
         u.linked = true;

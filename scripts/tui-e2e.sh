@@ -259,9 +259,11 @@ tmux send-keys -t "$CH" Down Enter; chain_wait "Reviewer: who checks" 5
 tmux send-keys -t "$CH" Enter; chain_wait "Connect: make Claude Code ready" 5
 tmux capture-pane -t "$CH" -p | grep -q "Log in" || chain_fail "the Connect question has no Log in"
 tmux send-keys -t "$CH" Down Down Down; chain_wait "Enter  Check Claude Code" 5
-tmux send-keys -t "$CH" Enter; chain_wait "Pipeline: how does IGRIS check the work" 20
+tmux send-keys -t "$CH" Enter; chain_wait "Decision: who judges how risky a task is" 20
 tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no latency line after the live check"
-tmux capture-pane -t "$CH" -p | grep -q "Decision" || chain_fail "no Decision line after the reviewer"
+tmux capture-pane -t "$CH" -p | grep -q "needs TYPESAFE_API_KEY" || chain_fail "Jev does not say it needs its key"
+tmux send-keys -t "$CH" Enter; chain_wait "Pipeline: how does IGRIS check the work" 5
+tmux capture-pane -t "$CH" -p | grep -q "Decision *Rules" || chain_fail "no Decision line after the question"
 tmux capture-pane -t "$CH" -p | grep -q "Terminal only" || chain_fail "the Assistant answer is not in the history"
 tmux capture-pane -t "$CH" -p | grep -q "These paths wait for a human" || chain_fail "the risk paths are not shown on the Pipeline question"
 echo "ok  chain: Connect offers the login and a live check, and a passed check reaches the Pipeline question"
