@@ -642,6 +642,9 @@ impl ChainUi {
         v.extend(crate::tui::test_screen::next_steps(
             self.assistant.as_deref(),
         ));
+        v.extend(crate::tui::test_screen::instruction_lines(
+            self.assistant.as_deref(),
+        ));
         v
     }
 

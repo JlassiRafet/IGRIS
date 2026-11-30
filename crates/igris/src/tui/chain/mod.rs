@@ -1429,6 +1429,40 @@ mod tests {
         assert!(said.contains("Chat later"), "the cli assistant: {said}");
     }
 
+    #[test]
+    fn done_gives_a_chat_assistant_its_two_lines_and_says_what_was_measured() {
+        for (assistant, slot, measured) in [
+            ("hermes", "SOUL.md", "not measured"),
+            ("openclaw", "AGENTS.md", "not measured"),
+        ] {
+            let mut st = at_test();
+            run(&mut st, Want::Sample);
+            st.apply(WorkerMsg::Sampled(Ok("done".into())));
+            sync(&mut st);
+            enter(&mut st);
+            st.chain.as_mut().unwrap().assistant = Some(assistant.into());
+            let said = st.chain.as_ref().unwrap().done_lines().join("\n");
+            for want in [
+                slot,
+                "igris run --repo <path> --task",
+                "Never edit the files yourself",
+                "4 of 5",
+                "0 of 5",
+                measured,
+            ] {
+                assert!(said.contains(want), "{assistant}: {want} in {said}");
+            }
+        }
+        // No chat assistant: nothing to instruct.
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok("done".into())));
+        sync(&mut st);
+        enter(&mut st);
+        let said = st.chain.as_ref().unwrap().done_lines().join("\n");
+        assert!(!said.contains("Never edit the files yourself"), "{said}");
+    }
+
     fn blocked(st: &mut State) {
         run(st, Want::Sample);
         st.apply(WorkerMsg::SampleBlocked(

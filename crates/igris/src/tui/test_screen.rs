@@ -151,6 +151,23 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
     v
 }
 
+/// The two lines that make a chat assistant hand code requests to IGRIS (issue 87), where each
+/// assistant keeps its instructions, and what was measured. Shown, never written: the file is the
+/// assistant's own. `None` when there is no chat assistant.
+pub fn instruction_lines(assistant: Option<&str>) -> Vec<String> {
+    let slot = match assistant {
+        Some("hermes") => "~/.hermes/SOUL.md",
+        Some("openclaw") => "AGENTS.md in its workspace",
+        _ => return vec![],
+    };
+    vec![
+        format!("To make your assistant start tasks in IGRIS, add these two lines to {slot}:"),
+        "  For any request to change code in a git repository, run it with the terminal tool: igris run --repo <path> --task \"<the request>\".".to_string(),
+        "  Never edit the files yourself; report the JSON result.".to_string(),
+        "Measured with Hermes and a hosted model, 5 runs each way: without the lines it called igris 0 of 5 times, with them 4 of 5. OpenClaw was not measured.".to_string(),
+    ]
+}
+
 pub fn next_steps_lines(s: &State) -> Vec<String> {
     use super::tools_screen::AssistantChoice;
     next_steps(match s.tools.assistant {
