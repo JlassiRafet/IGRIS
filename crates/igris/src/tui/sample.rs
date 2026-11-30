@@ -167,6 +167,7 @@ pub fn resume_in(repo: &Path, id: &str) -> Outcome {
         cfg: &cfg,
         home: igris_home(),
         config_path: None,
+        judge: None,
     };
     let out = match o.resume(id) {
         Ok(r) => outcome(r.status, &r.id, said_of(&r)),
