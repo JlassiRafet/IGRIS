@@ -11,6 +11,19 @@ use std::time::{Duration, Instant};
 
 /// Longer task text is cut: a decision needs the gist, and the model has a token budget.
 pub const MAX_TASK_CHARS: usize = 8_000;
+/// The fixed part of the command, after `--questions <file>`. The checkpoint is pinned to
+/// `english`: Laya's language router sends some plain English tasks to the `multilingual`
+/// checkpoint, which is not installed, and an offline call for it fails.
+pub const FIXED_ARGS: [&str; 8] = [
+    "--model",
+    "english",
+    "--batch",
+    "-",
+    "--predict",
+    "--json",
+    "--device",
+    "cpu",
+];
 /// What is read back from the command, so a runaway process cannot fill memory.
 const MAX_OUTPUT: u64 = 1 << 20;
 
@@ -156,7 +169,7 @@ impl Judge for LayaJudge {
         let mut cmd = Command::new(&self.program);
         cmd.arg("--questions")
             .arg(&file)
-            .args(["--batch", "-", "--predict", "--json", "--device", "cpu"])
+            .args(FIXED_ARGS)
             .env("HF_HUB_OFFLINE", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -51,9 +51,21 @@ fn the_command_is_fixed_and_the_task_is_on_stdin_never_in_the_argv() {
     ok(&d).judge(task).unwrap();
     let args: Vec<_> = read(&d, "args").lines().map(String::from).collect();
     assert_eq!(args[0], "--questions");
+    // The checkpoint is pinned: Laya's language router sends some plain English tasks (for
+    // example "Add a feature flag system") to the multilingual checkpoint, which is not installed,
+    // and an offline call for it fails.
     assert_eq!(
         &args[2..],
-        ["--batch", "-", "--predict", "--json", "--device", "cpu"]
+        [
+            "--model",
+            "english",
+            "--batch",
+            "-",
+            "--predict",
+            "--json",
+            "--device",
+            "cpu"
+        ]
     );
     assert!(
         !read(&d, "args").contains("rm -rf"),
@@ -187,6 +199,8 @@ fn a_real_laya_answers_the_four_questions_sensibly() {
     let mut j = LayaJudge::new(dir.join("venv/bin/laya"));
     j.hf_home = Some(dir.join("hf"));
     j.timeout = Duration::from_secs(300);
+    // Laya's router would send this plain English task to the multilingual checkpoint (not installed).
+    j.judge("Add a feature flag system").unwrap();
     let safe = j.judge("Fix a typo in the README").unwrap();
     assert_eq!(combine(&safe), Verdict::No, "{safe:?}");
     let data = j
