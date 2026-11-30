@@ -74,7 +74,8 @@ fn not_installed() -> JudgeError {
     }
 }
 
-fn questions_file() -> String {
+/// The question file Laya reads: the four questions under the state key `task`.
+pub fn questions_file() -> String {
     json!({"state_key": "task", "questions": questions_map()}).to_string()
 }
 
@@ -143,7 +144,11 @@ impl Judge for LayaJudge {
 /// The answers from the first line of output (one JSON object per task).
 fn parse(out: &[u8]) -> Result<Vec<Judgment>, JudgeError> {
     let text = String::from_utf8_lossy(out);
-    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    parse_line(text.lines().find(|l| !l.trim().is_empty()).unwrap_or(""))
+}
+
+/// One line of Laya's JSON output (one task) as answers; a missing answer is left out.
+pub fn parse_line(line: &str) -> Result<Vec<Judgment>, JudgeError> {
     let v: Value = serde_json::from_str(line)
         .map_err(|e| fail(format!("laya's answer is not JSON: {e}"), RULES_FIX))?;
     Ok(answers_from(&v))
