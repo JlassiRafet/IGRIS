@@ -3,6 +3,7 @@ mod common;
 use common::{FIXTURES, FakeHerdr};
 use igris_core::config::Config;
 use igris_core::herdr::Herdr;
+use igris_core::judge::{Judge, JudgeError, Judgment, QUESTIONS};
 use igris_core::orchestrate::{Orchestrator, Stage, Status, parse_verdict};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,6 +107,7 @@ impl World {
             cfg,
             home: self.home.clone(),
             config_path,
+            judge: None,
         }
     }
     fn count(&self, a: &str, b: &str) -> usize {
@@ -862,4 +864,129 @@ fn yes_gives_the_agent_time_to_settle_before_the_task_prompt_is_sent() {
         "only {:?} between the keys and the next prompt",
         t.elapsed()
     );
+}
+
+/// A decision model that answers `p` for every question and counts its calls.
+struct FakeJudge {
+    p: f32,
+    fail: bool,
+    calls: std::cell::Cell<usize>,
+}
+
+impl FakeJudge {
+    fn new(p: f32) -> Self {
+        Self {
+            p,
+            fail: false,
+            calls: std::cell::Cell::new(0),
+        }
+    }
+}
+
+impl Judge for FakeJudge {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+    fn judge(&self, _task: &str) -> Result<Vec<Judgment>, JudgeError> {
+        self.calls.set(self.calls.get() + 1);
+        if self.fail {
+            return Err(JudgeError {
+                what: "the fake model broke".into(),
+                fix: "fix it".into(),
+            });
+        }
+        Ok(QUESTIONS
+            .iter()
+            .map(|q| Judgment {
+                question: q.id,
+                p_yes: self.p,
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn a_model_yes_stops_a_task_the_rules_called_low_and_starts_nothing() {
+    let w = world(true);
+    let (c, j) = (cfg(), FakeJudge::new(0.95));
+    let mut o = w.orch(&c);
+    o.judge = Some(&j);
+    let r = o.run(&w.repo, "add a dark mode toggle", false).unwrap();
+    assert_eq!(r.status, Status::NeedsApproval);
+    assert_eq!(w.count("worktree", "create"), 0, "nothing was started");
+    assert_eq!(j.calls.get(), 1);
+}
+
+#[test]
+fn the_model_is_asked_once_per_task_and_its_answers_are_logged_once() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let (c, j) = (cfg(), FakeJudge::new(0.05));
+    let mut o = w.orch(&c);
+    o.judge = Some(&j);
+    let r = o.run(&w.repo, "add a dark mode toggle", false).unwrap();
+    assert_eq!(r.status, Status::Done);
+    assert_eq!(
+        j.calls.get(),
+        1,
+        "the after-work decision reuses the answers"
+    );
+    assert_eq!(
+        w.decision_lines(),
+        (4 + 4) + 4 + 1,
+        "four rules and four judgments at the start, four rules after the work, one outcome"
+    );
+    let stored = r.judged.expect("the report keeps the answers");
+    assert_eq!((stored.backend.as_str(), stored.answers.len()), ("fake", 4));
+}
+
+#[test]
+fn a_failed_model_call_stops_the_run_before_anything_starts() {
+    let w = world(true);
+    let c = cfg();
+    let j = FakeJudge {
+        fail: true,
+        ..FakeJudge::new(0.0)
+    };
+    let mut o = w.orch(&c);
+    o.judge = Some(&j);
+    let e = o.run(&w.repo, "add a dark mode toggle", false).unwrap_err();
+    assert!(e.to_string().contains("the fake model broke"), "{e}");
+    assert_eq!(w.count("worktree", "create"), 0);
+    assert_eq!(
+        w.decision_lines(),
+        0,
+        "nothing was decided, so nothing is logged"
+    );
+}
+
+#[test]
+fn with_the_rules_backend_no_model_is_asked() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let (c, j) = (cfg(), FakeJudge::new(0.95));
+    let mut o = w.orch(&c);
+    o.judge = None;
+    let r = o.run(&w.repo, "add a dark mode toggle", false).unwrap();
+    assert_eq!(r.status, Status::Done);
+    assert_eq!(j.calls.get(), 0);
+    assert!(r.judged.is_none());
+}
+
+#[test]
+fn an_approved_task_the_model_flagged_still_says_high_risk_after_the_work() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let (c, j) = (cfg(), FakeJudge::new(0.95));
+    let mut o = w.orch(&c);
+    o.judge = Some(&j);
+    let r = o.run(&w.repo, "add a dark mode toggle", true).unwrap();
+    assert_eq!(r.status, Status::Done);
+    assert!(r.next.contains("high risk"), "{}", r.next);
+    let risk = r.decisions.iter().find(|d| d.question == "risk").unwrap();
+    assert_eq!(
+        (risk.answer.as_str(), risk.source.as_str()),
+        ("high", "rules+fake")
+    );
+    assert_eq!(j.calls.get(), 1);
 }

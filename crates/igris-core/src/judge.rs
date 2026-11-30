@@ -1,6 +1,7 @@
 //! A decision model's yes/no judgments about the task text, and the table that turns them into a
 //! verdict. The model only judges; whether to ask the user is decided in code (`decide`), so the
 //! rule is visible and tested.
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub struct Question {
@@ -83,6 +84,39 @@ pub fn combine(judgments: &[Judgment]) -> Verdict {
         }
     }
     out
+}
+
+/// A backend's answers as a report keeps them, so the after-work decision reuses them and never
+/// calls the model a second time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Judged {
+    pub backend: String,
+    pub answers: Vec<(String, f32)>,
+}
+
+impl Judged {
+    pub fn new(backend: &str, judgments: &[Judgment]) -> Self {
+        Self {
+            backend: backend.into(),
+            answers: judgments
+                .iter()
+                .map(|j| (j.question.to_string(), j.p_yes))
+                .collect(),
+        }
+    }
+
+    /// The answers for the known questions (an unknown id in an old report is dropped).
+    pub fn judgments(&self) -> Vec<Judgment> {
+        self.answers
+            .iter()
+            .filter_map(|(id, p)| {
+                QUESTIONS.iter().find(|q| q.id == id).map(|q| Judgment {
+                    question: q.id,
+                    p_yes: *p,
+                })
+            })
+            .collect()
+    }
 }
 
 /// A failed model call: what happened in words, and what the user can do about it.

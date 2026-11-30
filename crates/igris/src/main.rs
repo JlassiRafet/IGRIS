@@ -127,6 +127,7 @@ fn run(repo: &Path, task: &str, approved: bool, config: Option<&Path>) -> Out {
         cfg: &cfg,
         home: igris_home(),
         config_path: config.map(absolute_config),
+        judge: None,
     };
     report(o.run(&top, task, approved)?)
 }
@@ -141,6 +142,7 @@ fn resume(id: &str, config: Option<&Path>, yes: bool) -> Out {
             cfg: &cfg,
             home,
             config_path: config.map(absolute_config),
+            judge: None,
         }
         .resume_with(id, yes)?,
     )
