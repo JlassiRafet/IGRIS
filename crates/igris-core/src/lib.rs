@@ -3,6 +3,8 @@ pub mod config;
 pub mod decide;
 pub mod git;
 pub mod herdr;
+pub mod judge;
+pub mod laya;
 pub mod orchestrate;
 pub mod platform;
 pub mod trust;

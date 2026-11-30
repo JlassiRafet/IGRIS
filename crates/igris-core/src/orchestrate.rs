@@ -8,6 +8,8 @@
 use crate::config::Config;
 use crate::decide::{self, Decision};
 use crate::herdr::{AgentState, Herdr, HerdrError};
+use crate::judge::{Judge, JudgeError, Judged, check};
+use crate::laya::LayaJudge;
 use crate::trust;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -29,6 +31,9 @@ pub enum OrchError {
     NoTask(String),
     #[error("{0}")]
     Invalid(String),
+    /// The decision model could not answer: the run stops before anything starts.
+    #[error(transparent)]
+    Judge(#[from] JudgeError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +111,10 @@ pub struct Report {
     /// (a new session of the same agent is not an independent review).
     #[serde(default)]
     pub reviewed_by: Option<String>,
+    /// What the decision model answered about the task text, kept so the after-work decision
+    /// reuses it. `None` with the rules backend.
+    #[serde(default)]
+    pub judged: Option<Judged>,
 }
 
 /// Agent screen text made safe to put in a report: terminal escape sequences and other control
@@ -318,9 +327,46 @@ pub struct Orchestrator<'a> {
     pub home: PathBuf,
     /// The `--config` file given on the command line, if any (repeated in the next-step line).
     pub config_path: Option<PathBuf>,
+    /// A decision model to use instead of the one `decision.backend` names (tests); `None` takes
+    /// it from the config.
+    pub judge: Option<&'a dyn Judge>,
 }
 
 impl Orchestrator<'_> {
+    /// The decision model's answers about the task text, or `None` with the rules backend. A model
+    /// that cannot answer is an error: it is never read as a "no".
+    fn judged(&self, task: &str) -> Result<Option<Judged>, OrchError> {
+        let owned: Box<dyn Judge>;
+        let judge: &dyn Judge = match self.judge {
+            Some(j) => j,
+            None => match self.cfg.decision.backend.as_str() {
+                "laya" => {
+                    owned = Box::new(LayaJudge::locate(&self.home)?);
+                    owned.as_ref()
+                }
+                _ => return Ok(None),
+            },
+        };
+        let answers = judge.judge(task)?;
+        check(&answers)?;
+        Ok(Some(Judged::new(judge.name(), &answers)))
+    }
+
+    fn decisions_for(
+        &self,
+        task: &str,
+        paths: &[String],
+        judged: Option<&Judged>,
+    ) -> Vec<Decision> {
+        let js = judged.map(|j| (j.backend.as_str(), j.judgments()));
+        decide::decide_with(
+            task,
+            self.cfg,
+            paths,
+            js.as_ref().map(|(b, v)| (*b, v.as_slice())),
+        )
+    }
+
     fn log_path(&self) -> PathBuf {
         self.home.join("decisions.jsonl")
     }
@@ -346,7 +392,8 @@ impl Orchestrator<'_> {
                 .map_or(0, |d| d.as_secs()),
             hex4()
         );
-        let decisions = decide::decide(task, self.cfg, &[]);
+        let judged = self.judged(task)?;
+        let decisions = self.decisions_for(task, &[], judged.as_ref());
         for d in &decisions {
             decide::log_decision(&self.log_path(), &id, d)?;
         }
@@ -383,6 +430,7 @@ impl Orchestrator<'_> {
             config: self.config_path.clone(),
             waiting: None,
             reviewed_by: None,
+            judged,
         };
         if needs_approval == "yes" && !approved {
             r.status = Status::NeedsApproval;
@@ -894,8 +942,9 @@ impl Orchestrator<'_> {
 
     fn finish(&self, r: &mut Report) -> Result<(), OrchError> {
         r.files_changed = changed_files(&r.worktree, &r.base)?;
-        r.decisions = decide::decide(&r.task, self.cfg, &r.files_changed);
-        for d in &r.decisions {
+        r.decisions = self.decisions_for(&r.task, &r.files_changed, r.judged.as_ref());
+        // The model's raw answers were logged once, at the start.
+        for d in r.decisions.iter().filter(|d| d.source.starts_with("rules")) {
             decide::log_decision(&self.log_path(), &r.id, d)?;
         }
         let high = r
