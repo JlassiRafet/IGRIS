@@ -4,6 +4,9 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Security
+- Release archives get a GitHub build-provenance attestation, and SECURITY.md now describes what exists: the old `igris setup` server section is gone and `gh attestation verify` is documented (#116).
+
 ## [0.1.0-rc3] - 2026-11-27
 
 Small fixes found while running the chain for real. Pre-release: `continue --yes` was proven live on Claude Code 2.1.332 only; the Codex dialog entry rests on a screen captured on 2026-11-27 (Codex 0.171.0) and was not run end to end, and Windows, macOS and other agents were not probed. 493 tests.
