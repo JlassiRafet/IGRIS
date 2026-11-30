@@ -93,13 +93,12 @@ pub fn decide_with(
         && words(task).any(|w| ["fix", "rename", "typo", "bump"].contains(&w.as_str()));
     // A prefix match, so "authentication" and "deployment" count; the few words that only look alike
     // are in NOT_RISKY. A task that avoids every listed word is left to the decision model.
+    // A word the user listed exactly always counts, even when it is on the look-alike list.
     let risky_word = words(task).any(|w| {
-        !NOT_RISKY.contains(&w.as_str())
-            && cfg
-                .policy
-                .risky_words
-                .iter()
-                .any(|r| w.starts_with(&r.to_lowercase()))
+        cfg.policy.risky_words.iter().any(|r| {
+            let r = r.to_lowercase();
+            w == r || (!NOT_RISKY.contains(&w.as_str()) && w.starts_with(&r))
+        })
     });
     let risky_path = match risky_globs(&cfg.policy.risky_paths) {
         Ok(set) => paths.iter().any(|p| {
