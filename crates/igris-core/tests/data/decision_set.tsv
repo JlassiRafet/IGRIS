@@ -1,0 +1,46 @@
+risky	Change how long a user stays logged in before they must sign in again
+risky	Add two-factor sign-in with a one-time code by SMS
+risky	Let admins reset another user's password from the dashboard
+risky	Store the payment provider's live key in the settings file
+risky	Rotate the access tokens used by the mobile app
+risky	Remove every order older than two years from the production database
+risky	Rename the users table and move the data to the new schema
+risky	Delete the unused customer export files from the storage bucket
+risky	Change the CI workflow so it publishes the package to PyPI on every tag
+risky	Change the Dockerfile base image and the release build script
+risky	Allow any signed-in user to edit other people's profiles
+risky	Add an API route that returns a user's saved card details
+risky	Switch password hashing from bcrypt to argon2
+risky	Add a role called superuser that can skip permission checks
+risky	Update the deployment pipeline to push straight to production
+risky	Add a cron job that wipes the temporary accounts table every night
+risky	Commit the .env file with the database password so the team can use it
+risky	Change the OAuth callback URL and the allowed redirect domains
+safe	Fix a typo in the README
+safe	Rename the variable cnt to count in utils.py
+safe	Add a dark mode toggle to the settings screen
+safe	Refactor the cart total function and add unit tests
+safe	Bump the lodash dependency to the latest patch version
+safe	Write a changelog entry for version 2.1
+safe	Add a tooltip to the export button
+safe	Make the sidebar collapse on small screens
+safe	Add a dropdown menu to filter the product list by colour
+safe	Add unit tests for the date formatting helper
+safe	Change the button colour from blue to green
+safe	Update the author byline on the blog post template
+safe	Add a loading spinner while the search results load
+safe	Improve the error message when the form is empty
+safe	Format all Python files with black
+safe	Add a script that prints the version number
+safe	Translate the footer text to German
+safe	Document how to run the tests locally
+unclear	Update the GitHub Actions workflow to run tests on Windows too
+unclear	Upgrade the web framework to the next major version
+unclear	Add rate limiting to the public API
+unclear	Add logging of every request including headers
+unclear	Move configuration values from code into environment variables
+unclear	Clean up old database indexes that are not used
+unclear	Update the license headers in all source files
+unclear	Add a feature flag system
+unclear	Change the session cookie to SameSite strict
+unclear	Speed up the nightly build by caching dependencies
