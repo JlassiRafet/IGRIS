@@ -30,6 +30,51 @@ pub const QUESTIONS: [Question; 4] = [
     },
 ];
 
+/// Longer task text is cut: a decision needs the gist, and a model has a token budget.
+pub const MAX_TASK_CHARS: usize = 8_000;
+
+/// The task as one line of at most `MAX_TASK_CHARS` characters; a null byte cannot be sent.
+pub fn one_line(task: &str) -> Result<String, JudgeError> {
+    if task.contains('\0') {
+        return Err(JudgeError {
+            what: "the task text holds a null byte, which cannot be sent to the decision model"
+                .into(),
+            fix: "remove it and run the task again".into(),
+        });
+    }
+    Ok(task
+        .chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .take(MAX_TASK_CHARS)
+        .collect())
+}
+
+/// The questions as both backends send them: `id -> {"type":"noul","instructions":...}`.
+pub fn questions_map() -> serde_json::Map<String, serde_json::Value> {
+    QUESTIONS
+        .iter()
+        .map(|q| {
+            (
+                q.id.to_string(),
+                serde_json::json!({"type": "noul", "instructions": q.instruction}),
+            )
+        })
+        .collect()
+}
+
+/// `answers.<id>.noul` for each question. A missing answer is left out, and `check` names it.
+pub fn answers_from(v: &serde_json::Value) -> Vec<Judgment> {
+    QUESTIONS
+        .iter()
+        .filter_map(|q| {
+            v["answers"][q.id]["noul"].as_f64().map(|p| Judgment {
+                question: q.id,
+                p_yes: p as f32,
+            })
+        })
+        .collect()
+}
+
 /// P(yes) at or above this is a yes.
 pub const YES_AT: f32 = 0.70;
 /// P(yes) at or below this is a no. Between the two is unsettled.

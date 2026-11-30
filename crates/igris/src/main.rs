@@ -115,6 +115,13 @@ fn report(r: Report) -> Out {
     Ok((v, if r.status == Status::Done { 0 } else { 3 }))
 }
 
+/// Jev is a hosted model: say on every run that the task text leaves the machine.
+fn jev_notice(cfg: &Config) {
+    if cfg.decision.backend == "jev" {
+        eprintln!("{}", igris_core::jev::NOTICE);
+    }
+}
+
 fn run(repo: &Path, task: &str, approved: bool, config: Option<&Path>) -> Out {
     let top =
         git::toplevel(repo).map_err(|_| format!("{} is not a git repository", repo.display()))?;
@@ -122,6 +129,7 @@ fn run(repo: &Path, task: &str, approved: bool, config: Option<&Path>) -> Out {
         return Err("the repo has uncommitted changes: commit or stash them first (IGRIS branches from the committed base)".into());
     }
     let cfg = Config::load(&top, config)?;
+    jev_notice(&cfg);
     let o = Orchestrator {
         herdr: herdr_of(&cfg),
         cfg: &cfg,
@@ -136,6 +144,7 @@ fn resume(id: &str, config: Option<&Path>, yes: bool) -> Out {
     let home = igris_home();
     let r = load_report(&home, id)?;
     let cfg = Config::load(&r.repo, config)?;
+    jev_notice(&cfg);
     report(
         Orchestrator {
             herdr: herdr_of(&cfg),

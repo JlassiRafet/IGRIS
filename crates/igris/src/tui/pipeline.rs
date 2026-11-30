@@ -519,14 +519,11 @@ mod tests {
     }
 
     #[test]
-    fn a_loaded_jev_config_is_shown_with_the_doctors_reason() {
+    fn a_loaded_jev_config_is_kept_though_the_picker_does_not_offer_it_yet() {
         let mut c = valid();
         c.decision.backend = "jev".into();
-        let errs = PipelineForm::from_config(&c, &real())
-            .to_config()
-            .unwrap_err();
-        assert_eq!(errs[0].field, "decision.backend");
-        assert!(errs[0].message.contains("arrives in a later milestone"));
+        let kept = PipelineForm::from_config(&c, &real()).to_config().unwrap();
+        assert_eq!(kept.decision.backend, "jev");
     }
 
     #[test]
