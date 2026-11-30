@@ -6,6 +6,7 @@
 //! engines and for training Laya.
 
 use crate::config::Config;
+use crate::judge::{Judgment, Verdict, combine, verdict};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -57,17 +58,48 @@ fn rules(question: &str, kind: Kind, answer: &str) -> Decision {
     }
 }
 
+/// Words that start like a risky word but are not about it ("author" is not "auth").
+const NOT_RISKY: [&str; 12] = [
+    "author",
+    "authors",
+    "authored",
+    "authoring",
+    "authorship",
+    "dropdown",
+    "dropdowns",
+    "droplet",
+    "droplets",
+    "secretary",
+    "secretaries",
+    "secretariat",
+];
+
 /// Answer the four questions for `task`, given the paths the work touched (empty before the work).
 pub fn decide(task: &str, cfg: &Config, paths: &[String]) -> Vec<Decision> {
+    decide_with(task, cfg, paths, None)
+}
+
+/// Like `decide`, with a decision model's judgments of the task text (its name and answers). The
+/// model can only raise the risk the rules found, never lower it: a yes or an unsettled answer
+/// asks for approval, a no changes nothing. Each judgment is also returned as a decision, so the
+/// log keeps every raw answer.
+pub fn decide_with(
+    task: &str,
+    cfg: &Config,
+    paths: &[String],
+    judged: Option<(&str, &[Judgment])>,
+) -> Vec<Decision> {
     let small = task.chars().count() < 80
         && words(task).any(|w| ["fix", "rename", "typo", "bump"].contains(&w.as_str()));
-    // shortcut: a prefix match, so "auth" also flags "author"; that errs toward asking you, which
-    // is the safe side. Replace with the decision model's score in a later milestone.
+    // A prefix match, so "authentication" and "deployment" count; the few words that only look alike
+    // are in NOT_RISKY. A task that avoids every listed word is left to the decision model.
     let risky_word = words(task).any(|w| {
-        cfg.policy
-            .risky_words
-            .iter()
-            .any(|r| w.starts_with(&r.to_lowercase()))
+        !NOT_RISKY.contains(&w.as_str())
+            && cfg
+                .policy
+                .risky_words
+                .iter()
+                .any(|r| w.starts_with(&r.to_lowercase()))
     });
     let risky_path = match risky_globs(&cfg.policy.risky_paths) {
         Ok(set) => paths.iter().any(|p| {
@@ -78,17 +110,38 @@ pub fn decide(task: &str, cfg: &Config, paths: &[String]) -> Vec<Decision> {
         }),
         Err(_) => true, // fail closed: patterns we cannot read are treated as a match
     };
-    let high = risky_word || risky_path;
-    vec![
+    let model = judged.map(|(_, j)| combine(j));
+    let high = risky_word || risky_path || matches!(model, Some(Verdict::Yes | Verdict::Unsettled));
+    let source = match judged {
+        Some((backend, _)) => format!("rules+{backend}"),
+        None => "rules".to_string(),
+    };
+    let mut out = vec![
         rules("agent", Kind::Choice, &cfg.agents.builder),
         rules("tier", Kind::Choice, if small { "small" } else { "mid" }),
-        rules("risk", Kind::Score, if high { "high" } else { "low" }),
-        rules(
-            "needs_approval",
-            Kind::Noul,
-            if high { "yes" } else { "no" },
-        ),
-    ]
+        Decision {
+            source: source.clone(),
+            ..rules("risk", Kind::Score, if high { "high" } else { "low" })
+        },
+        Decision {
+            source,
+            ..rules(
+                "needs_approval",
+                Kind::Noul,
+                if high { "yes" } else { "no" },
+            )
+        },
+    ];
+    if let Some((backend, js)) = judged {
+        out.extend(js.iter().map(|j| Decision {
+            question: j.question.into(),
+            kind: Kind::Noul,
+            answer: verdict(j.p_yes).word().into(),
+            confidence: j.p_yes.max(1.0 - j.p_yes),
+            source: backend.into(),
+        }));
+    }
+    out
 }
 
 fn now() -> u64 {
