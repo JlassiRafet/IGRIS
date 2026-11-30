@@ -323,6 +323,11 @@ pub fn sync(s: &mut State) {
         return;
     };
     c.test = view;
+    // A result can shrink the choices (Carry on, Start over, Finish become Continue): keep the
+    // cursor on a row that exists, or Enter would do nothing.
+    if c.step == Step::Test && c.cursor >= c.choices(snap).len() {
+        c.cursor = 0;
+    }
     if c.work != work {
         c.work = work;
         c.resettle(snap, snap);
@@ -1483,6 +1488,32 @@ mod tests {
         st.chain.as_mut().unwrap().cursor = 1;
         enter(&mut st);
         let c = st.chain.as_ref().unwrap();
+        let first = c.done_lines().remove(0);
+        assert!(first.contains("Commit igris.toml"), "{first}");
+    }
+
+    #[test]
+    fn a_result_that_shrinks_the_choices_puts_the_cursor_on_a_valid_row() {
+        let mut st = at_test();
+        blocked(&mut st);
+        st.chain.as_mut().unwrap().cursor = 1; // Start over
+        run(&mut st, Want::Resume);
+        st.apply(WorkerMsg::Sampled(Ok("done: all green".into())));
+        sync(&mut st);
+        assert_eq!(ids(&st), ["continue"]);
+        enter(&mut st);
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::End, "Enter works");
+    }
+
+    #[test]
+    fn the_commit_warning_survives_back_to_link_and_a_confirm_of_the_unchanged_file() {
+        let mut st = at_test();
+        let snap = st.snapshot.clone().unwrap();
+        st.chain.as_mut().unwrap().back(&snap); // Test -> Link, the plan is dropped
+        plan(&mut st); // a new visit: the write outcome is not carried
+        assert_eq!(update(&mut st, Action::Chain(Want::Confirm)), Eff::None);
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!(c.step, Step::Test);
         let first = c.done_lines().remove(0);
         assert!(first.contains("Commit igris.toml"), "{first}");
     }

@@ -224,6 +224,9 @@ pub struct ChainUi {
     pub tested: bool,
     /// How Test ended.
     pub tried: Tried,
+    /// Link wrote `igris.toml` into this repository in this session: the file stays uncommitted
+    /// until the user commits it, however often Link is visited again.
+    pub wrote_repo: bool,
     /// The doctor's checks and the sample task; `State` sets it before every key and frame.
     pub test: TestView,
     /// The first diff line shown.
@@ -623,9 +626,7 @@ impl ChainUi {
 
     /// Link wrote `igris.toml` into this repository, so the repository has an uncommitted file.
     fn wrote_into_repo(&self) -> bool {
-        self.link
-            .as_ref()
-            .is_some_and(|v| v.in_repo && matches!(v.outcome, Some(Ok(_))))
+        self.wrote_repo
     }
 
     /// The fix text of a failing check; the dirty-repository check names the file Link wrote.
@@ -639,6 +640,13 @@ impl ChainUi {
 
     /// The file still matches: Link is answered.
     pub fn confirm_link(&mut self) {
+        if self
+            .link
+            .as_ref()
+            .is_some_and(|v| v.in_repo && matches!(v.outcome, Some(Ok(_))))
+        {
+            self.wrote_repo = true;
+        }
         self.linked = true;
         self.step = self.first_open();
         self.cursor = 0;
