@@ -12,8 +12,18 @@ Include what you found, how to reproduce it, and what an attacker could do with 
 
 IGRIS runs on your machine and drives other tools. The parts most worth testing:
 
-- the local setup app (`igris setup`), which listens on 127.0.0.1 only and must reject requests from other origins;
-- anything that writes or reads credentials;
-- the commands IGRIS runs on your behalf.
+- anything that writes or reads credentials (an API key typed into IGRIS goes straight to the tool's own command and is not stored by IGRIS);
+- the commands IGRIS runs on your behalf: install lines run only after a yes, and key presses sent only for a recorded dialog in the task's own worktree;
+- the install scripts and the release assets.
+
+IGRIS has no telemetry and runs no server. It talks to local model servers on 127.0.0.1 only to detect them.
+
+## Verifying a download
+
+`scripts/install.sh` and `install.ps1` check each archive against the release's `SHA256SUMS`. Releases tagged after this change also carry a GitHub build-provenance attestation. To check an archive came from this repository's release workflow:
+
+```sh
+gh attestation verify igris-<tag>-<target>.tar.gz --repo JlassiRafet/IGRIS
+```
 
 Supported versions: only the latest release, until 1.0.
