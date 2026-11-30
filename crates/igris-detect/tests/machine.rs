@@ -181,3 +181,19 @@ fn a_rocm_card_is_discrete_too() {
         )]
     );
 }
+
+#[test]
+fn a_count_above_sixteen_is_not_cut_and_an_absurd_one_is_unreadable() {
+    let with_count = |n: u64| {
+        let mut v: serde_json::Value =
+            serde_json::from_str(&fixture("llmfit/system-two-identical.json")).unwrap();
+        v["system"]["gpus"][0]["count"] = n.into();
+        FakeHost::linux().cmd(LLMFIT, &v.to_string())
+    };
+    assert_eq!(kinds(&with_count(32)).len(), 32, "not cut at 16");
+    assert_eq!(
+        detect(&with_count(1_000_000)).machine.gpus,
+        None,
+        "an answer that cannot be true is not believed"
+    );
+}

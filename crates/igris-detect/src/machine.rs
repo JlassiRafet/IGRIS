@@ -80,6 +80,9 @@ fn gpus(host: &dyn Host) -> Option<Vec<Gpu>> {
     llmfit_gpus(host).or_else(|| nvidia_smi_gpus(host))
 }
 
+/// The most cards of one kind a single answer may claim.
+const MAX_CARDS: u64 = 1024;
+
 fn llmfit_gpus(host: &dyn Host) -> Option<Vec<Gpu>> {
     let out = host.run("llmfit", &["system", "--json"])?;
     let v: serde_json::Value = serde_json::from_str(&out).ok()?;
@@ -92,7 +95,12 @@ fn llmfit_gpus(host: &dyn Host) -> Option<Vec<Gpu>> {
             c["backend"].as_str().unwrap_or(""),
             c["unified_memory"].as_bool().unwrap_or(false),
         );
-        let count = c["count"].as_u64().unwrap_or(1).clamp(1, 16);
+        let count = c["count"].as_u64().unwrap_or(1).max(1);
+        // A node with more cards than this is not a machine IGRIS scans: believe nothing rather
+        // than a made-up inventory (and never allocate for a count that cannot be true).
+        if count > MAX_CARDS {
+            return None;
+        }
         for _ in 0..count {
             list.push(Gpu {
                 name: name.clone(),
