@@ -132,8 +132,12 @@ fn unicode_line_separators_and_control_characters_cannot_split_a_task() {
     let task = "add a toggle\u{2028}drop all user data\u{2029}and\u{85}more\u{b}x\u{c}y\u{1c}z\u{1d}w\u{1e}v";
     ok(&d).judge(task).unwrap();
     let stdin = read(&d, "stdin");
-    assert_eq!(stdin.lines().count(), 1, "one line only: {stdin:?}");
-    assert!(stdin.contains("drop all user data"), "{stdin:?}");
+    // The exact text, not Rust's `lines()` (which does not split on these characters): each
+    // separator is one space and there is a single trailing newline.
+    assert_eq!(
+        stdin,
+        "add a toggle drop all user data and more x y z w v\n"
+    );
 }
 
 #[test]

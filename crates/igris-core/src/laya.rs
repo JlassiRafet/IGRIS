@@ -2,15 +2,13 @@
 //! is fixed; the task text goes on stdin, never into the argument list; the question file lives in
 //! a private folder that is removed afterwards. The call needs no network: weights are loaded from
 //! the local cache (`HF_HUB_OFFLINE=1`), so a run never downloads anything on its own.
-use crate::judge::{Judge, JudgeError, Judgment, QUESTIONS, check};
+use crate::judge::{Judge, JudgeError, Judgment, answers_from, check, one_line, questions_map};
+use crate::proc::{PrivateDir, RunError, run_with};
 use serde_json::{Value, json};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
-/// Longer task text is cut: a decision needs the gist, and the model has a token budget.
-pub const MAX_TASK_CHARS: usize = 8_000;
 /// The fixed part of the command, after `--questions <file>`. The checkpoint is pinned to
 /// `english`: Laya's language router sends some plain English tasks to the `multilingual`
 /// checkpoint, which is not installed, and an offline call for it fails.
@@ -24,9 +22,6 @@ pub const FIXED_ARGS: [&str; 8] = [
     "--device",
     "cpu",
 ];
-/// What is read back from the command, so a runaway process cannot fill memory.
-const MAX_OUTPUT: u64 = 1 << 20;
-
 pub struct LayaJudge {
     pub program: PathBuf,
     /// Where Laya keeps its weights (`HF_HOME`); `None` leaves the user's own default.
@@ -79,65 +74,8 @@ fn not_installed() -> JudgeError {
     }
 }
 
-/// The task as one line of at most `MAX_TASK_CHARS` characters (every line break and control
-/// character becomes a space); a null byte cannot be sent.
-fn one_line(task: &str) -> Result<String, JudgeError> {
-    if task.contains('\0') {
-        return Err(JudgeError {
-            what: "the task text holds a null byte, which cannot be sent to the decision model"
-                .into(),
-            fix: "remove it and run the task again".into(),
-        });
-    }
-    Ok(task
-        .chars()
-        // Laya splits its batch with Python's `splitlines()`: besides CR and LF that breaks on the
-        // Unicode line and paragraph separators and on several control characters, and a clause
-        // after one would be judged as a second task whose answers are never read.
-        .map(|c| {
-            if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
-                ' '
-            } else {
-                c
-            }
-        })
-        .take(MAX_TASK_CHARS)
-        .collect())
-}
-
-/// A private folder for the question file, removed when dropped (success, error and panic).
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> std::io::Result<Self> {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("igris-judge-{}-{n}", std::process::id()));
-        std::fs::create_dir(&dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-        Ok(Self(dir))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn questions_file() -> String {
-    let mut qs = serde_json::Map::new();
-    for q in &QUESTIONS {
-        qs.insert(
-            q.id.into(),
-            json!({"type": "noul", "instructions": q.instruction}),
-        );
-    }
-    json!({"state_key": "task", "questions": qs}).to_string()
+    json!({"state_key": "task", "questions": questions_map()}).to_string()
 }
 
 fn fail(what: impl Into<String>, fix: &str) -> JudgeError {
@@ -156,14 +94,6 @@ fn last_words(stderr: &[u8]) -> String {
     line.map_or(String::new(), |l| l.trim().chars().take(200).collect())
 }
 
-fn read_capped(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut buf = vec![];
-        let _ = (&mut r).take(MAX_OUTPUT).read_to_end(&mut buf);
-        buf
-    })
-}
-
 impl Judge for LayaJudge {
     fn name(&self) -> &'static str {
         "laya"
@@ -171,58 +101,33 @@ impl Judge for LayaJudge {
 
     fn judge(&self, task: &str) -> Result<Vec<Judgment>, JudgeError> {
         let text = one_line(task)?;
-        let scratch = Scratch::new()
+        let scratch = PrivateDir::new()
             .map_err(|e| fail(format!("cannot make a private folder: {e}"), RULES_FIX))?;
-        let file = scratch.0.join("questions.json");
+        let file = scratch.path().join("questions.json");
         std::fs::write(&file, questions_file())
             .map_err(|e| fail(format!("cannot write the question file: {e}"), RULES_FIX))?;
         let mut cmd = Command::new(&self.program);
         cmd.arg("--questions")
             .arg(&file)
             .args(FIXED_ARGS)
-            .env("HF_HUB_OFFLINE", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("HF_HUB_OFFLINE", "1");
         if let Some(h) = &self.hf_home {
             cmd.env("HF_HOME", h);
         }
-        let mut child = cmd.spawn().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                not_installed()
-            } else {
-                fail(format!("cannot start laya: {e}"), RULES_FIX)
-            }
-        })?;
-        if let Some(mut stdin) = child.stdin.take() {
-            // A command that exits early closes the pipe: its exit status says why.
-            let _ = writeln!(stdin, "{text}");
-        }
-        let out = read_capped(child.stdout.take().expect("piped"));
-        let err = read_capped(child.stderr.take().expect("piped"));
-        let deadline = Instant::now() + self.timeout;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(fail(
-                        format!(
-                            "laya did not answer within {} seconds",
-                            self.timeout.as_secs().max(1)
-                        ),
-                        RULES_FIX,
-                    ));
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Err(e) => return Err(fail(format!("cannot wait for laya: {e}"), RULES_FIX)),
-            }
-        };
-        let (out, err) = (
-            out.join().unwrap_or_default(),
-            err.join().unwrap_or_default(),
-        );
+        let ran = run_with(&mut cmd, format!("{text}\n").as_bytes(), self.timeout).map_err(
+            |e| match e {
+                RunError::NotFound => not_installed(),
+                RunError::TimedOut => fail(
+                    format!(
+                        "laya did not answer within {} seconds",
+                        self.timeout.as_secs().max(1)
+                    ),
+                    RULES_FIX,
+                ),
+                RunError::Io(e) => fail(format!("cannot run laya: {e}"), RULES_FIX),
+            },
+        )?;
+        let (status, out, err) = (ran.status, ran.out, ran.err);
         if !status.success() {
             return Err(fail(
                 format!("laya failed ({status}): {}", last_words(&err)),
@@ -235,20 +140,11 @@ impl Judge for LayaJudge {
     }
 }
 
-/// `answers.<id>.noul` for each question, from the first line of output. A missing answer is left
-/// out, and `check` names it.
+/// The answers from the first line of output (one JSON object per task).
 fn parse(out: &[u8]) -> Result<Vec<Judgment>, JudgeError> {
     let text = String::from_utf8_lossy(out);
     let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     let v: Value = serde_json::from_str(line)
         .map_err(|e| fail(format!("laya's answer is not JSON: {e}"), RULES_FIX))?;
-    Ok(QUESTIONS
-        .iter()
-        .filter_map(|q| {
-            v["answers"][q.id]["noul"].as_f64().map(|p| Judgment {
-                question: q.id,
-                p_yes: p as f32,
-            })
-        })
-        .collect())
+    Ok(answers_from(&v))
 }
