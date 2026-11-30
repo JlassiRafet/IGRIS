@@ -52,6 +52,16 @@ fn activate(s: &mut State) -> Effect {
     Effect::None
 }
 
+/// Start the sample task, unless one runs already. The caller has the user's yes.
+pub fn start_sample(s: &mut State) -> Effect {
+    if s.test.sample_running {
+        return Effect::None;
+    }
+    s.test.sample_running = true;
+    s.test.sample = None;
+    Effect::RunSample
+}
+
 /// Run the checks, unless they are running already.
 pub fn rerun(s: &mut State) -> Effect {
     if s.test.running {
@@ -106,9 +116,9 @@ pub fn summary_lines(s: &State) -> Vec<String> {
     vec![line, assistant]
 }
 
-/// The commands to use now, then (without a chat assistant) how to add one later.
-pub fn next_steps_lines(s: &State) -> Vec<String> {
-    use super::tools_screen::AssistantChoice;
+/// The commands to use now, then (without a chat assistant) how to add one later. `assistant` is
+/// `cli` for none, or the chosen assistant's id: the dashboard and the chain each say theirs.
+pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
     let mut v = vec![
         "Next steps".to_string(),
         "  igris run --task \"<your task>\"   start a task".to_string(),
@@ -116,20 +126,25 @@ pub fn next_steps_lines(s: &State) -> Vec<String> {
         "  igris continue <id>              carry on after you answer an agent in Herdr"
             .to_string(),
     ];
-    match s.tools.assistant {
-        AssistantChoice::CliOnly => {
-            v.push(format!(
-                "Chat later: copy {SKILL} to {SKILL_TARGET}, then set up a chat app in Hermes."
-            ));
-        }
-        AssistantChoice::Tool("hermes") => {
-            v.push(format!(
-                "Chat: copy {SKILL} to {SKILL_TARGET}, then link a chat app in Hermes."
-            ));
-        }
+    match assistant {
+        Some("cli") => v.push(format!(
+            "Chat later: copy {SKILL} to {SKILL_TARGET}, then set up a chat app in Hermes."
+        )),
+        Some("hermes") => v.push(format!(
+            "Chat: copy {SKILL} to {SKILL_TARGET}, then link a chat app in Hermes."
+        )),
         _ => {}
     }
     v
+}
+
+pub fn next_steps_lines(s: &State) -> Vec<String> {
+    use super::tools_screen::AssistantChoice;
+    next_steps(match s.tools.assistant {
+        AssistantChoice::CliOnly => Some("cli"),
+        AssistantChoice::Tool("hermes") => Some("hermes"),
+        _ => None,
+    })
 }
 
 pub fn draw(f: &mut Frame, area: Rect, s: &State, t: &Theme, hits: &mut HitMap, clickable: bool) {

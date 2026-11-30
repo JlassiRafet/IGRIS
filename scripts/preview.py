@@ -304,7 +304,9 @@ def chain_screens(binary, out, scrub, chrome):
                 shots["chain-link-scrolled"] = t.text(True)
                 t.keys("Enter"); t.wait("Wrote "); time.sleep(0.8)
                 shots["chain-link-written"] = t.text(True)
-                t.keys("Enter"); t.wait("This preview ends here"); time.sleep(0.8)
+                t.keys("Enter"); t.wait("Test: run one small task"); time.sleep(0.8)
+                shots["chain-test"] = t.text(True)
+                t.keys("Down", "Enter"); t.wait("Setup is done"); time.sleep(0.8)
                 shots["chain-end"] = t.text(True)
         finally:
             t.kill(); shutil.rmtree(home, ignore_errors=True)

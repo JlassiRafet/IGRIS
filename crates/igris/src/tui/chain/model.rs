@@ -29,7 +29,9 @@ pub enum Step {
     Verify,
     /// The exact change to `igris.toml`, where it goes, and one write.
     Link,
-    /// Slice 4b ends here: Test and Done follow in the next slice.
+    /// A sample task on a throwaway repository, and the doctor's checks beside it.
+    Test,
+    /// Done: the exact next commands. Nothing is asked.
     End,
 }
 
@@ -78,6 +80,22 @@ pub enum Want {
     StartFresh,
     /// The file matches: plan once more, and end Link only if it still does.
     Confirm,
+    /// Run the sample task on a throwaway repository (one run at a time).
+    Sample,
+    /// Leave Test: remove a throwaway repository that a blocked run kept.
+    Finish,
+}
+
+/// What the Test question shows, read from the engines by `State` (a read model like `work`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TestView {
+    /// The doctor's checks have a result.
+    pub checked: bool,
+    /// The checks that fail, with their own fix text: shown, never a stop.
+    pub failing: Vec<(String, String)>,
+    pub sample_running: bool,
+    /// What the sample task ended with, in words.
+    pub sample: Option<Result<String, String>>,
 }
 
 /// The change the Link question shows, planned by the app from the chain's answers (a read
@@ -189,6 +207,12 @@ pub struct ChainUi {
     pub link: Option<LinkView>,
     /// The Link question was answered: the file is written or already matches.
     pub linked: bool,
+    /// The Test question was answered: the sample passed, was skipped, or the user finished without it.
+    pub tested: bool,
+    /// The sample task passed (the history says so).
+    pub passed: bool,
+    /// The doctor's checks and the sample task; `State` sets it before every key and frame.
+    pub test: TestView,
     /// The first diff line shown.
     pub scroll: usize,
     /// How many diff lines the last frame showed (the drawing sets it), so a page never skips one.
@@ -233,6 +257,7 @@ impl ChainUi {
             self.subject = None;
             self.verified = false;
             self.linked = false;
+            self.tested = false;
             self.link = None;
         } else if self.builder.as_deref().is_some_and(|b| !here(b)) {
             self.builder = None;
@@ -241,6 +266,7 @@ impl ChainUi {
             self.subject = None;
             self.verified = false;
             self.linked = false;
+            self.tested = false;
             self.link = None;
         } else if self.reviewer.as_deref().is_some_and(|r| !here(r)) {
             self.reviewer = None;
@@ -248,6 +274,7 @@ impl ChainUi {
             self.subject = None;
             self.verified = false;
             self.linked = false;
+            self.tested = false;
             self.link = None;
         }
         if self.step == Step::Install
@@ -316,6 +343,8 @@ impl ChainUi {
             Step::Verify
         } else if !self.linked {
             Step::Link
+        } else if !self.tested {
+            Step::Test
         } else {
             Step::End
         }
@@ -420,6 +449,7 @@ impl ChainUi {
             Step::Pipeline => self.pipeline_choices(),
             Step::Verify => self.verify_choices(snap),
             Step::Link => self.link_choices(),
+            Step::Test => self.test_choices(),
             Step::Workspace | Step::End => vec![],
         }
     }
@@ -497,6 +527,59 @@ impl ChainUi {
             ));
         }
         c
+    }
+
+    /// The Test question. The sample is a real model call, so its row says what it uses, and Enter
+    /// on it is the yes. Nothing can be picked while a run or the checks are in progress.
+    fn test_choices(&self) -> Vec<Choice> {
+        let t = &self.test;
+        if t.sample_running {
+            return vec![];
+        }
+        match &t.sample {
+            // The first question waits for the checks; a result never does.
+            None if !t.checked => vec![],
+            None => vec![
+                pick(
+                    "sample",
+                    "Run the sample task".to_string(),
+                    "throwaway repo; spends your agents' quota".to_string(),
+                    Some("Run the sample task".to_string()),
+                ),
+                pick(
+                    "skip",
+                    "Skip it".to_string(),
+                    "you can start a task yourself any time".to_string(),
+                    Some("Skip the sample".to_string()),
+                ),
+            ],
+            Some(Ok(_)) => vec![pick(
+                "continue",
+                "Continue".to_string(),
+                String::new(),
+                Some("Continue".to_string()),
+            )],
+            Some(Err(_)) => vec![
+                pick(
+                    "retry",
+                    "Try the sample again".to_string(),
+                    "a new throwaway repository".to_string(),
+                    Some("Try again".to_string()),
+                ),
+                pick(
+                    "finish",
+                    "Finish without it".to_string(),
+                    "the setup is saved; fix what failed, then try a task".to_string(),
+                    Some("Finish".to_string()),
+                ),
+            ],
+        }
+    }
+
+    /// Done: what to type now, and how to add a chat assistant later. Read from the chain's own
+    /// answers, never from the dashboard's Tools screen.
+    pub fn done_lines(&self) -> Vec<String> {
+        crate::tui::test_screen::next_steps(self.assistant.as_deref())
     }
 
     /// The file still matches: Link is answered.
@@ -767,7 +850,7 @@ impl ChainUi {
                     .position(|c| c.id == "hermes" && c.mark == Mark::Ready)
                     .or_else(|| c.iter().position(|c| c.id == "cli"))
             }
-            Step::Pipeline | Step::Verify => Some(0),
+            Step::Pipeline | Step::Verify | Step::Test => Some(0),
             _ => None,
         }
     }
@@ -887,8 +970,36 @@ impl ChainUi {
                     _ => None,
                 }
             }
+            Step::Test => {
+                let c = self.choices(snap).get(self.cursor)?.clone();
+                self.hint = None;
+                match c.id.as_str() {
+                    "sample" | "retry" => Some(Want::Sample),
+                    "skip" => {
+                        self.finish_test(false);
+                        None
+                    }
+                    "continue" => {
+                        self.finish_test(true);
+                        None
+                    }
+                    "finish" => {
+                        self.finish_test(false);
+                        Some(Want::Finish)
+                    }
+                    _ => None,
+                }
+            }
             Step::End => None,
         }
+    }
+
+    /// Test is answered: on to Done.
+    fn finish_test(&mut self, passed: bool) {
+        self.tested = true;
+        self.passed = passed;
+        self.step = self.first_open();
+        self.cursor = 0;
     }
 
     /// A key while the field of "Type my own command" is open: Enter confirms it, Esc closes it,
@@ -986,8 +1097,16 @@ impl ChainUi {
                 self.step = Step::Assistant;
             }
             Step::End => {
+                self.tested = false;
+                self.passed = false;
+                self.step = Step::Test;
+            }
+            // A running sample is not abandoned: its worker cannot be stopped from here.
+            Step::Test if self.test.sample_running => {}
+            Step::Test => {
                 self.linked = false;
                 self.link = None;
+                self.scroll = 0;
                 self.step = Step::Link;
             }
             Step::Link => {
@@ -1117,6 +1236,13 @@ impl ChainUi {
                 .to_string(),
             ));
         }
+        if self.tested {
+            h.push((
+                "Test".to_string(),
+                "sample task".to_string(),
+                if self.passed { "passed" } else { "skipped" }.to_string(),
+            ));
+        }
         h
     }
 
@@ -1125,6 +1251,13 @@ impl ChainUi {
     pub fn wait_line(&self, snap: &Snapshot) -> Option<String> {
         if self.step == Step::Link {
             return Some("Preparing the change to igris.toml.".to_string());
+        }
+        if self.step == Step::Test {
+            return Some(if self.test.sample_running {
+                "Running the sample task. A real agent call can take a few minutes.".to_string()
+            } else {
+                "Checking this machine.".to_string()
+            });
         }
         if self.step == Step::Verify {
             let running: Vec<(&str, u64)> = self
@@ -1186,6 +1319,26 @@ impl ChainUi {
                 "These paths wait for a human before a merge:".to_string(),
                 format!("{} · edit them in igris.toml", self.risky.join(", ")),
             ],
+            (Step::Test, _) if self.test.sample.is_none() && !self.test.failing.is_empty() => {
+                // Shown, never a stop: the sample runs in its own repository.
+                let n = self.test.failing.len();
+                let mut v = vec![format!(
+                    "{n} check{} fail; the sample task does not need {}:",
+                    if n == 1 { "" } else { "s" },
+                    if n == 1 { "it" } else { "them" }
+                )];
+                v.extend(
+                    self.test
+                        .failing
+                        .iter()
+                        .take(2)
+                        .map(|(id, fix)| format!("{id}: {fix}")),
+                );
+                if n > 2 {
+                    v.push(format!("and {} more: igris doctor lists them all", n - 2));
+                }
+                v
+            }
             (Step::Link, _) => match self.link.as_ref() {
                 Some(v) => {
                     let mut notes = match &v.outcome {
@@ -1257,6 +1410,16 @@ impl ChainUi {
                 }
             }
             Step::Pipeline => self.hint.clone(),
+            Step::Test => {
+                let Some(Err(why)) = &self.test.sample else {
+                    return None;
+                };
+                let mut text = format!("The sample task did not pass: {why}");
+                for (id, fix) in &self.test.failing {
+                    text.push_str(&format!("\nCheck {id} fails: {fix}"));
+                }
+                Some(text)
+            }
             Step::Link => {
                 let v = self.link.as_ref()?;
                 let mut lines = v.problems.clone();
@@ -2608,7 +2771,7 @@ mod tests {
         );
         assert_eq!((u.step, u.linked), (Step::Link, false));
         u.confirm_link();
-        assert_eq!((u.step, u.linked), (Step::End, true));
+        assert_eq!((u.step, u.linked), (Step::Test, true));
     }
 
     #[test]
@@ -2707,7 +2870,7 @@ mod tests {
         u.link = Some(view(vec![DiffLine::Same("a".into())], true));
         u.enter(&s);
         u.confirm_link();
-        assert_eq!(u.step, Step::End);
+        assert_eq!(u.step, Step::Test);
         u.back(&s);
         assert_eq!((u.step, u.linked, u.verified), (Step::Link, false, true));
         assert!(u.link.is_none(), "the app plans it again");
@@ -3008,6 +3171,34 @@ mod tests {
             u.step,
             Step::Verify,
             "not the Pipeline question again: it is answered"
+        );
+    }
+
+    #[test]
+    fn an_agent_that_fails_while_test_is_open_is_fixed_and_the_chain_returns_to_test() {
+        let s = ready();
+        let mut u = at_verify(&s);
+        u.verified = true;
+        u.linked = true;
+        u.step = Step::Test;
+        u.work.insert(
+            "claude".into(),
+            Work::CheckFailed {
+                reason: "Not logged in".into(),
+                fix: Some("claude auth login".into()),
+            },
+        );
+        u.resettle(&s, &s);
+        assert_eq!(
+            (u.step, u.subject.as_deref()),
+            (Step::Connect, Some("claude"))
+        );
+        passed(&mut u, &["claude"]);
+        u.resettle(&s, &s);
+        assert_eq!(
+            u.step,
+            Step::Test,
+            "not Pipeline, Verify or Link: all answered"
         );
     }
 

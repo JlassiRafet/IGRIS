@@ -294,9 +294,7 @@ fn update_inner(s: &mut State, a: Action) -> Effect {
         Action::Yes if s.overlay == discard => Effect::Quit,
         Action::Yes if s.overlay == Some(Overlay::Confirm(Confirm::SampleTask)) => {
             s.overlay = None;
-            s.test.sample_running = true;
-            s.test.sample = None;
-            Effect::RunSample
+            super::test_screen::start_sample(s)
         }
         Action::Yes if matches!(s.overlay, Some(Overlay::Confirm(Confirm::InstallTool(_)))) => {
             super::install::start_install(s)
