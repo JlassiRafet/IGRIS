@@ -20,10 +20,10 @@ IGRIS has no telemetry and runs no server. It talks to local model servers on 12
 
 ## Verifying a download
 
-`scripts/install.sh` and `install.ps1` check each archive against the release's `SHA256SUMS`. Releases tagged after this change also carry a GitHub build-provenance attestation. To check an archive came from this repository's release workflow:
+`scripts/install.sh` and `install.ps1` check each archive against the release's `SHA256SUMS`. Releases tagged after this change also carry a GitHub build-provenance attestation. To check an archive came from this repository's release workflow (`--signer-workflow` rejects an archive attested by any other workflow):
 
 ```sh
-gh attestation verify igris-<tag>-<target>.tar.gz --repo JlassiRafet/IGRIS
+gh attestation verify igris-<tag>-<target>.tar.gz --repo JlassiRafet/IGRIS --signer-workflow JlassiRafet/IGRIS/.github/workflows/release.yml
 ```
 
 Supported versions: only the latest release, until 1.0.
