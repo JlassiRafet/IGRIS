@@ -3,6 +3,7 @@
 
 pub mod fit;
 mod machine;
+pub mod plan;
 mod real;
 mod services;
 mod tools;
