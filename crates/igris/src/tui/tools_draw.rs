@@ -240,7 +240,8 @@ fn hint(s: &State) -> (String, Role) {
             ),
         },
         Group::Decision => (
-            "Rules decide today. Jev and Laya arrive with their backend.".into(),
+            "Rules are built in. Laya runs on this machine. Jev is hosted and sends your task text away."
+                .into(),
             Role::Dim,
         ),
         Group::Assistant => (
@@ -542,12 +543,13 @@ mod tests {
     }
 
     #[test]
-    fn decision_shows_rules_ready_and_jev_laya_not_selectable_yet() {
+    fn decision_lists_rules_laya_and_jev_with_the_cost_of_each() {
         let (_, lines, _) = on(Group::Decision, 100, 30);
         let text = lines.join("\n");
         assert!(text.contains("Rules") && text.contains("ready"), "{text}");
         assert!(text.contains("Jev") && text.contains("Laya"), "{text}");
-        assert_eq!(text.matches("not selectable yet").count(), 2, "{text}");
+        assert!(!text.contains("not selectable yet"), "{text}");
+        assert!(text.contains("sends your task text"), "{text}");
     }
 
     #[test]

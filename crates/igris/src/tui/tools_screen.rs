@@ -190,6 +190,9 @@ pub(super) fn installed(t: &Tool, snap: &Snapshot, ui: &ToolsUi) -> bool {
         "rules" => true,
         "herdr" => snap.herdr.found,
         "hermes" => snap.hermes.found,
+        "laya" => snap.decision.laya.found,
+        // Jev is a hosted service: what has to be on this machine is its key.
+        "jev" => snap.decision.jev.key,
         id => snap.agents.iter().any(|a| a.kind == id && a.found) || ui.found.contains(id),
     }
 }
@@ -228,10 +231,14 @@ pub fn status_of(t: &Tool, snap: &Snapshot, ui: &ToolsUi) -> ToolStatus {
         Some(CheckState::Pending) | None => {}
     }
     if !installed(t, snap, ui) {
-        return NotInstalled;
+        return if t.id == "jev" {
+            NeedsStep
+        } else {
+            NotInstalled
+        };
     }
     match t.id {
-        "rules" => Ready,
+        "rules" | "laya" | "jev" => Ready,
         "herdr" if snap.herdr.ok => Ready,
         "herdr" => NeedsStep,
         "hermes" if snap.hermes.provider.is_some() => Ready,
@@ -368,7 +375,7 @@ pub fn extra_ids() -> Vec<&'static str> {
     TOOLS
         .iter()
         .filter(|t| t.selectable && !t.groups.is_empty())
-        .filter(|t| !KINDS.contains(&t.id) && !matches!(t.id, "herdr" | "rules"))
+        .filter(|t| !KINDS.contains(&t.id) && !matches!(t.id, "herdr" | "rules" | "laya" | "jev"))
         .map(|t| t.id)
         .collect()
 }
@@ -460,6 +467,13 @@ fn activate(s: &mut State) -> Effect {
         s.toast = Some(format!("{}: {}.", row.name, row.status.word()));
         return Effect::None;
     }
+    if row.id == "jev" && !snap.decision.jev.key {
+        s.toast = Some(
+            "Jev reads its key from TYPESAFE_API_KEY. Set it in your shell profile, start igris in a new terminal and press r."
+                .into(),
+        );
+        return Effect::None;
+    }
     if let Some(t) = tool(row.id).filter(|t| !installed(t, snap, &s.tools)) {
         return super::install::offer(s, t);
     }
@@ -492,6 +506,9 @@ fn activate(s: &mut State) -> Effect {
             }
         }
         Group::Assistant => {}
+    }
+    if g == Group::Decision && row.id == "jev" {
+        s.toast = Some("Jev sends your task text to api.typesafe.ai on every run.".into());
     }
     super::pipeline_screen::refresh(s);
     connect_if_needed(s, &row)
@@ -845,7 +862,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn decision_shows_rules_ready_and_jev_laya_not_selectable_yet() {
+    fn decision_shows_rules_ready_laya_ready_when_installed_and_jev_needing_its_key() {
         let s = app(both(), None);
         let v = list(&s, Group::Decision);
         assert_eq!(ids(&v), ["rules", "jev", "laya"]);
@@ -853,9 +870,71 @@ pub(crate) mod tests {
             (v[0].status, v[0].default, v[0].chosen),
             (ToolStatus::Ready, true, true)
         );
-        assert_eq!(v[1].status, ToolStatus::NotSelectableYet);
-        assert_eq!(v[2].status, ToolStatus::NotSelectableYet);
-        assert!(!v[1].pickable && !v[2].pickable);
+        assert_eq!(v[1].status, ToolStatus::NeedsStep, "no key on this machine");
+        assert_eq!(
+            v[2].status,
+            ToolStatus::Ready,
+            "installed on the test machine"
+        );
+        assert!(v.iter().all(|r| r.pickable));
+    }
+
+    #[test]
+    fn picking_laya_writes_it_and_picking_jev_without_a_key_says_how_to_set_one() {
+        let mut s = app(both(), None);
+        go(&mut s, Group::Decision, "laya");
+        update(&mut s, Action::Activate);
+        let b = |s: &State| {
+            s.pipeline
+                .form
+                .as_ref()
+                .unwrap()
+                .backend
+                .current()
+                .unwrap()
+                .label
+                .clone()
+        };
+        assert_eq!(b(&s), "laya");
+
+        go(&mut s, Group::Decision, "jev");
+        update(&mut s, Action::Activate);
+        assert_eq!(b(&s), "laya", "nothing changes without a key");
+        assert!(
+            s.toast.as_deref().unwrap().contains("TYPESAFE_API_KEY"),
+            "{:?}",
+            s.toast
+        );
+    }
+
+    #[test]
+    fn choosing_jev_with_a_key_says_the_task_text_leaves_the_machine() {
+        let mut snap = both();
+        snap.decision.jev.key = true;
+        let mut s = app(snap, None);
+        go(&mut s, Group::Decision, "jev");
+        update(&mut s, Action::Activate);
+        let f = s.pipeline.form.as_ref().unwrap();
+        assert_eq!(f.backend.current().unwrap().label, "jev");
+        let t = s.toast.as_deref().unwrap();
+        assert!(
+            t.contains("sends your task text") && t.contains("api.typesafe.ai"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn laya_that_is_not_installed_offers_its_script_to_copy() {
+        let mut snap = both();
+        snap.decision.laya.found = false;
+        let mut s = app(snap, None);
+        go(&mut s, Group::Decision, "laya");
+        let eff = update(&mut s, Action::Activate);
+        assert!(
+            matches!(eff, Effect::Copy(ref line, _) if line.contains("install-laya.sh"))
+                || cfg!(windows),
+            "{eff:?}"
+        );
     }
 
     #[test]
@@ -996,9 +1075,9 @@ pub(crate) mod tests {
                 .label,
             "claude"
         );
-        go(&mut s, Group::Decision, "jev");
+        go(&mut s, Group::Workspace, "orca");
         update(&mut s, Action::Activate);
-        assert!(s.toast.as_deref().unwrap().contains("not selectable yet"));
+        assert!(s.toast.as_deref().unwrap().contains("not supported yet"));
     }
 
     #[test]

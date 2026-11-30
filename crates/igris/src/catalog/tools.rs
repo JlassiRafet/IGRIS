@@ -412,7 +412,7 @@ pub static TOOLS: &[Tool] = &[
         }),
         ..agent("muse", "Muse Code")
     },
-    // Decision layer: `rules` is built in; Jev and Laya wait for their backends.
+    // Decision layer: `rules` is built in; Laya runs here, Jev is hosted.
     Tool {
         groups: &[Group::Decision],
         connects: "built in, always ready",
@@ -429,6 +429,8 @@ pub static TOOLS: &[Tool] = &[
             key_stdin: None,
             docs: "",
         }],
+        selectable: true,
+        connects: "hosted: sends your task text to api.typesafe.ai",
         ..listed("jev", "Jev", &[Group::Decision])
     },
     // Laya has no installer of its own that fits IGRIS (default pip pulls CUDA PyTorch on Linux and
@@ -442,6 +444,8 @@ pub static TOOLS: &[Tool] = &[
             url: "https://pypi.org/project/laya/",
             read_on: "2026-11-30",
         }),
+        selectable: true,
+        connects: "on this machine, CPU only, about 15 s a task, 1.8 GB",
         ..listed("laya", "Laya", &[Group::Decision])
     },
     // Assistants: Hermes is above; OpenClaw has a verified handoff; the rest are listed by name.
