@@ -148,8 +148,16 @@ impl State {
             }
             Msg::Sampled(r) => {
                 self.test.sample_running = false;
+                self.test.blocked = None;
                 self.tested = r.is_ok();
                 self.test.sample = Some(r);
+                return;
+            }
+            Msg::SampleBlocked(id, words) => {
+                self.test.sample_running = false;
+                self.test.blocked = Some(id);
+                self.tested = false;
+                self.test.sample = Some(Err(words));
                 return;
             }
             Msg::Fit(report) => {
@@ -242,6 +250,8 @@ pub enum Effect {
     RunChecks,
     /// Run the sample task on a worker thread.
     RunSample,
+    /// Carry on the blocked sample task with this id.
+    ResumeSample(String),
     /// Run the live check of this tool as a background job.
     Check(&'static str),
     /// Hand the typed key to the stdin of this fixed command (the loop takes it from the input).
@@ -294,9 +304,7 @@ fn update_inner(s: &mut State, a: Action) -> Effect {
         Action::Yes if s.overlay == discard => Effect::Quit,
         Action::Yes if s.overlay == Some(Overlay::Confirm(Confirm::SampleTask)) => {
             s.overlay = None;
-            s.test.sample_running = true;
-            s.test.sample = None;
-            Effect::RunSample
+            super::test_screen::start_sample(s)
         }
         Action::Yes if matches!(s.overlay, Some(Overlay::Confirm(Confirm::InstallTool(_)))) => {
             super::install::start_install(s)
