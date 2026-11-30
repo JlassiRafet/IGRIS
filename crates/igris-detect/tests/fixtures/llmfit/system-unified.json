@@ -1,0 +1,28 @@
+{
+ "providers": {},
+ "system": {
+  "available_ram_gb": 8.0,
+  "backend": "Metal",
+  "cpu_cores": 12,
+  "cpu_name": "CPU",
+  "gpu_available_gb": 16.0,
+  "gpu_count": 1,
+  "gpu_name": "Apple M3 Pro",
+  "gpu_vram_gb": 16.0,
+  "gpus": [
+   {
+    "backend": "Metal",
+    "count": 1,
+    "free_vram_gb": 16.0,
+    "memory_bandwidth_gbps": null,
+    "name": "Apple M3 Pro",
+    "pcie_links": [],
+    "unified_memory": true,
+    "vram_gb": 16.0
+   }
+  ],
+  "has_gpu": true,
+  "total_ram_gb": 16.0,
+  "unified_memory": true
+ }
+}

@@ -13,6 +13,8 @@ pub enum Msg {
     Checked(Vec<crate::doctor::Check>),
     /// The sample task finished: what it ended with, or why it could not run.
     Sampled(Result<String, String>),
+    /// The sample task is blocked on an agent's question: its task id, and what it waits for.
+    SampleBlocked(String, String),
     /// Which local models fit this machine (the fit adapter's answer, after the scan).
     Fit(Box<igris_detect::fit::Report>),
     /// A background job (an install or a live check) ended.
@@ -25,9 +27,19 @@ pub fn spawn_checks(tx: Sender<Msg>, repo: std::path::PathBuf) {
     });
 }
 
-pub fn spawn_sample(tx: Sender<Msg>, repo: std::path::PathBuf) {
+/// Run the sample task, or (with a task id) carry on the one that was blocked.
+pub fn spawn_sample(tx: Sender<Msg>, repo: std::path::PathBuf, resume: Option<String>) {
+    use super::sample::{Outcome, resume_in, run_sample_in};
     std::thread::spawn(move || {
-        let _ = tx.send(Msg::Sampled(super::sample::run_sample_in(&repo)));
+        let out = match resume {
+            Some(id) => resume_in(&repo, &id),
+            None => run_sample_in(&repo),
+        };
+        let _ = tx.send(match out {
+            Outcome::Passed(t) => Msg::Sampled(Ok(t)),
+            Outcome::Failed(t) => Msg::Sampled(Err(t)),
+            Outcome::Blocked(id, t) => Msg::SampleBlocked(id, t),
+        });
     });
 }
 

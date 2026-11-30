@@ -5,6 +5,33 @@ use serde::Serialize;
 pub struct Gpu {
     pub name: String,
     pub vram_mb: u64,
+    pub kind: GpuKind,
+}
+
+/// How a graphics processor reaches memory. Only a discrete card's own VRAM is a pool a local
+/// model can use on its own; an integrated one shares system RAM and a unified one is the system
+/// memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GpuKind {
+    Discrete,
+    Integrated,
+    Unified,
+}
+
+/// llmfit's `unified_memory` and `backend` for one card. Unified wins; CUDA, ROCm and SYCL cards
+/// are discrete; anything else (Vulkan on an integrated part, for one) is integrated.
+fn classify(backend: &str, unified_memory: bool) -> GpuKind {
+    if unified_memory {
+        GpuKind::Unified
+    } else if ["cuda", "rocm", "sycl"]
+        .iter()
+        .any(|b| backend.eq_ignore_ascii_case(b))
+    {
+        GpuKind::Discrete
+    } else {
+        GpuKind::Integrated
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -46,8 +73,46 @@ fn ram_gb(host: &dyn Host) -> Option<f64> {
     Some(round1(kb / (1u64 << 20) as f64))
 }
 
-/// Only NVIDIA is asked for now; without `nvidia-smi` the answer is "unknown", not "none".
+/// The cards, from `llmfit system --json` when it answers (it also lists integrated and unified
+/// ones), else from `nvidia-smi`, whose cards are discrete. Neither answering is "unknown", not
+/// "none".
 fn gpus(host: &dyn Host) -> Option<Vec<Gpu>> {
+    llmfit_gpus(host).or_else(|| nvidia_smi_gpus(host))
+}
+
+/// The most cards of one kind a single answer may claim.
+const MAX_CARDS: u64 = 1024;
+
+fn llmfit_gpus(host: &dyn Host) -> Option<Vec<Gpu>> {
+    let out = host.run("llmfit", &["system", "--json"])?;
+    let v: serde_json::Value = serde_json::from_str(&out).ok()?;
+    let cards = v["system"]["gpus"].as_array()?;
+    let mut list = vec![];
+    for c in cards {
+        let name = c["name"].as_str()?.to_string();
+        let vram_mb = (c["vram_gb"].as_f64()? * 1024.0).round() as u64;
+        let kind = classify(
+            c["backend"].as_str().unwrap_or(""),
+            c["unified_memory"].as_bool().unwrap_or(false),
+        );
+        let count = c["count"].as_u64().unwrap_or(1).max(1);
+        // A node with more cards than this is not a machine IGRIS scans: believe nothing rather
+        // than a made-up inventory (and never allocate for a count that cannot be true).
+        if count > MAX_CARDS {
+            return None;
+        }
+        for _ in 0..count {
+            list.push(Gpu {
+                name: name.clone(),
+                vram_mb,
+                kind,
+            });
+        }
+    }
+    Some(list)
+}
+
+fn nvidia_smi_gpus(host: &dyn Host) -> Option<Vec<Gpu>> {
     let out = host.run(
         "nvidia-smi",
         &[
@@ -62,6 +127,7 @@ fn gpus(host: &dyn Host) -> Option<Vec<Gpu>> {
             Some(Gpu {
                 name: name.trim().to_string(),
                 vram_mb: mb.trim().parse().ok()?,
+                kind: GpuKind::Discrete,
             })
         })
         .collect()

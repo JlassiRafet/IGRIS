@@ -286,12 +286,23 @@ tmux capture-pane -t "$CH" -p | grep -q 'command = "make qr"' || chain_fail "the
 tmux send-keys -t "$CH" Enter; chain_wait "Wrote " 5
 grep -q 'command = "make qr"' "$REPO/igris.toml" || chain_fail "igris.toml lacks the typed command"
 tmux capture-pane -t "$CH" -p | grep -q "Enter  Continue" || chain_fail "no Continue after the write"
-tmux send-keys -t "$CH" Enter; chain_wait "This preview ends here" 5
+tmux send-keys -t "$CH" Enter; chain_wait "Test: run one small task" 20
 tmux capture-pane -t "$CH" -p | grep -q "Link  *igris.toml" || chain_fail "Link is not in the history"
+echo "ok  chain: Link shows the diff and writes only after Enter"
+# Test: the doctor's checks start by themselves; the sample is a real model call, so it is skipped
+# here. A failing check is shown and never stops the question.
+chain_wait "Run the sample task" 30
+tmux capture-pane -t "$CH" -p | grep -q "spends your agents. quota" || chain_fail "the sample row does not say what it uses"
+tmux send-keys -t "$CH" Down Enter; chain_wait "Setup is done" 5
+tmux capture-pane -t "$CH" -p | grep -q "igris run --task" || chain_fail "Done has no run command"
+tmux capture-pane -t "$CH" -p | grep -q "igris continue <id>" || chain_fail "Done has no continue command"
+tmux capture-pane -t "$CH" -p | grep -q "Chat later" || chain_fail "Done has no chat-later line for the terminal-only assistant"
+tmux send-keys -t "$CH" Left; chain_wait "Test: run one small task" 5
+tmux send-keys -t "$CH" Left; chain_wait "Link: write these answers to igris.toml" 5
+echo "ok  chain: Test starts its checks, the sample is skippable, Done names the commands, Left walks back"
 tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
 rm -f "$REPO/igris.toml" "$REPO/igris.toml.bak"
-echo "ok  chain: Link shows the diff, writes only after Enter, and the chain reaches its end"
 
 # C: Herdr is not on PATH: its install is the one a runnable catalog command exists for. A fake `sh`
 #    that only sleeps stands in for the installer (nothing is downloaded), so the install shows as

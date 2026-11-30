@@ -3,11 +3,12 @@
 
 pub mod fit;
 mod machine;
+pub mod plan;
 mod real;
 mod services;
 mod tools;
 
-pub use machine::{Gpu, Machine};
+pub use machine::{Gpu, GpuKind, Machine};
 pub use real::RealHost;
 use serde::Serialize;
 pub use services::{Decision, Hermes, Jev, Laya, LocalLlm};

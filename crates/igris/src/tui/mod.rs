@@ -383,6 +383,8 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
     if chain::enabled(std::env::var("IGRIS_CHAIN").ok().as_deref()) {
         state.chain = Some(chain::model::ChainUi::new());
     }
+    // A blocked sample keeps its throwaway repository for `igris continue`: remove it on the way out.
+    let _clear = sample::Clear;
     let mut hits = HitMap::default();
     let started = std::time::Instant::now();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -400,6 +402,10 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
                 let mut set = jobs.lock().unwrap_or_else(PoisonError::into_inner);
                 connect::spawn_check(&mut set, &tx, &activity, &state, id);
             }
+        }
+        // The chain's Test question opens with the doctor's checks.
+        if chain::start_due(&mut state) {
+            detect_worker::spawn_checks(tx.clone(), state.repo.clone());
         }
         if state.rescan_wanted && !state.detecting {
             state.rescan_wanted = false;
@@ -505,7 +511,12 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
                 }
             }
             Some(Effect::RunChecks) => detect_worker::spawn_checks(tx.clone(), state.repo.clone()),
-            Some(Effect::RunSample) => detect_worker::spawn_sample(tx.clone(), state.repo.clone()),
+            Some(Effect::RunSample) => {
+                detect_worker::spawn_sample(tx.clone(), state.repo.clone(), None)
+            }
+            Some(Effect::ResumeSample(id)) => {
+                detect_worker::spawn_sample(tx.clone(), state.repo.clone(), Some(id))
+            }
             Some(Effect::Write(change)) => {
                 let result =
                     apply::apply(&change).map_err(|e| format!("{}: {e}", change.path.display()));

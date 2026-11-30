@@ -270,7 +270,7 @@ def login_shim(parent):
 
 
 def chain_screens(binary, out, scrub, chrome):
-    """The guided chain (IGRIS_CHAIN=1, slices 1 to 4b): the Assistant, Builder, Reviewer, Pipeline, Verify, Link and end screens in the usual
+    """The guided chain (IGRIS_CHAIN=1, slices 1 to 4c): the Assistant, Builder, Reviewer, Pipeline, Verify, Link, Test and Done screens in the usual
     terminal, on a machine where the agents are logged in, in 16 colours and in an ASCII terminal."""
     repo, shim, git = demo_repo()
     (repo / "Cargo.toml").write_text('[package]\nname = "my-app"\n')  # so the Pipeline question has a proposal
@@ -304,7 +304,9 @@ def chain_screens(binary, out, scrub, chrome):
                 shots["chain-link-scrolled"] = t.text(True)
                 t.keys("Enter"); t.wait("Wrote "); time.sleep(0.8)
                 shots["chain-link-written"] = t.text(True)
-                t.keys("Enter"); t.wait("This preview ends here"); time.sleep(0.8)
+                t.keys("Enter"); t.wait("Run the sample task", 30); time.sleep(0.8)  # the doctor's checks run first
+                shots["chain-test"] = t.text(True)
+                t.keys("Down", "Enter"); t.wait("Setup is done"); time.sleep(0.8)
                 shots["chain-end"] = t.text(True)
         finally:
             t.kill(); shutil.rmtree(home, ignore_errors=True)
