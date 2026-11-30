@@ -71,6 +71,12 @@ fn laya_against_the_labelled_set() {
         .map_or(0, |d| d.as_nanos());
     let work = std::env::temp_dir().join(format!("igris-calibrate-{}-{stamp}", std::process::id()));
     std::fs::create_dir(&work).expect("a fresh private folder");
+    // Owner only, whatever the umask says.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&work, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     std::fs::write(work.join("q.json"), questions_file()).unwrap();
     let set = rows();
     let mut child = Command::new(dir.join("venv/bin/laya"))

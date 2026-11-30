@@ -7,39 +7,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(s: String) -> Secret {
-        Secret(s)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for Secret {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Secret(***)")
-    }
-}
-
-impl Drop for Secret {
-    fn drop(&mut self) {
-        // Overwrite the bytes where they are (no copy); volatile writes cannot be optimised away.
-        let mut bytes = std::mem::take(&mut self.0).into_bytes();
-        for b in &mut bytes {
-            // SAFETY: `b` is a valid, aligned, exclusive reference to one byte.
-            unsafe { std::ptr::write_volatile(b, 0) };
-        }
-        std::hint::black_box(&bytes);
-    }
-}
+pub use igris_core::secret::Secret;
 
 /// How a command ended: its exit code (`None` when it did not start or was killed) and the last
 /// 20 lines it printed, with the key replaced by `***` and every escape sequence removed.
@@ -84,7 +52,7 @@ fn run(program: &str, args: &[&str], secret: &Secret) -> (Option<i32>, String) {
     if let Some(mut stdin) = child.stdin.take() {
         // A tool that exits before reading closes the pipe; that is its answer, not our error.
         let _ = stdin
-            .write_all(secret.as_str().as_bytes())
+            .write_all(secret.expose().as_bytes())
             .and_then(|()| stdin.write_all(b"\n"));
     }
     match child.wait_with_output() {
@@ -101,7 +69,7 @@ fn tail(text: &str, secret: &Secret) -> Vec<String> {
     let redacted = if secret.is_empty() {
         text.to_string()
     } else {
-        text.replace(secret.as_str(), "***")
+        text.replace(secret.expose(), "***")
     };
     last_lines(&redacted, 20)
 }

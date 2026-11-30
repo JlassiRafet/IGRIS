@@ -85,12 +85,11 @@ fn empty_check_command_is_rejected_with_a_fix() {
 }
 
 #[test]
-fn laya_is_accepted_jev_waits_for_its_backend_and_typos_are_rejected() {
-    assert!(parse("[decision]\nbackend = \"laya\"\n[checks]\ncommand = \"t\"\n").is_ok());
-    let e = parse("[decision]\nbackend = \"jev\"\n[checks]\ncommand = \"t\"\n")
-        .unwrap_err()
-        .to_string();
-    assert!(e.contains("later milestone"), "{e}");
+fn rules_laya_and_jev_are_accepted_and_typos_are_rejected() {
+    for b in ["rules", "laya", "jev"] {
+        let t = format!("[decision]\nbackend = \"{b}\"\n[checks]\ncommand = \"t\"\n");
+        assert!(parse(&t).is_ok(), "{b}");
+    }
     let e = parse("[decision]\nbackend = \"magic\"\n[checks]\ncommand = \"t\"\n")
         .unwrap_err()
         .to_string();

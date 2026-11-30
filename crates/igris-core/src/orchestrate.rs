@@ -8,6 +8,7 @@
 use crate::config::Config;
 use crate::decide::{self, Decision};
 use crate::herdr::{AgentState, Herdr, HerdrError};
+use crate::jev::JevJudge;
 use crate::judge::{Judge, JudgeError, Judged, check};
 use crate::laya::LayaJudge;
 use crate::trust;
@@ -342,6 +343,10 @@ impl Orchestrator<'_> {
             None => match self.cfg.decision.backend.as_str() {
                 "laya" => {
                     owned = Box::new(LayaJudge::locate(&self.home)?);
+                    owned.as_ref()
+                }
+                "jev" => {
+                    owned = Box::new(JevJudge::from_env()?);
                     owned.as_ref()
                 }
                 _ => return Ok(None),

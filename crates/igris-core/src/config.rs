@@ -285,13 +285,9 @@ impl Config {
             out.push("checks.command is required: the command that proves the work is done, for example \"npm test\"".into());
         }
         match self.decision.backend.as_str() {
-            "rules" | "laya" => {}
-            "jev" => out.push(
-                "decision.backend 'jev' arrives in a later milestone; use \"rules\" or \"laya\" for now"
-                    .into(),
-            ),
+            "rules" | "laya" | "jev" => {}
             b => out.push(format!(
-                "decision.backend: unknown backend '{b}'; use \"rules\" or \"laya\""
+                "decision.backend: unknown backend '{b}'; use \"rules\", \"laya\" or \"jev\""
             )),
         }
         if !(0.0..=1.0).contains(&self.decision.threshold) {
