@@ -4,8 +4,28 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
-### Security
-- Release archives get a GitHub build-provenance attestation, and SECURITY.md now describes what exists: the old `igris setup` server section is gone and `gh attestation verify` is documented (#116).
+## [0.1.0] - 2026-12-01
+
+The first release. IGRIS asks nine questions in the terminal, writes `igris.toml` after a yes, and runs one task through a builder agent, a reviewer agent and your check command, with a decision layer that picks the agent and says when a task needs your yes.
+
+### Added
+- Guided setup as the first screen: Workspace, Assistant, Builder, Reviewer, Decision, Checks, Test tools, Save, Try it. One question at a time, answered ones kept as one line, the exact `igris.toml` diff before anything is written. Keys and mouse clicks do the same. `igris --home` opens the dashboard instead.
+- A decision layer with three backends: Rules (built in, the default), Laya (a small model on this machine, installed by `scripts/install-laya.sh`) and Jev (hosted; the task text leaves the machine, the key comes from `TYPESAFE_API_KEY` and is never stored). A fixed safety floor of risky paths and words stays in code; a decision model can only add to it.
+- OpenClaw and Hermes Agent as chat assistants. The last screen shows the two lines that make an assistant hand code requests to IGRIS (`examples/openclaw/AGENTS.md`, the Hermes skill), with what was measured: Hermes 0 of 5 without them and 4 of 5 with, OpenClaw 0 of 5 and 5 of 5.
+- Install commands for the agents in the catalog, read from each vendor's own page; IGRIS runs only the documented command, after your yes.
+- The app wears the IGRIS character's violet palette on its own black in a truecolor terminal.
+- Release archives get a GitHub build-provenance attestation, and SECURITY.md describes what exists (#116).
+
+### Changed
+- The call to action and the step names are plain words: Checks, Test tools, Save, Try it.
+
+### Known limits
+- Live-proven on Linux x86_64 only. macOS and Windows build and pass the tests in CI; the install and Herdr key presses there are not proven.
+- A fresh Claude Code profile on one account started in auto mode and ran a shell command and a git commit without asking; other accounts or versions may stop at the first command, which IGRIS then reports as `blocked`.
+- Jev is covered by tests with a stand-in `curl`; no live Jev call has been run. Laya takes about 20 s on its first call on CPU.
+- OpenClaw was measured once, with one small hosted model and a stand-in `igris`; a larger model and a full run were not tried. IGRIS has no live check for OpenClaw.
+- `continue --yes` presses keys only for Claude Code 2.1.332 and the recorded Codex dialog; the Codex run was never done end to end.
+- The preview images in `preview/` still show the earlier dashboard.
 
 ## [0.1.0-rc3] - 2026-11-27
 
