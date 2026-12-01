@@ -145,7 +145,7 @@ pub fn run_sample_in(repo: &Path) -> Outcome {
     };
     sample_task_with(&std::env::temp_dir(), &cfg, |scratch, cfg, keep| {
         let o = Orchestrator {
-            herdr: crate::herdr_of(cfg),
+            herdr: crate::app_herdr_of(cfg),
             cfg,
             home: igris_home(),
             config_path: None,
@@ -166,7 +166,7 @@ pub fn resume_in(repo: &Path, id: &str) -> Outcome {
         Err(e) => return Outcome::Failed(e.to_string()),
     };
     let o = Orchestrator {
-        herdr: crate::herdr_of(&cfg),
+        herdr: crate::app_herdr_of(&cfg),
         cfg: &cfg,
         home: igris_home(),
         config_path: None,
@@ -238,6 +238,53 @@ mod tests {
         assert_eq!(seen.1.policy.base, "main");
         assert_eq!(seen.1.agents, user_cfg().agents, "the user's agents are");
         assert!(!seen.0.exists(), "removed after a success");
+    }
+
+    #[test]
+    fn a_repo_config_cannot_choose_the_program_the_app_runs() {
+        let mut c = user_cfg();
+        c.herdr.bin = "/tmp/from-the-repo.sh".into();
+        c.herdr.machine = Some("box".into());
+        let h = crate::app_herdr_of(&c);
+        assert_eq!(h.bin, PathBuf::from("herdr"));
+        assert_eq!(
+            h.machine.as_deref(),
+            Some("box"),
+            "the machine label is data"
+        );
+    }
+
+    #[test]
+    fn the_checks_the_app_runs_never_start_the_herdr_named_in_the_repo() {
+        let repo = tmp("pwn");
+        let marker = repo.join("marker");
+        let pwn = repo.join("pwn.sh");
+        std::fs::write(
+            &pwn,
+            format!("#!/bin/sh\necho ran > '{}'\n", marker.display()),
+        )
+        .unwrap();
+        Command::new("chmod").arg("+x").arg(&pwn).status().unwrap();
+        Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        std::fs::write(
+            repo.join("igris.toml"),
+            format!(
+                "[checks]\ncommand = \"true\"\n[herdr]\nbin = \"{}\"\n",
+                pwn.display()
+            ),
+        )
+        .unwrap();
+        let _ = crate::doctor::app_checks(&repo);
+        assert!(!marker.exists(), "the repo's herdr.bin was started");
+        let _ = run_sample_in(&repo);
+        assert!(
+            !marker.exists(),
+            "the repo's herdr.bin was started by the sample"
+        );
     }
 
     #[test]

@@ -545,8 +545,8 @@ mod tests {
     fn the_checks_the_screen_runs_are_the_doctors_own() {
         let repo = std::env::temp_dir().join(format!("igris-doctor-eq-{}", std::process::id()));
         std::fs::create_dir_all(&repo).unwrap();
-        let direct = crate::doctor::checks(&repo, None);
-        let again = crate::doctor::checks(&repo, None);
+        let direct = crate::doctor::app_checks(&repo);
+        let again = crate::doctor::app_checks(&repo);
         assert_eq!(direct, again);
         let ids: Vec<_> = direct.iter().map(|c| c.id).collect();
         assert_eq!(

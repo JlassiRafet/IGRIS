@@ -54,6 +54,15 @@ fn which(name: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn checks(repo: &Path, config: Option<&Path>) -> Vec<Check> {
+    checks_with(repo, config, herdr_of)
+}
+
+/// The same checks for the terminal app, which starts only the `herdr` on PATH.
+pub(crate) fn app_checks(repo: &Path) -> Vec<Check> {
+    checks_with(repo, None, crate::app_herdr_of)
+}
+
+fn checks_with(repo: &Path, config: Option<&Path>, herdr_for: fn(&Config) -> Herdr) -> Vec<Check> {
     let top = git::toplevel(repo);
     let root = top.clone().unwrap_or_else(|_| repo.to_path_buf());
     let cfg = Config::load(&root, config);
@@ -74,7 +83,7 @@ pub(crate) fn checks(repo: &Path, config: Option<&Path>) -> Vec<Check> {
         ),
     });
 
-    let herdr = cfg.as_ref().map_or_else(|_| Herdr::local(), herdr_of);
+    let herdr = cfg.as_ref().map_or_else(|_| Herdr::local(), herdr_for);
     out.push(match herdr.call(&["agent", "list"]) {
         Ok(v) => ok(
             "herdr",

@@ -17,6 +17,7 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 - Release archives get a GitHub build-provenance attestation, and SECURITY.md describes what exists (#116).
 
 ### Changed
+- The terminal app starts only the `herdr` found on PATH. A `herdr.bin` in a repository's `igris.toml` is no longer run when you open that repository in the app (`igris run`, `doctor` and `merge` still read it).
 - The call to action and the step names are plain words: Checks, Test tools, Save, Try it.
 
 ### Known limits

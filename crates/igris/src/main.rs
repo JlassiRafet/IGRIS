@@ -106,6 +106,16 @@ pub fn herdr_of(cfg: &Config) -> Herdr {
     }
 }
 
+/// The Herdr the terminal app runs: always the one named `herdr` on PATH. The app never starts a
+/// program a repository's `igris.toml` names (a cloned repo must not run code just by being opened);
+/// the commands that read a repository's own config (`run`, `doctor`, `merge`) keep `herdr_of`.
+pub fn app_herdr_of(cfg: &Config) -> Herdr {
+    Herdr {
+        bin: "herdr".into(),
+        machine: cfg.herdr.machine.clone(),
+    }
+}
+
 /// Print the one-line summary for a task report and pick the exit code.
 fn report(r: Report) -> Out {
     let said = if r.next.is_empty() {
