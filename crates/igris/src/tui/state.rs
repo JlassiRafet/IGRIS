@@ -314,6 +314,9 @@ fn update_inner(s: &mut State, a: Action) -> Effect {
     let discard = Some(Overlay::Confirm(Confirm::Discard));
     match a {
         Action::Chain(w) => super::chain::run(s, w),
+        Action::ChainPick(_) | Action::ChainConfirm | Action::ChainTo(_) => {
+            super::chain::click(s, a)
+        }
         Action::Quit if s.overlay == discard => Effect::Quit,
         Action::Quit if s.dirty => {
             s.overlay = discard;

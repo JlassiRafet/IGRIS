@@ -35,6 +35,12 @@ pub enum Action {
     Select(usize),
     /// What the guided chain asks the app to run (its install, check and login commands).
     Chain(super::chain::model::Want),
+    /// A click on an option of the chain's question: the highlight moves there. Mouse only.
+    ChainPick(usize),
+    /// A click on the chain's action row: the same as Enter. Mouse only.
+    ChainConfirm,
+    /// A click on an answered line of the chain: that question is asked again. Mouse only.
+    ChainTo(usize),
 }
 
 impl Action {
@@ -97,7 +103,12 @@ impl Action {
             Action::Cancel => "Close, cancel or go back",
             Action::Yes => "Yes",
             Action::No => "No",
-            Action::Stay | Action::Select(_) | Action::Chain(_) => "",
+            Action::Stay
+            | Action::Select(_)
+            | Action::Chain(_)
+            | Action::ChainPick(_)
+            | Action::ChainConfirm
+            | Action::ChainTo(_) => "",
         }
         .to_string()
     }

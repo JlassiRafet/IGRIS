@@ -76,7 +76,7 @@ pub fn draw(f: &mut Frame, s: &State, t: &Theme, hits: &mut HitMap) {
         return;
     }
     if let (Some(c), Some(snap)) = (&s.chain, &s.snapshot) {
-        chain::draw::draw(f, area, c, snap, t, s.tick);
+        chain::draw::draw_with(f, area, c, snap, t, s.tick, hits);
         return;
     }
     let big = area.height >= layout::TALL_HEIGHT && t.glyphs == theme::Glyphs::Unicode;
@@ -438,7 +438,10 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
                 }
                 None
             }
-            Event::Mouse(_) if state.chain.is_some() => None,
+            Event::Mouse(m) if state.chain.is_some() => match m.kind {
+                MouseEventKind::Down(MouseButton::Left) => hits.at(m.column, m.row),
+                _ => None,
+            },
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 let ctx = context(&state);
                 let typed = key_to_action(ctx, k);

@@ -1266,6 +1266,21 @@ impl ChainUi {
 
     /// One step back; the answer of the step landed on, and every later one, is cleared. From an
     /// install or connect question it goes back to choose another agent.
+    /// A click on the answered line `k` (0 is Workspace): go back until that question is the open
+    /// one. Each step back forgets the answer it left, as the arrow key does.
+    pub fn go_to(&mut self, k: usize, snap: &Snapshot) {
+        for _ in 0..12 {
+            let at = (self.step, self.history(snap).len());
+            if at.1 <= k {
+                break;
+            }
+            self.back(snap);
+            if (self.step, self.history(snap).len()) == at {
+                break;
+            }
+        }
+    }
+
     pub fn back(&mut self, snap: &Snapshot) {
         // A message belongs to the question it was shown on.
         self.hint = None;
@@ -2232,6 +2247,40 @@ mod tests {
             (u.step, u.assistant.as_deref()),
             (Step::Builder, Some("openclaw"))
         );
+    }
+
+    #[test]
+    fn going_to_an_answered_line_asks_that_question_again_and_forgets_what_followed() {
+        let s = ready();
+        let mut u = at_assistant(&s);
+        u.enter(&s);
+        finish_agents(&mut u, &s);
+        assert_eq!(u.step, Step::Pipeline);
+        u.go_to(2, &s);
+        assert_eq!(
+            (
+                u.step,
+                u.builder.clone(),
+                u.reviewer.clone(),
+                u.decision.clone()
+            ),
+            (Step::Builder, None, None, None)
+        );
+        assert_eq!(
+            u.assistant.as_deref(),
+            Some("cli"),
+            "what came before stays"
+        );
+        u.go_to(0, &s);
+        assert_eq!(u.step, Step::Assistant);
+        // The last answered line is the question just before the open one: one step back.
+        let mut u = at_assistant(&s);
+        u.enter(&s);
+        u.go_to(1, &s);
+        assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
+        // The first line (Workspace) has no question to go back to.
+        u.go_to(0, &s);
+        assert_eq!(u.step, Step::Assistant);
     }
 
     #[test]
