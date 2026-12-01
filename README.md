@@ -83,7 +83,7 @@ Step 6 runs the same checks as `igris doctor` and can run a small sample task th
 
 ## How a task runs
 
-One task, start to finish. You ask in a chat app, or run `igris run` yourself. IGRIS answers four questions (which agent, how big, how risky, does it need your yes) and starts the builder in its own worktree. A different agent reviews the diff, then your check command runs in the shell. Exit code 0 and an approving review mean done; merging still waits for you. A task that touches migrations, `auth`, `.env` files or SQL stops and asks first.
+One task, start to finish. You ask in a chat app, or run `igris run` yourself. IGRIS answers four questions (which agent, how big, how risky, does it need your yes; the agent is the one in your config, and only the risk and the yes can change the run) and starts the builder in its own worktree. A different agent reviews the diff, then your check command runs in the shell. Exit code 0 and an approving review mean done; merging still waits for you. A task that touches migrations, `auth`, `.env` files or SQL stops and asks first.
 
 ![One task from start to finish: you, Hermes, IGRIS's decision, Claude Code building, Codex reviewing, your checks, then the report](preview/how-it-runs.gif)
 
@@ -143,7 +143,7 @@ Clone the repo, then run the same four checks CI runs: `cargo fmt --check`, `car
 
 ## Privacy
 
-IGRIS has no telemetry, no analytics and no network library in the build. It never stores a login or a key. It only runs fixed commands: a tool's own login, and the documented Herdr installer after you say yes. Your code and your tasks stay on your machine, apart from what your own agents send to their own providers.
+IGRIS has no telemetry, no analytics and no network library in the build. It never stores a login or a key. It only runs fixed commands: a tool's own login, and the documented Herdr installer after you say yes. Your code and your tasks stay on your machine, apart from what your own agents send to their own providers, and one exception you choose: with Jev as the decision backend, IGRIS itself sends the task text to `api.typesafe.ai` (any code you paste into the task goes with it), and the setup screen says so.
 
 ## License
 

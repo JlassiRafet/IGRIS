@@ -21,7 +21,7 @@ build_timeout_s = 1800
 
 [decision]
 backend = "rules"         # "rules" (default), "laya" (a small local model) or "jev" (hosted; needs TYPESAFE_API_KEY)
-threshold = 0.85          # confidence at or above this acts; below it escalates
+threshold = 0.85          # reserved: accepted and checked, not used yet. The decision layer asks for approval at a yes (0.7 or more) or an unsettled answer (above 0.3 and below 0.7)
 
 [herdr]
 bin = "herdr"

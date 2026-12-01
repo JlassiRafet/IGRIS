@@ -16,7 +16,7 @@ IGRIS runs on your machine and drives other tools. The parts most worth testing:
 - the commands IGRIS runs on your behalf: install lines run only after a yes, and key presses sent only for a recorded dialog in the task's own worktree;
 - the install scripts and the release assets.
 
-IGRIS has no telemetry and runs no server. It talks to local model servers on 127.0.0.1 only to detect them.
+IGRIS has no telemetry and runs no server. It talks to local model servers on 127.0.0.1 only to detect them. The one network call IGRIS makes itself is to the hosted decision model Jev, and only if you select it: it sends the task text to `api.typesafe.ai` through `curl`, with the key read from `TYPESAFE_API_KEY` and passed on stdin. Any code you paste into the task text is sent too.
 
 ## Verifying a download
 
