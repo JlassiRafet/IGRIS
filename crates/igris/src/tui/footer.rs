@@ -38,7 +38,7 @@ pub fn footer_hints(ctx: Context) -> Vec<(String, Action)> {
         .collect()
 }
 
-/// Draw the hints on one row and register each as a clickable area. The key is light blue and the
+/// Draw the hints on one row and register each as a clickable area. The key is violet and the
 /// word dim; a hint that does not fit is left out, never wrapped.
 pub fn draw_footer(f: &mut Frame, row: Rect, ctx: Context, t: &Theme, hits: &mut HitMap) {
     let mut x = row.x;
