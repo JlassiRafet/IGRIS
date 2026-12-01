@@ -2,7 +2,7 @@
 //! Calibration of a decision model against the labelled set in `data/decision_set.tsv` (spec
 //! `2026-11-30-decision-layer.md` section 7). Run by hand; it prints the result table and the bar:
 //!
-//!   IGRIS_TEST_LAYA_DIR=~/.local/share/igris/laya \
+//!   IGRIS_TEST_LAYA_DIR=~/.igris/laya \
 //!     cargo test -p igris-core --test calibrate -- --ignored --nocapture
 use igris_core::config::Config;
 use igris_core::decide::decide;

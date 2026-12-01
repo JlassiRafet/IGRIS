@@ -63,13 +63,28 @@ fn a_custom_port_is_checked_too() {
 
 #[test]
 fn laya_in_the_igris_folder_is_found_with_its_version() {
-    let py = "/home/user/.local/share/igris/laya/venv/bin/python";
+    // Where the install script puts it, and where `igris run` looks for it: ~/.igris/laya.
+    let py = "/home/user/.igris/laya/venv/bin/python";
     let h = FakeHost::linux().cmd(&format!("{py} -c {PY}"), "0.4.35\n");
     let l = detect(&h).decision.laya;
     assert_eq!(
         (l.found, l.version.as_deref(), l.location.as_deref()),
         (true, Some("0.4.35"), Some("igris"))
     );
+}
+
+#[test]
+fn igris_home_moves_where_laya_is_looked_for() {
+    let h = FakeHost::linux()
+        .env_value("IGRIS_HOME", "/opt/ig")
+        .cmd(&format!("/opt/ig/laya/venv/bin/python -c {PY}"), "0.4.35\n");
+    assert!(detect(&h).decision.laya.found);
+    // With IGRIS_HOME set, the default folder is not the one IGRIS uses.
+    let h = FakeHost::linux().env_value("IGRIS_HOME", "/opt/ig").cmd(
+        &format!("/home/user/.igris/laya/venv/bin/python -c {PY}"),
+        "0.4.35\n",
+    );
+    assert!(!detect(&h).decision.laya.found);
 }
 
 #[test]
