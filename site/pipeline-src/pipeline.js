@@ -14,8 +14,10 @@ if (at !== null || rec) document.documentElement.classList.add('still');
 
 const mix = (a, b, k) => Math.round(a + (b - a) * k);
 const rgb = c => `rgb(${c})`;
-const GLOW = [0xbc, 0xfa, 0xf1], ACC = [0x08, 0x79, 0xf3], SHEEN = [0xf2, 0xff, 0xfd], BLUE = [0x53, 0x9f, 0xdf];
-const HEX = { glow: '#bcfaf1', blue: '#539fdf', red: '#ff3038', idle: '#3a4650' };
+// The wordmark keeps the app's gradient (GLOW to ACC, sheen on top); the rest of the page wears the character's colours.
+const GLOW = [0xbc, 0xfa, 0xf1], ACC = [0x08, 0x79, 0xf3], SHEEN = [0xf2, 0xff, 0xfd];
+const LAV2 = [0xc4, 0xb5, 0xfd], LAV = [0xe9, 0xe2, 0xff], WHITE = [0xff, 0xff, 0xff];
+const HEX = { done: '#e9e2ff', work: '#a78bfa', red: '#ff3038', idle: '#3a3550' };
 
 // Wordmark: decoded from the same half-block rows the terminal app uses (wordmark.rs).
 const ROWS = ['▀█▀ █▀▀ █▀█ ▀█▀ █▀▀', '▄█▄ █▄█ █▀▄ ▄█▄ ▄▄█'];
@@ -54,7 +56,7 @@ function paintChip(t) {
   const at = ((t / 100) % (chipText.length + 4 + 14)) - 2;
   chipLetters.forEach((e, i) => {
     const k = reduce ? 0 : Math.max(0, 1 - Math.abs(i - at) / 2.2);
-    e.style.background = rgb(k < 0.5 ? BLUE.map((b, j) => mix(b, GLOW[j], k * 2)) : GLOW.map((g, j) => mix(g, SHEEN[j], (k - 0.5) * 2)));
+    e.style.background = rgb(k < 0.5 ? LAV2.map((b, j) => mix(b, LAV[j], k * 2)) : LAV.map((g, j) => mix(g, WHITE[j], (k - 0.5) * 2)));
   });
 }
 
@@ -88,13 +90,13 @@ function render(dt) {
   if (at === null) cursor.style.opacity = Math.floor(clock.t / 500) % 2 ? 0 : 1;
 }
 
-const C = { you: '#e6e9ec', hermes: '#9be8d8', igris: HEX.blue, claude: '#e3875c', reviewer: '#9fb4c4', shell: '#c9ced3' };
+const C = { you: '#ff6b70', hermes: '#9be8d8', igris: HEX.work, claude: '#e3875c', reviewer: '#9fb4c4', shell: '#d8d4ea' };
 // A pane's dot: the task statuses of orchestrate.rs (Running, Done, Failed) or idle.
-const ST = { idle: [HEX.idle, 'idle'], working: [HEX.blue, 'Running'], done: [HEX.glow, 'Done'], failed: [HEX.red, 'Failed'] };
+const ST = { idle: [HEX.idle, 'idle'], working: [HEX.work, 'Running'], done: [HEX.done, 'Done'], failed: [HEX.red, 'Failed'] };
 const NS = 'http://www.w3.org/2000/svg';
 
 // A short tail of pixels runs along a wire: the task moving from one part to the next.
-const TAIL = [[5, '#f2fffd', 1], [4, '#bcfaf1', 0.8], [3, '#7fcfe6', 0.6], [2, '#539fdf', 0.4]];
+const TAIL = [[5, '#ffffff', 1], [4, '#e9e2ff', 0.8], [3, '#a78bfa', 0.6], [2, '#8b5cf6', 0.4]];
 function fly(id) {
   const p = $(id), L = p.getTotalLength(), dur = Math.max(450, L * 4.2) * pace, g = $('dots');
   const cs = TAIL.map(([s, col, o]) => {
@@ -177,7 +179,7 @@ async function runTask(T, last) {
   const files = T.files.length + (T.files.length > 1 ? ' files' : ' file');
 
   on('bYou', 1); $('youMsg').textContent = '» ' + T.msg;
-  cap('Ask', `You describe the task, in chat or at the terminal: “${T.msg}”.`); log('you', `"${T.msg}"`, 'chat');
+  cap('Ask', 'You describe the task in plain words, in chat or at the terminal.'); log('you', `"${T.msg}"`, 'chat');
   await sleep(700); await fly('pYou'); on('bYou', 0);
   on('bHer', 1); $('hTask').textContent = '» ' + run; await sleep(500);
   $('cmd').textContent = run; log('hermes', run, '');
