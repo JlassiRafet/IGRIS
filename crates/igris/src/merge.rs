@@ -1,5 +1,6 @@
 //! `igris merge <id>`: the human's yes. Only an approved, green task merges, and only as a
-//! fast-forward, so the reviewed commits are exactly what lands.
+//! fast-forward of the very commit that was reviewed and checked, so the reviewed commits are
+//! exactly what lands.
 
 use crate::herdr_of;
 use igris_core::config::Config;
@@ -22,6 +23,28 @@ pub fn run(home: &Path, id: &str, config: Option<&Path>) -> Result<Value, Box<dy
             r.status, r.checks.exit, r.verdict
         )
         .into());
+    }
+    // Reviewed and checked is a statement about one commit: land that one or nothing.
+    let tip = git::run(&r.repo, &["rev-parse", &format!("refs/heads/{}", r.branch)])
+        .map(|t| t.trim().to_string())
+        .map_err(|e| format!("cannot read branch {}: {e}", r.branch))?;
+    match r.head_sha.as_deref() {
+        Some(done) if done == tip => {}
+        Some(done) => {
+            return Err(format!(
+                "branch {} moved after the task was done (done at {}, now at {}): run the task again or review the new commits before merging",
+                r.branch,
+                &done[..done.len().min(8)],
+                &tip[..tip.len().min(8)]
+            )
+            .into());
+        }
+        None => {
+            return Err(format!(
+                "task {id} has no recorded final commit (it finished before igris recorded one): run it again"
+            )
+            .into());
+        }
     }
     let on = git::current_branch(&r.repo)?;
     if on != r.base {

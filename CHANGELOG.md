@@ -18,6 +18,7 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 
 ### Changed
 - The call to action and the step names are plain words: Checks, Test tools, Save, Try it.
+- A task is done only for one commit: the reviewer approves it, the checks pass on it, and `igris merge` lands that commit or nothing. Work a builder leaves uncommitted after a fix round fails the task instead of ending as done, a check fix is shown to the reviewer again, and a branch that moved after done is refused. Tasks finished by earlier builds record no commit and must be run again before they merge.
 
 ### Known limits
 - Live-proven on Linux x86_64 only. macOS and Windows build and pass the tests in CI; the install and Herdr key presses there are not proven.

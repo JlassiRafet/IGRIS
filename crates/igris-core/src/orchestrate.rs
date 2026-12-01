@@ -116,6 +116,13 @@ pub struct Report {
     /// reuses it. `None` with the rules backend.
     #[serde(default)]
     pub judged: Option<Judged>,
+    /// The commit the reviewer approved. Checks that pass on another commit send the work back to
+    /// the reviewer, so what is checked is what was reviewed.
+    #[serde(default)]
+    pub reviewed_sha: Option<String>,
+    /// The commit the task ended on when it was done: `igris merge` lands this one or nothing.
+    #[serde(default)]
+    pub head_sha: Option<String>,
 }
 
 /// Agent screen text made safe to put in a report: terminal escape sequences and other control
@@ -233,6 +240,10 @@ fn hex4() -> String {
         .map_or(0, |d| d.subsec_nanos());
     let n = nanos ^ COUNTER.fetch_add(1, Ordering::SeqCst).wrapping_mul(7919) ^ std::process::id();
     format!("{:04x}", n & 0xffff)
+}
+
+fn git_head(dir: &Path) -> Result<String, OrchError> {
+    crate::git::head(dir).map_err(OrchError::Git)
 }
 
 fn dirty_files(dir: &Path) -> Result<Vec<String>, OrchError> {
@@ -436,6 +447,8 @@ impl Orchestrator<'_> {
             waiting: None,
             reviewed_by: None,
             judged,
+            reviewed_sha: None,
+            head_sha: None,
         };
         if needs_approval == "yes" && !approved {
             r.status = Status::NeedsApproval;
@@ -784,25 +797,8 @@ impl Orchestrator<'_> {
         if !self.ask(r, "builder", &card, timeout)? {
             return Ok(false);
         }
-        let dirty = dirty_files(&r.worktree)?;
-        if !dirty.is_empty() {
-            let nudge = format!(
-                "You left uncommitted changes: {}. Commit your work with git commit (do not push), or add generated files to .gitignore, then reply DONE.",
-                leftovers(&dirty)
-            );
-            if !self.ask(r, "builder", &nudge, timeout)? {
-                return Ok(false);
-            }
-            let still = dirty_files(&r.worktree)?;
-            if !still.is_empty() {
-                return self.fail(
-                    r,
-                    format!(
-                        "the builder left uncommitted changes: {}",
-                        leftovers(&still)
-                    ),
-                );
-            }
+        if let Some(stop) = self.ensure_committed(r, timeout)? {
+            return Ok(stop);
         }
         r.files_changed = changed_files(&r.worktree, &r.base)?;
         if r.files_changed.is_empty() {
@@ -811,6 +807,32 @@ impl Orchestrator<'_> {
         r.stage = Stage::Review;
         self.save(r)?;
         Ok(true)
+    }
+
+    /// The builder's work must be committed before anything reads it: one reminder, then the task
+    /// fails. `Some(v)` is the answer the caller returns (blocked or failed); `None` means clean.
+    /// Run before every review and every check, so a fix round cannot slip past it.
+    fn ensure_committed(&self, r: &mut Report, timeout: u64) -> Result<Option<bool>, OrchError> {
+        let dirty = dirty_files(&r.worktree)?;
+        if dirty.is_empty() {
+            return Ok(None);
+        }
+        let nudge = format!(
+            "You left uncommitted changes: {}. Commit your work with git commit (do not push), or add generated files to .gitignore, then reply DONE.",
+            leftovers(&dirty)
+        );
+        if !self.ask(r, "builder", &nudge, timeout)? {
+            return Ok(Some(false));
+        }
+        let still = dirty_files(&r.worktree)?;
+        if still.is_empty() {
+            return Ok(None);
+        }
+        let why = format!(
+            "the builder left uncommitted changes: {}",
+            leftovers(&still)
+        );
+        self.fail(r, why).map(Some)
     }
 
     fn verdict(&self, r: &Report, tag: &str) -> Result<(Option<Verdict>, String), OrchError> {
@@ -829,6 +851,12 @@ impl Orchestrator<'_> {
             return Ok(false);
         }
         loop {
+            // A fix round may have left work uncommitted: the reviewer reads what is committed.
+            if r.pending.as_deref() != Some("reviewer")
+                && let Some(stop) = self.ensure_committed(r, timeout)?
+            {
+                return Ok(stop);
+            }
             let tag = match (r.pending.as_deref(), &r.review_tag) {
                 (Some("reviewer"), Some(t)) => t.clone(),
                 _ => {
@@ -863,6 +891,7 @@ impl Orchestrator<'_> {
             r.reviewed_by.get_or_insert_with(|| self.reviewed_by());
             r.findings = findings;
             if verdict == Verdict::Approve {
+                r.reviewed_sha = Some(git_head(&r.worktree)?);
                 r.stage = Stage::Checks;
                 self.save(r)?;
                 return Ok(true);
@@ -902,6 +931,9 @@ impl Orchestrator<'_> {
         let pane = r.panes.checks.clone().expect("just created");
         let secs = self.cfg.checks.timeout_s;
         loop {
+            if let Some(stop) = self.ensure_committed(r, self.cfg.policy.build_timeout_s)? {
+                return Ok(stop);
+            }
             let (code, tail) =
                 self.herdr
                     .run_check(&pane, &self.cfg.checks.command, secs * 1000)?;
@@ -912,6 +944,14 @@ impl Orchestrator<'_> {
             self.save(r)?;
             match code {
                 Some(0) => {
+                    // The check passed on a commit the reviewer has not seen (a check fix): back to
+                    // the reviewer, then the check runs again on what was approved.
+                    if r.reviewed_sha.as_deref() != Some(git_head(&r.worktree)?.as_str()) {
+                        r.verdict = None;
+                        r.stage = Stage::Review;
+                        self.save(r)?;
+                        return Ok(true);
+                    }
                     r.stage = Stage::Report;
                     self.save(r)?;
                     return Ok(true);
@@ -956,6 +996,7 @@ impl Orchestrator<'_> {
             .decisions
             .iter()
             .any(|d| d.question == "risk" && d.answer == "high");
+        r.head_sha = Some(git_head(&r.worktree)?);
         r.status = Status::Done;
         r.next = format!(
             "igris merge {}{}",

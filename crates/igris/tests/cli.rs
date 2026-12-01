@@ -332,7 +332,9 @@ fn finished_task(e: &Env) -> String {
     fs::write(wt.join("a.txt"), "change").unwrap();
     git(&wt, &["add", "."]);
     git(&wt, &["commit", "-q", "-m", "work"]);
+    let head = git(&wt, &["rev-parse", "HEAD"]).trim().to_string();
     edit_report(e, &id, |r| {
+        r["head_sha"] = json!(head);
         r["status"] = json!("done");
         r["stage"] = json!("report");
         r["branch"] = json!(branch);
@@ -372,6 +374,37 @@ fn merge_refuses_a_task_that_is_not_approved_and_green() {
         );
     }
     assert!(!e.repo.join("a.txt").exists(), "nothing merged");
+}
+
+#[test]
+fn merge_refuses_a_branch_that_moved_after_the_task_was_done() {
+    let e = env();
+    let id = finished_task(&e);
+    let wt = e.repo.parent().unwrap().join("wt");
+    fs::write(wt.join("b.txt"), "unreviewed").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-q", "-m", "after done"]);
+    let o = e.igris(&["merge", &id]);
+    assert_eq!(o.status.code(), Some(1), "{}", json_of(&o));
+    assert!(
+        json_of(&o)["error"]
+            .as_str()
+            .unwrap()
+            .contains("moved after"),
+        "{}",
+        json_of(&o)
+    );
+    assert!(!e.repo.join("a.txt").exists(), "nothing merged");
+
+    edit_report(&e, &id, |r| {
+        r.as_object_mut().unwrap().remove("head_sha");
+    });
+    let o = e.igris(&["merge", &id]);
+    assert_eq!(o.status.code(), Some(1), "{}", json_of(&o));
+    assert!(
+        !e.repo.join("a.txt").exists(),
+        "no recorded commit, no merge"
+    );
 }
 
 #[test]
