@@ -73,7 +73,9 @@ const BOX_FRAME: usize = 2;
 const BOX_SIDES: u16 = 4;
 /// The column where the status words start, in the history and in the option rows alike. It leaves
 /// room for the longest agent name ("GitHub Copilot CLI", 18 columns) in the history.
-const NOTE_COL: usize = 31;
+const NOTE_COL: usize = 32;
+/// The width of the label column in the history: the longest step name ("Test tools") and one space.
+const LABEL_W: usize = 11;
 /// Columns before an option's label: the tree line, the bar and the choice mark.
 fn option_prefix(m: &Marks) -> usize {
     let w = |s: &str| unicode_width::UnicodeWidthStr::width(s);
@@ -106,9 +108,9 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
         .map(|(label, answer, state)| {
             Line::from(vec![
                 Span::styled(format!("{} ", m.done), t.style(Role::Dim)),
-                Span::styled(format!("{label:<10}"), t.style(Role::Dim)),
+                Span::styled(format!("{label:<LABEL_W$}"), t.style(Role::Dim)),
                 Span::styled(
-                    format!("{answer:<w$} ", w = NOTE_COL - 2 - 10 - 1),
+                    format!("{answer:<w$} ", w = NOTE_COL - 2 - LABEL_W - 1),
                     t.style(Role::Text),
                 ),
                 Span::styled(ascii_safe(state, t), t.style(Role::Dim)),
@@ -1615,6 +1617,22 @@ mod tests {
                 assert!(text.contains(want), "missing {want}:\n{text}");
             }
         }
+    }
+
+    #[test]
+    fn the_longest_step_name_still_has_a_space_before_its_answer_in_the_history() {
+        let s = ready_pair();
+        let u = on_link(&s, fresh_file(2), false);
+        let text = render(&u, &s, Glyphs::Unicode, 120, 30).join("\n");
+        let line = text
+            .lines()
+            .find(|l| l.contains("Test tools"))
+            .unwrap_or_else(|| panic!("no Test tools line:\n{text}"));
+        let after = line.split("Test tools").nth(1).unwrap();
+        assert!(
+            after.starts_with(' ') && after.trim_start().len() > 1,
+            "{line:?}"
+        );
     }
 
     #[test]

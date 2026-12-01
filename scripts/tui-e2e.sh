@@ -274,13 +274,13 @@ tmux send-keys -t "$CH" Enter; chain_wait "type the command that proves the work
 tmux send-keys -t "$CH" -l "make qr"; chain_wait "make qr" 5
 tmux capture-pane -t "$CH" -p | grep -q "EXIT=" && chain_fail "q quit the app while typing"
 tmux send-keys -t "$CH" Enter; chain_wait "Test tools: make sure every tool you chose works" 5
-tmux capture-pane -t "$CH" -p | grep -q "Pipeline  *make qr" || chain_fail "the typed command is not in the history"
+tmux capture-pane -t "$CH" -p | grep -q "Checks  *make qr" || chain_fail "the typed command is not in the history"
 echo "ok  chain: a typed command (with q and r in it) is stored and opens Verify; nothing is run"
 # Verify: Check all runs the fakes' live checks (they answer at once); Continue appears when they pass.
 tmux send-keys -t "$CH" Enter; chain_wait "Enter  Continue" 20
 tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no result on the Verify rows"
 tmux send-keys -t "$CH" Enter; chain_wait "Save: write these answers to igris.toml" 5
-tmux capture-pane -t "$CH" -p | grep -q "Verify  *3 tools" || chain_fail "Verify is not in the history"
+tmux capture-pane -t "$CH" -p | grep -q "Test tools  *3 tools" || chain_fail "Test tools is not in the history"
 echo "ok  chain: Verify checks every tool live and Continue appears when they pass"
 # Link: the diff shows the typed command, nothing is on disk before the yes, one Enter writes it.
 tmux capture-pane -t "$CH" -p | grep -q 'command = "make qr"' || chain_fail "the diff does not show the typed command"
@@ -289,7 +289,7 @@ tmux send-keys -t "$CH" Enter; chain_wait "Wrote " 5
 grep -q 'command = "make qr"' "$REPO/igris.toml" || chain_fail "igris.toml lacks the typed command"
 tmux capture-pane -t "$CH" -p | grep -q "Enter  Continue" || chain_fail "no Continue after the write"
 tmux send-keys -t "$CH" Enter; chain_wait "Try it: run one small task" 20
-tmux capture-pane -t "$CH" -p | grep -q "Link  *igris.toml" || chain_fail "Link is not in the history"
+tmux capture-pane -t "$CH" -p | grep -q "Save  *igris.toml" || chain_fail "Save is not in the history"
 echo "ok  chain: Link shows the diff and writes only after Enter"
 # Test: the doctor's checks start by themselves; the sample is a real model call, so it is skipped
 # here. A failing check is shown and never stops the question.
