@@ -207,6 +207,7 @@ pub fn feed(s: &mut State) {
         }
     }
     c.proposals = proposals;
+    c.extra = s.tools.found.clone();
     c.risky = form
         .map(|f| f.risky_paths.items.clone())
         .unwrap_or_default();
@@ -1434,9 +1435,15 @@ mod tests {
 
     #[test]
     fn done_gives_a_chat_assistant_its_two_lines_and_says_what_was_measured() {
-        for (assistant, slot, measured) in [
-            ("hermes", "SOUL.md", "not measured"),
-            ("openclaw", "AGENTS.md", "not measured"),
+        for (assistant, slot, measured, runs, not_it) in [
+            ("hermes", "SOUL.md", "a hosted model", "4 of 5", "gemini"),
+            (
+                "openclaw",
+                "AGENTS.md",
+                "gemini-3.5-flash-lite",
+                "5 of 5",
+                "4 of 5",
+            ),
         ] {
             let mut st = at_test();
             run(&mut st, Want::Sample);
@@ -1449,12 +1456,14 @@ mod tests {
                 slot,
                 "igris run --repo <path> --task",
                 "Never edit the files yourself",
-                "4 of 5",
+                runs,
                 "0 of 5",
                 measured,
             ] {
                 assert!(said.contains(want), "{assistant}: {want} in {said}");
             }
+            assert!(!said.contains(not_it), "{assistant}: {not_it} in {said}");
+            assert!(!said.contains("not measured"), "{said}");
         }
         // No chat assistant: nothing to instruct.
         let mut st = at_test();

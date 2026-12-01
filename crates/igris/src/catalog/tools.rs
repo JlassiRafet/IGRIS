@@ -467,8 +467,8 @@ pub static TOOLS: &[Tool] = &[
         connects: "its own onboarding, then a chat app",
         selectable: true,
         verified: Some(Verified {
-            with: "`openclaw onboard` driven through its wizard in a sandbox",
-            version: "2026.11.8",
+            with: "`openclaw onboard` driven through its wizard in a sandbox; `openclaw agent exec` called igris run in 5 of 5 runs with the AGENTS.md lines (spike #87)",
+            version: "2026.11.13",
             date: DATE,
         }),
         ..listed("openclaw", "OpenClaw", &[Group::Assistant])

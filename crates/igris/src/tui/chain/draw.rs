@@ -643,12 +643,7 @@ mod tests {
                 text.contains("Assistant: how do you send tasks to IGRIS?"),
                 "{text}"
             );
-            for row in [
-                "Hermes Agent",
-                "OpenClaw",
-                "Terminal only",
-                "not supported yet",
-            ] {
+            for row in ["Hermes Agent", "OpenClaw", "Terminal only", "not installed"] {
                 assert!(text.contains(row), "{row}: {text}");
             }
             assert!(

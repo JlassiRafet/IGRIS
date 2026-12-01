@@ -144,6 +144,7 @@ impl State {
             }
             Msg::Found(ids) => {
                 self.tools.found = ids.into_iter().collect();
+                super::chain::feed(self);
                 return;
             }
             Msg::Sampled(r) => {
