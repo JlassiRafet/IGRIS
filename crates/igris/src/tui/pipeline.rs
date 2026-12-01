@@ -252,6 +252,22 @@ impl PipelineForm {
         Ok(())
     }
 
+    /// A new scan: the backends that can run now are listed again. The choice stays where it is, even
+    /// when it can no longer run, so that Save says why instead of quietly writing another one.
+    pub fn rescan(&mut self, snap: &Snapshot) {
+        self.backend = backend(&Self::label(&self.backend), snap);
+    }
+
+    /// Why the chosen decision model cannot run on this machine, if it cannot.
+    pub fn backend_problem(&self) -> Option<String> {
+        let i = self.backend.current().filter(|i| !i.enabled)?;
+        Some(format!(
+            "The decision model {} cannot run here ({}). Pick rules, or fix it and press r to re-scan.",
+            i.label,
+            i.note.as_deref().unwrap_or("unavailable")
+        ))
+    }
+
     fn label(s: &Select) -> String {
         s.current().map(|i| i.label.clone()).unwrap_or_default()
     }
@@ -357,6 +373,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_rescan_rebuilds_the_backend_list_and_keeps_the_choice() {
+        let mut none = snap_with(&[]);
+        none.decision.laya.found = false;
+        none.decision.jev.key = true;
+        let mut c = valid();
+        c.decision.backend = "jev".into();
+        let mut f = PipelineForm::from_config(&c, &none);
+        assert!(!f.backend.clone().choose(1), "laya is missing at first");
+
+        let mut now = none.clone();
+        now.decision.laya.found = true;
+        now.decision.jev.key = false;
+        f.rescan(&now);
+        assert_eq!(f.backend.current().unwrap().label, "jev", "choice is kept");
+        assert!(!f.backend.current().unwrap().enabled, "but it cannot run");
+        assert!(
+            f.backend.choose(1),
+            "laya found by the rescan can be chosen"
+        );
+        assert_eq!(f.backend_problem(), None);
+        f.backend.choose(0);
+        f.backend.index = 2;
+        let why = f.backend_problem().expect("jev has no key now");
+        assert!(why.contains("jev") && why.contains("no key"), "{why}");
     }
 
     #[test]

@@ -306,6 +306,7 @@ impl ChainUi {
             // The chosen backend can no longer run: the question is asked again, and what was
             // answered after it is asked again too.
             self.decision = None;
+            self.check = None;
             self.verified = false;
             self.linked = false;
             self.tested = false;
@@ -1578,7 +1579,7 @@ impl ChainUi {
                     Offer::Run(_) => None,
                 }
             }
-            Step::Pipeline => self.hint.clone(),
+            Step::Pipeline | Step::Decision => self.hint.clone(),
             Step::Test => {
                 let Some(Err(why)) = &self.test.sample else {
                     return None;
@@ -1974,6 +1975,8 @@ mod tests {
         assert_eq!((u.step, u.decision.clone()), (Step::Decision, None));
         let hint = u.hint.clone().expect("a hint");
         assert!(hint.contains("TYPESAFE_API_KEY"), "{hint}");
+        let shown = u.blocker(&s).expect("the screen shows the hint");
+        assert!(shown.contains("TYPESAFE_API_KEY"), "{shown}");
 
         let s = with_decision(ready(), false, true);
         let mut u = at_decision(&s);
@@ -2011,8 +2014,10 @@ mod tests {
             u.cursor = pick;
             u.enter(&s);
             assert_eq!(u.step, Step::Pipeline);
+            u.check = Some("cargo test".into());
             u.settle(&with_decision(ready(), false, false));
             assert_eq!((u.step, u.decision.clone()), (Step::Decision, None));
+            assert_eq!(u.check, None);
         }
     }
 

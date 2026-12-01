@@ -110,7 +110,9 @@ impl Field {
             Field::MaxReviewRounds => "How many times the reviewer may ask for changes.",
             Field::MaxFixRounds => "How many fix attempts after a failed check.",
             Field::BuildTimeout => "Seconds before the builder is stopped.",
-            Field::Backend => "Rules for now. Jev and Laya arrive later.",
+            Field::Backend => {
+                "Rules is the default. Laya runs on this computer. Jev is hosted: task text leaves it."
+            }
             Field::Threshold => "At or above this IGRIS acts; below it asks you.",
             Field::HerdrBin => "The Herdr command to run.",
             Field::HerdrMachine => "A saved SSH machine label; empty means this computer.",

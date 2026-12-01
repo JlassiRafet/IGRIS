@@ -228,7 +228,7 @@ cp "$FAKES/a/herdr" "$FAKES/b/herdr"; cp "$FAKES/a/codex" "$FAKES/b/codex"
 chmod +x "$FAKES/a/herdr" "$FAKES/a/codex" "$FAKES/b/herdr" "$FAKES/b/codex"
 start_chain() { # directory with the fakes, then the rest of PATH (default: the system folders)
   tmux new-session -d -s "$CH" -x 120 -y 36 \
-    "env PATH=$1${2-:/usr/bin:/bin} HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
+    "env -u TYPESAFE_API_KEY PATH=$1${2-:/usr/bin:/bin} HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
 }
 start_chain "$FAKES/a"
 chain_wait "Assistant: how do you send tasks" 60

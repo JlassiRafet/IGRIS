@@ -501,8 +501,17 @@ fn activate(s: &mut State) -> Effect {
                 Group::Reviewer => &mut form.reviewer,
                 _ => &mut form.backend,
             };
-            if let Some(i) = sel.items.iter().position(|it| it.label == row.id) {
-                sel.choose(i);
+            let refused = sel
+                .items
+                .iter()
+                .position(|it| it.label == row.id)
+                .is_some_and(|i| !sel.choose(i));
+            if refused {
+                s.toast = Some(format!(
+                    "{} cannot be used yet. Press r to re-scan.",
+                    row.id
+                ));
+                return Effect::None;
             }
         }
         Group::Assistant => {}

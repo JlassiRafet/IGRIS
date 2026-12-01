@@ -177,8 +177,15 @@ impl State {
         if self.pipeline.form.is_none() && self.pipeline.broken.is_none() {
             // The form starts once, from the first scan; later scans never overwrite edits.
             self.applied = self.pipeline.load(&self.repo, &snap);
-            super::pipeline_screen::refresh(self);
         }
+        // The saved copy is rebuilt too, so a scan alone never makes the form look edited.
+        for f in [self.pipeline.form.as_mut(), self.pipeline.saved.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            f.rescan(&snap);
+        }
+        super::pipeline_screen::refresh(self);
         let prev = self.snapshot.replace(*snap);
         super::install::after_scan(self);
         // After the install bookkeeping, so the chain sees an install that this scan settled.
