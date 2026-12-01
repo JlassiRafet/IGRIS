@@ -121,9 +121,11 @@ pub fn sample_task_with<R>(
         repo.join("README.md"),
         "A throwaway repository for the igris sample task.\n",
     )?;
-    git(repo, &["add", "README.md"])?;
+    let sample = sample_cfg(cfg);
+    std::fs::write(repo.join("igris.toml"), sample.to_toml())?;
+    git(repo, &["add", "README.md", "igris.toml"])?;
     git(repo, &["commit", "-q", "-m", "Initial commit"])?;
-    run(repo, &sample_cfg(cfg), &scratch.keep)
+    run(repo, &sample, &scratch.keep)
 }
 
 fn said_of(r: &igris_core::orchestrate::Report) -> &str {
@@ -216,6 +218,15 @@ mod tests {
                 .output()?;
             assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "main");
             assert_eq!(String::from_utf8_lossy(&log.stdout).lines().count(), 1);
+            // `igris continue <id> --yes` reads the config of the task's repository: this one must
+            // hold it, committed, or the command the blocked box recommends cannot run.
+            let loaded = Config::load(repo, None).expect("the sample repository has its config");
+            assert_eq!(loaded.checks.command, CHECK);
+            let status = Command::new("git")
+                .args(["status", "--porcelain"])
+                .current_dir(repo)
+                .output()?;
+            assert!(status.stdout.is_empty(), "a clean repository");
             Ok((repo.to_path_buf(), cfg.clone()))
         })
         .unwrap();
