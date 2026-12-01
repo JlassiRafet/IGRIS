@@ -38,11 +38,11 @@ def sh(*args, **kw):
 class Term:
     """igris in a detached tmux terminal."""
 
-    def __init__(self, binary, home, repo, path, motion=False, extra_env=""):
+    def __init__(self, binary, home, repo, path, motion=False, extra_env="", chain=False):
         self.s = f"igris-preview-{os.getpid()}"
         env = f"env HOME={home} PATH={path} COLORTERM=truecolor" + ("" if motion else " IGRIS_NO_MOTION=1") + (f" {extra_env}" if extra_env else "")
         sh("tmux", "new-session", "-d", "-s", self.s, "-x", str(COLS), "-y", str(ROWS),
-           f"{env} '{binary}' --repo '{repo}'; sleep 180")
+           f"{env} '{binary}' {'' if chain else '--home '}--repo '{repo}'; sleep 180")
 
     def text(self, ansi=False):
         return sh("tmux", "capture-pane", "-t", self.s, *(["-e"] if ansi else []), "-p")
@@ -270,7 +270,7 @@ def login_shim(parent):
 
 
 def chain_screens(binary, out, scrub, chrome):
-    """The guided chain (IGRIS_CHAIN=1, slices 1 to 4c): the Assistant, Builder, Reviewer, Pipeline, Verify, Link, Test and Done screens in the usual
+    """The guided chain (slices 1 to 4c): the Assistant, Builder, Reviewer, Pipeline, Verify, Link, Test and Done screens in the usual
     terminal, on a machine where the agents are logged in, in 16 colours and in an ASCII terminal."""
     repo, shim, git = demo_repo()
     (repo / "Cargo.toml").write_text('[package]\nname = "my-app"\n')  # so the Pipeline question has a proposal
@@ -280,8 +280,8 @@ def chain_screens(binary, out, scrub, chrome):
     shots = {}
     for name, env, bin_dir in runs:
         home = tempfile.mkdtemp()
-        extra = f"IGRIS_CHAIN=1 {env}".strip()
-        t = Term(binary, home, repo, f"{bin_dir}:{shim}:{os.environ['PATH']}", extra_env=extra)
+        extra = env.strip()
+        t = Term(binary, home, repo, f"{bin_dir}:{shim}:{os.environ['PATH']}", extra_env=extra, chain=True)
         try:
             t.wait("Assistant: how do you send tasks"); time.sleep(0.8)
             shots[f"chain-assistant{name}"] = t.text(True)
@@ -342,7 +342,7 @@ def chain_install_screens(binary, out, scrub, chrome):
     def run(key, steps):
         d, tail = scenarios[key]
         home = tempfile.mkdtemp()
-        t = Term(binary, home, repo, f"{d}{tail}", extra_env="IGRIS_CHAIN=1")
+        t = Term(binary, home, repo, f"{d}{tail}", chain=True)
         try:
             for wait, keys, name in steps:
                 if keys:

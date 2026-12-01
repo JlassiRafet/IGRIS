@@ -124,7 +124,7 @@ pub struct State {
     pub tick: usize,
     /// A background install or download finished: scan again as soon as no scan is running.
     pub rescan_wanted: bool,
-    /// The guided chain (`IGRIS_CHAIN=1`); `None` is the dashboard.
+    /// The guided chain; `None` is the dashboard (`igris --home`).
     pub chain: Option<super::chain::model::ChainUi>,
 }
 
