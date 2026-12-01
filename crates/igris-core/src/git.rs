@@ -40,14 +40,22 @@ pub fn is_dirty(dir: &Path) -> Result<bool, String> {
     Ok(!dirty_files(dir)?.is_empty())
 }
 
-/// Files that differ between `base` and the working tree.
+/// Files that differ between `base` and the commit the work tree stands on: what would land.
 pub fn changed_files(dir: &Path, base: &str) -> Result<Vec<String>, String> {
     // `--`: a file or folder named like the base branch must not make the revision ambiguous.
     // `-z` keeps unusual names literal (no quoting); `--no-renames` lists both ends of a move, so a
     // file leaving a risky folder is still seen.
     Ok(run(
         dir,
-        &["diff", "--name-only", "-z", "--no-renames", base, "--"],
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            base,
+            "HEAD",
+            "--",
+        ],
     )?
     .split('\0')
     .filter(|l| !l.is_empty())
@@ -141,6 +149,22 @@ mod tests {
         sh(&d, &["commit", "-q", "-m", "ci"]);
         let files = changed_files(&d, "HEAD~1").unwrap();
         assert_eq!(files, [".github/workflows/a\tb é.yml"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_committed_work_counts_as_changed() {
+        let d = repo("committed");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        let base = run(&d, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        fs::write(d.join("b.txt"), "y").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "work"]);
+        // A tracked edit nobody committed is not what would land.
+        fs::write(d.join("a.txt"), "edited").unwrap();
+        assert_eq!(changed_files(&d, &base).unwrap(), ["b.txt"]);
         let _ = fs::remove_dir_all(&d);
     }
 }
