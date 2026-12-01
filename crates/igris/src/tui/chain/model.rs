@@ -398,6 +398,9 @@ impl ChainUi {
             Some(Work::Passed { .. }) => false,
             Some(Work::Checking { .. }) if self.checking_here() => false,
             Some(_) => true,
+            // OpenClaw has no live check IGRIS can run: found on PATH is all that can be told,
+            // and the row already said to run its onboarding.
+            None if kind == "openclaw" => !self.extra.contains("openclaw"),
             None => !(snap.hermes.found && snap.hermes.provider.is_some()),
         }
     }
@@ -2228,6 +2231,26 @@ mod tests {
         assert_eq!(
             (u.step, u.assistant.as_deref()),
             (Step::Builder, Some("openclaw"))
+        );
+    }
+
+    #[test]
+    fn a_chosen_openclaw_without_hermes_does_not_stop_the_chain_at_connect() {
+        let s = ready();
+        let mut u = at_assistant(&s);
+        u.extra.insert("openclaw");
+        u.settle(&s);
+        u.cursor = u
+            .choices(&s)
+            .iter()
+            .position(|c| c.id == "openclaw")
+            .unwrap();
+        u.enter(&s);
+        finish_agents(&mut u, &s);
+        assert_eq!(
+            (u.step, u.assistant.as_deref()),
+            (Step::Pipeline, Some("openclaw")),
+            "no live check exists for it, so found is as far as the chain can tell"
         );
     }
 
