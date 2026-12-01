@@ -3,7 +3,7 @@
 use super::model::{ChainUi, Choice, Mark, Step, Tried, Work, name};
 use crate::tui::apply::DiffLine;
 use crate::tui::input::Input;
-use crate::tui::style::{GLOW, GUIDE, GUIDE_GLOW, LIGHT_BLUE, Role, SHEEN, rgb};
+use crate::tui::style::{GLOW, GUIDE, GUIDE_GLOW, Role, SHEEN, VIOLET, rgb};
 use crate::tui::theme::{ColorDepth, Glyphs, Theme};
 use crate::tui::widgets::{Glint, glint};
 use crate::tui::{header, layout, widgets};
@@ -490,10 +490,10 @@ fn action_row(
 }
 
 /// The label of the call to action. With motion on, the shared glint slides over its letters: the
-/// letter under it is the sheen, its neighbours the glow, the rest the plain blue. Without motion
+/// letter under it is the sheen, its neighbours the glow, the rest the plain violet. Without motion
 /// it is one steady span.
 fn shine(text: &str, tick: usize, t: &Theme) -> Vec<Span<'static>> {
-    glint_spans(text, tick, t, t.style(Role::Cta), (LIGHT_BLUE, GLOW))
+    glint_spans(text, tick, t, t.style(Role::Cta), (VIOLET, GLOW))
 }
 
 /// The title of the guidance box: bold periwinkle, with the same glint passing over it.
@@ -757,10 +757,10 @@ mod tests {
             (0..=8).map(Some).collect::<Vec<_>>(),
             "the brightest letter moves right one step per tick"
         );
-        let blue = Some(rgb(crate::tui::style::LIGHT_BLUE));
+        let violet = Some(rgb(crate::tui::style::VIOLET));
         assert!(
-            fgs(&at(14)).iter().all(|c| *c == blue),
-            "at rest every letter is the plain blue: {:?}",
+            fgs(&at(14)).iter().all(|c| *c == violet),
+            "at rest every letter is the plain violet: {:?}",
             fgs(&at(14))
         );
         assert_eq!(fgs(&at(0)), fgs(&at(27)), "the cycle repeats");
@@ -827,21 +827,21 @@ mod tests {
     }
 
     #[test]
-    fn the_call_to_action_is_blue_text_with_no_rectangle_behind_it() {
+    fn the_call_to_action_is_violet_text_with_no_rectangle_behind_it() {
         let s = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)]);
         let (b, rows) = true_colour(&at_builder(&s), &s);
         let st = cell_style(&b, &rows, "Use Claude");
-        assert_eq!(st.fg, Some(rgb(crate::tui::style::LIGHT_BLUE)));
+        assert_eq!(st.fg, Some(rgb(crate::tui::style::VIOLET)));
         assert_eq!(st.bg, Some(ratatui::style::Color::Reset), "no rectangle");
     }
 
     #[test]
-    fn the_selected_band_starts_at_the_blue_bar_not_at_the_tree_line() {
+    fn the_selected_band_starts_at_the_marker_bar_not_at_the_tree_line() {
         let s = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)]);
         let (b, rows) = true_colour(&at_builder(&s), &s);
         let y = rows.iter().position(|r| r.contains('▌')).unwrap();
         let col = |ch: char| rows[y].chars().position(|c| c == ch).unwrap() as u16;
-        let hover = rgb((0x16, 0x22, 0x2b));
+        let hover = rgb((0x1a, 0x15, 0x27));
         assert_ne!(
             b[(col('│'), y as u16)].bg,
             hover,

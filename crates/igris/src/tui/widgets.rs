@@ -2,7 +2,7 @@
 //! progress bar. Every string from outside the binary is shortened here before it is drawn.
 
 use super::input::Input;
-use super::style::{ACCENT, GLOW, LIGHT_BLUE, Role, SHEEN, rgb};
+use super::style::{ACCENT, GLOW, Role, SHEEN, VIOLET, rgb};
 use super::theme::{ColorDepth, Glyphs, Theme};
 use crate::check::view::Status;
 use ratatui::style::{Color, Modifier, Style};
@@ -228,7 +228,7 @@ pub fn status_cell(t: &Theme, st: Status) -> Span<'static> {
     Span::styled(" ".repeat(fill) + &text, t.style(status_role(st)))
 }
 
-/// A secondary button: light-blue text in brackets. A focused one is also bold and underlined, so
+/// A secondary button: violet text in brackets. A focused one is also bold and underlined, so
 /// focus never relies on colour. The primary one is `primary_button`.
 pub fn button(t: &Theme, label: &str, focused: bool) -> Span<'static> {
     let mut style = t.style(Role::Link);
@@ -261,7 +261,7 @@ pub fn glint(tick: usize, len: usize, i: usize) -> Glint {
     }
 }
 
-/// The primary button: dark text on the light blue, with the glint passing over the chip's
+/// The primary button: dark text on the violet, with the glint passing over the chip's
 /// background when motion is on. Steady otherwise. A focused one is also bold and underlined.
 pub fn primary_button(t: &Theme, label: &str, focused: bool, tick: usize) -> Vec<Span<'static>> {
     let mut style = t.style(Role::Primary);
@@ -277,7 +277,7 @@ pub fn primary_button(t: &Theme, label: &str, focused: bool, tick: usize) -> Vec
         .enumerate()
         .map(|(i, ch)| {
             let bg = match glint(tick, len, i) {
-                Glint::Off => LIGHT_BLUE,
+                Glint::Off => VIOLET,
                 Glint::Glow => GLOW,
                 Glint::Sheen => SHEEN,
             };
@@ -328,7 +328,7 @@ pub fn progress(t: &Theme, width: u16, pct: Option<f32>, tick: usize) -> Line<'s
     Line::from(cells.collect::<Vec<_>>())
 }
 
-/// Filled cells run from the accent blue to the glow, left to right.
+/// Filled cells run from the accent violet to the glow, left to right.
 fn filled_style(t: &Theme, k: f32, shine: f32) -> Style {
     match t.depth {
         ColorDepth::True => {
@@ -347,7 +347,7 @@ fn filled_style(t: &Theme, k: f32, shine: f32) -> Style {
                 lift(base.2, SHEEN.2),
             )))
         }
-        ColorDepth::Ansi16 => Style::new().fg(Color::LightBlue),
+        ColorDepth::Ansi16 => Style::new().fg(Color::LightMagenta),
         ColorDepth::None => Style::new(),
     }
 }
@@ -591,11 +591,11 @@ mod tests {
     }
 
     #[test]
-    fn the_filled_part_runs_from_the_accent_blue_to_the_glow() {
+    fn the_filled_part_runs_from_the_accent_violet_to_the_glow() {
         let t = theme(ColorDepth::True, Glyphs::Unicode);
         let l = progress(&t, 10, Some(1.0), 0);
-        assert_eq!(l.spans[0].style.fg, Some(Color::Rgb(0x08, 0x79, 0xf3)));
-        assert_eq!(l.spans[9].style.fg, Some(Color::Rgb(0xbc, 0xfa, 0xf1)));
+        assert_eq!(l.spans[0].style.fg, Some(Color::Rgb(0x6a, 0x3d, 0xf0)));
+        assert_eq!(l.spans[9].style.fg, Some(Color::Rgb(0xee, 0xe5, 0xff)));
         let none = progress(&theme(ColorDepth::None, Glyphs::Unicode), 4, Some(1.0), 0);
         assert!(none.spans.iter().all(|s| s.style.fg.is_none()));
     }
@@ -625,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn a_focused_panel_has_the_blue_border_and_an_unfocused_one_the_quiet_border() {
+    fn a_focused_panel_has_the_violet_border_and_an_unfocused_one_the_quiet_border() {
         let t = theme(ColorDepth::True, Glyphs::Unicode);
         let fg = |focused| {
             let mut term = Terminal::new(TestBackend::new(10, 3)).unwrap();
@@ -633,8 +633,8 @@ mod tests {
                 .unwrap();
             term.backend().buffer()[(0, 0)].fg
         };
-        assert_eq!(fg(true), Color::Rgb(0x53, 0x9f, 0xdf));
-        assert_eq!(fg(false), Color::Rgb(0x3a, 0x46, 0x50));
+        assert_eq!(fg(true), Color::Rgb(0xb0, 0x8c, 0xff));
+        assert_eq!(fg(false), Color::Rgb(0x3a, 0x35, 0x52));
     }
 
     #[test]

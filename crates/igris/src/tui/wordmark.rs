@@ -44,7 +44,7 @@ fn letter(theme: &Theme, t: f32, col: usize, tick: usize) -> Style {
                 mix(base.2, SHEEN.2, k),
             )))
         }
-        ColorDepth::Ansi16 => Style::new().fg(Color::Cyan),
+        ColorDepth::Ansi16 => Style::new().fg(Color::LightMagenta),
         ColorDepth::None => Style::new(),
     }
 }
@@ -183,19 +183,19 @@ mod tests {
     }
 
     #[test]
-    fn truecolor_has_a_red_plume_and_a_glow_to_blue_gradient() {
+    fn truecolor_has_a_red_plume_and_a_glow_to_violet_gradient() {
         let lines = wordmark(&theme(ColorDepth::True), 0);
         for c in cells(&lines[0]) {
             assert_eq!(fg_of(c), Some(Color::Rgb(0xff, 0x30, 0x38)), "plume");
         }
         assert_eq!(
             fg_of(cells(&lines[1])[0]),
-            Some(Color::Rgb(0xbc, 0xfa, 0xf1)),
+            Some(Color::Rgb(0xee, 0xe5, 0xff)),
             "first letter cell"
         );
         assert_eq!(
             fg_of(cells(&lines[2]).last().unwrap()),
-            Some(Color::Rgb(0x08, 0x79, 0xf3)),
+            Some(Color::Rgb(0x6a, 0x3d, 0xf0)),
             "last letter cell"
         );
         let bg = (0x0b_i32, 0x11_i32, 0x14_i32);
@@ -203,7 +203,7 @@ mod tests {
             let (r, g, b) = (c.0 as i32 - bg.0, c.1 as i32 - bg.1, c.2 as i32 - bg.2);
             r * r + g * g + b * b
         };
-        let floor = dist((0x08, 0x79, 0xf3));
+        let floor = dist((0x6a, 0x3d, 0xf0));
         for line in &lines[1..] {
             for c in cells(line) {
                 let Some(Color::Rgb(r, g, b)) = fg_of(c) else {

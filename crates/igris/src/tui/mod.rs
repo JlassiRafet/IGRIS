@@ -1001,7 +1001,7 @@ mod tests {
             "no pointer, no tint"
         );
         s.hover = Some((x, y));
-        assert_eq!(bg(&s, x, y), ratatui::style::Color::Rgb(0x16, 0x22, 0x2b));
+        assert_eq!(bg(&s, x, y), ratatui::style::Color::Rgb(0x1a, 0x15, 0x27));
         update(&mut s, Action::Help);
         s.hover = Some((0, 0)); // over the backdrop of the help overlay
         assert_eq!(
