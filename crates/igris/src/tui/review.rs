@@ -599,11 +599,11 @@ mod tests {
         let (x, y) = find(&text, "+ [agents]");
         assert_eq!(
             buf[(x, y)].fg,
-            ratatui::style::Color::Rgb(0xbc, 0xfa, 0xf1),
-            "an added line is glow"
+            ratatui::style::Color::Rgb(0x8e, 0xf0, 0xc4),
+            "an added line is the ready mint"
         );
         let (x, y) = find(&text, "+");
-        assert_eq!(buf[(x, y)].fg, ratatui::style::Color::Rgb(0xbc, 0xfa, 0xf1));
+        assert_eq!(buf[(x, y)].fg, ratatui::style::Color::Rgb(0x8e, 0xf0, 0xc4));
         // Without colour the plus and minus signs still tell them apart.
         let plain = Theme {
             depth: crate::tui::theme::ColorDepth::None,
@@ -617,14 +617,14 @@ mod tests {
     }
 
     #[test]
-    fn apply_is_the_blue_primary_button_only_when_there_is_something_to_apply() {
+    fn apply_is_the_violet_primary_button_only_when_there_is_something_to_apply() {
         let s = on_review(Some("[checks]\ncommand = \"t\"\n"));
         let (text, buf) = render_with(&s, &truecolor(), 100, 24);
         let (x, y) = find(&text, "Apply");
         assert_eq!(
             buf[(x, y)].bg,
-            ratatui::style::Color::Rgb(0x53, 0x9f, 0xdf),
-            "the primary button is the light blue"
+            ratatui::style::Color::Rgb(0xb0, 0x8c, 0xff),
+            "the primary button is the violet"
         );
 
         // After applying, the file matches: the button says so and is no longer primary.

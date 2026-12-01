@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = Path("/tmp/igris-demo")
 COLS, ROWS = 110, 32
-BG, FG = "#0b1114", "#d7dbe0"
+BG, FG = "#000000", "#e6e1f2"
 BASIC = ["#000000", "#cc3333", "#33aa55", "#ccaa33", "#4477dd", "#aa55cc", "#33aaaa", "#cccccc",
          "#666666", "#ff5555", "#55dd77", "#ffdd55", "#6699ff", "#cc77ee", "#55dddd", "#ffffff"]
 CHROME = ["--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--allow-file-access-from-files"]

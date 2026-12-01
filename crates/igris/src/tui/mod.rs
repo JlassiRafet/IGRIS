@@ -45,7 +45,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{self, Event, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use state::{Effect, Overlay, Screen, State, type_key, update};
 use std::error::Error;
@@ -66,6 +66,7 @@ pub struct Opts {
 pub fn draw(f: &mut Frame, s: &State, t: &Theme, hits: &mut HitMap) {
     hits.clear();
     let area = f.area();
+    f.render_widget(Block::new().style(t.backdrop()), area);
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         let msg = format!(
             "Make the window at least {MIN_WIDTH}x{MIN_HEIGHT} (now {}x{})",
@@ -272,6 +273,7 @@ fn draw_overlay(f: &mut Frame, area: Rect, o: &Overlay, s: &State, t: &Theme, hi
         );
     }
     f.render_widget(Clear, r);
+    f.render_widget(Block::new().style(t.backdrop()), r);
     let scroll = if matches!(o, Overlay::Help) {
         s.cursor as u16
     } else {
@@ -980,6 +982,38 @@ mod tests {
     }
 
     #[test]
+    fn truecolor_paints_black_and_lavender_text_under_everything_and_other_depths_keep_the_terminals()
+     {
+        let corner = |depth| {
+            let t = Theme {
+                depth,
+                glyphs: theme::Glyphs::Unicode,
+                motion: false,
+            };
+            let s = scanned((100, 30));
+            let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            let mut hits = HitMap::default();
+            term.draw(|f| draw(f, &s, &t, &mut hits)).unwrap();
+            let c = term.backend().buffer()[(99, 29)].clone();
+            (c.bg, c.fg)
+        };
+        assert_eq!(
+            corner(theme::ColorDepth::True),
+            (
+                ratatui::style::Color::Rgb(0, 0, 0),
+                ratatui::style::Color::Rgb(0xe6, 0xe1, 0xf2)
+            )
+        );
+        for d in [theme::ColorDepth::Ansi16, theme::ColorDepth::None] {
+            assert_eq!(
+                corner(d),
+                (ratatui::style::Color::Reset, ratatui::style::Color::Reset),
+                "{d:?}"
+            );
+        }
+    }
+
+    #[test]
     fn hover_tints_the_item_under_the_pointer_and_never_a_backdrop() {
         let t = Theme {
             depth: theme::ColorDepth::True,
@@ -997,16 +1031,16 @@ mod tests {
         let (x, y) = row_of(&text, "5  Review");
         assert_eq!(
             bg(&s, x, y),
-            ratatui::style::Color::Reset,
-            "no pointer, no tint"
+            ratatui::style::Color::Rgb(0, 0, 0),
+            "no pointer, no tint: the black backdrop"
         );
         s.hover = Some((x, y));
-        assert_eq!(bg(&s, x, y), ratatui::style::Color::Rgb(0x16, 0x22, 0x2b));
+        assert_eq!(bg(&s, x, y), ratatui::style::Color::Rgb(0x1a, 0x15, 0x27));
         update(&mut s, Action::Help);
         s.hover = Some((0, 0)); // over the backdrop of the help overlay
         assert_eq!(
             bg(&s, 0, 0),
-            ratatui::style::Color::Reset,
+            ratatui::style::Color::Rgb(0, 0, 0),
             "a backdrop never highlights"
         );
     }
