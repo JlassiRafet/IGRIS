@@ -16,7 +16,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -984,6 +984,7 @@ fn draw_edit(f: &mut Frame, s: &State, t: &Theme, hits: &mut HitMap) {
         }
     }
     f.render_widget(Clear, r);
+    f.render_widget(Block::new().style(t.backdrop()), r);
     f.render_widget(
         Paragraph::new(lines)
             .wrap(Wrap { trim: false })

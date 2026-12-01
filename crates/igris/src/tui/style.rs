@@ -11,8 +11,14 @@ use ratatui::style::{Color, Modifier, Style};
 pub const RED: (u8, u8, u8) = (0xff, 0x30, 0x38);
 pub const VIOLET: (u8, u8, u8) = (0xb0, 0x8c, 0xff);
 pub const ACCENT: (u8, u8, u8) = (0x6a, 0x3d, 0xf0);
-pub const GUIDE: (u8, u8, u8) = (0x8a, 0xa4, 0xff);
-pub const GUIDE_GLOW: (u8, u8, u8) = (0xcd, 0xd8, 0xff);
+pub const GUIDE: (u8, u8, u8) = (0x6f, 0xa8, 0xff);
+/// Ready, done, added: a soft mint, so success never looks like plain text.
+pub const OK: (u8, u8, u8) = (0x8e, 0xf0, 0xc4);
+/// The backdrop of the app in truecolor: pure black, whatever the terminal's own background is.
+pub const BG: (u8, u8, u8) = (0x00, 0x00, 0x00);
+/// Plain text on that backdrop: the lavender white of the armour.
+const TEXT: (u8, u8, u8) = (0xe6, 0xe1, 0xf2);
+pub const GUIDE_GLOW: (u8, u8, u8) = (0xbc, 0xd6, 0xff);
 pub const GLOW: (u8, u8, u8) = (0xee, 0xe5, 0xff);
 const DIM: (u8, u8, u8) = (0x8d, 0x88, 0xa8);
 const BORDER: (u8, u8, u8) = (0x3a, 0x35, 0x52);
@@ -53,6 +59,16 @@ pub fn rgb((r, g, b): (u8, u8, u8)) -> Color {
 }
 
 impl Theme {
+    /// Black behind everything and lavender-white text, in truecolor only: the colours of the theme are
+    /// tuned for black, so the app brings its own instead of trusting the terminal's. Other depths keep
+    /// the terminal's colours.
+    pub fn backdrop(&self) -> Style {
+        match self.depth {
+            ColorDepth::True => Style::new().fg(rgb(TEXT)).bg(rgb(BG)),
+            _ => Style::new(),
+        }
+    }
+
     pub fn style(&self, role: Role) -> Style {
         let fg = |c| Style::new().fg(rgb(c));
         let dim = Style::new().add_modifier(Modifier::DIM);
@@ -69,8 +85,8 @@ impl Theme {
             (ColorDepth::None, Role::Link | Role::Key | Role::Info | Role::BorderFocus) => {
                 Style::new()
             }
-            (ColorDepth::True, Role::Ok) => fg(GLOW),
-            (ColorDepth::Ansi16, Role::Ok) => Style::new().fg(Color::Cyan),
+            (ColorDepth::True, Role::Ok) => fg(OK),
+            (ColorDepth::Ansi16, Role::Ok) => Style::new().fg(Color::LightGreen),
             (ColorDepth::None, Role::Ok) => Style::new(),
             (ColorDepth::True, Role::Bad) => fg(RED),
             (ColorDepth::Ansi16, Role::Bad) => Style::new().fg(Color::Red),
@@ -136,7 +152,7 @@ mod tests {
     fn the_guidance_box_is_periwinkle_light_blue_in_16_colours_and_bold_without_colour() {
         assert_eq!(
             t(ColorDepth::True).style(Role::Guide).fg,
-            Some(Color::Rgb(0x8a, 0xa4, 0xff))
+            Some(Color::Rgb(0x6f, 0xa8, 0xff))
         );
         assert_eq!(
             t(ColorDepth::Ansi16).style(Role::Guide).fg,
@@ -145,6 +161,27 @@ mod tests {
         let none = t(ColorDepth::None).style(Role::Guide);
         assert_eq!(none.fg, None);
         assert!(none.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn ready_is_a_mint_that_differs_from_plain_text_and_from_the_armour_lavender() {
+        let ok = t(ColorDepth::True).style(Role::Ok).fg;
+        assert_eq!(ok, Some(Color::Rgb(0x8e, 0xf0, 0xc4)));
+        assert_ne!(ok, Some(rgb(GLOW)));
+        assert_eq!(
+            t(ColorDepth::Ansi16).style(Role::Ok).fg,
+            Some(Color::LightGreen)
+        );
+    }
+
+    #[test]
+    fn the_backdrop_is_black_with_lavender_white_text_in_truecolor_only() {
+        let b = t(ColorDepth::True).backdrop();
+        assert_eq!(b.bg, Some(Color::Rgb(0, 0, 0)));
+        assert_eq!(b.fg, Some(Color::Rgb(0xe6, 0xe1, 0xf2)));
+        for d in [ColorDepth::Ansi16, ColorDepth::None] {
+            assert_eq!(t(d).backdrop(), Style::new(), "{d:?}");
+        }
     }
 
     #[test]

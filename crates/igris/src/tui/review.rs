@@ -599,11 +599,11 @@ mod tests {
         let (x, y) = find(&text, "+ [agents]");
         assert_eq!(
             buf[(x, y)].fg,
-            ratatui::style::Color::Rgb(0xee, 0xe5, 0xff),
-            "an added line is glow"
+            ratatui::style::Color::Rgb(0x8e, 0xf0, 0xc4),
+            "an added line is the ready mint"
         );
         let (x, y) = find(&text, "+");
-        assert_eq!(buf[(x, y)].fg, ratatui::style::Color::Rgb(0xee, 0xe5, 0xff));
+        assert_eq!(buf[(x, y)].fg, ratatui::style::Color::Rgb(0x8e, 0xf0, 0xc4));
         // Without colour the plus and minus signs still tell them apart.
         let plain = Theme {
             depth: crate::tui::theme::ColorDepth::None,
