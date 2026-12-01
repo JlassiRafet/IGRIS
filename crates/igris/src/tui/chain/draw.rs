@@ -73,7 +73,9 @@ const BOX_FRAME: usize = 2;
 const BOX_SIDES: u16 = 4;
 /// The column where the status words start, in the history and in the option rows alike. It leaves
 /// room for the longest agent name ("GitHub Copilot CLI", 18 columns) in the history.
-const NOTE_COL: usize = 31;
+const NOTE_COL: usize = 32;
+/// The width of the label column in the history: the longest step name ("Test tools") and one space.
+const LABEL_W: usize = 11;
 /// Columns before an option's label: the tree line, the bar and the choice mark.
 fn option_prefix(m: &Marks) -> usize {
     let w = |s: &str| unicode_width::UnicodeWidthStr::width(s);
@@ -106,9 +108,9 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
         .map(|(label, answer, state)| {
             Line::from(vec![
                 Span::styled(format!("{} ", m.done), t.style(Role::Dim)),
-                Span::styled(format!("{label:<10}"), t.style(Role::Dim)),
+                Span::styled(format!("{label:<LABEL_W$}"), t.style(Role::Dim)),
                 Span::styled(
-                    format!("{answer:<w$} ", w = NOTE_COL - 2 - 10 - 1),
+                    format!("{answer:<w$} ", w = NOTE_COL - 2 - LABEL_W - 1),
                     t.style(Role::Text),
                 ),
                 Span::styled(ascii_safe(state, t), t.style(Role::Dim)),
@@ -166,7 +168,13 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
                     .into_iter()
                     .collect()
             } else {
-                option_rows(&options, ui.cursor, &m, t, ui.step != Step::Assistant)
+                option_rows(
+                    &options,
+                    ui.cursor,
+                    &m,
+                    t,
+                    !matches!(ui.step, Step::Assistant | Step::Decision),
+                )
             };
             let at = rows
                 .iter()
@@ -355,7 +363,11 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
             ": Herdr runs your agents side by side".to_string(),
         ),
         Step::Builder => ("Builder", ": which agent writes the code?".to_string()),
-        Step::Reviewer => ("Reviewer", ": who checks the builder's work?".to_string()),
+        Step::Reviewer => ("Reviewer", ": which agent reviews the code?".to_string()),
+        Step::Decision => (
+            "Decision",
+            ": what decides how risky a task is?".to_string(),
+        ),
         Step::Assistant => ("Assistant", ": how do you send tasks to IGRIS?".to_string()),
         Step::Install => ("Install", format!(": {who} is not installed")),
         Step::Connect => (
@@ -371,14 +383,20 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
             },
         ),
         Step::Pipeline if ui.typing.is_some() => (
-            "Pipeline",
+            "Checks",
             ": type the command that proves the work is done".to_string(),
         ),
-        Step::Pipeline => ("Pipeline", ": how does IGRIS check the work?".to_string()),
-        Step::Verify => ("Verify", ": check every tool you chose, live".to_string()),
-        Step::Link => ("Link", ": write these answers to igris.toml?".to_string()),
+        Step::Pipeline => (
+            "Checks",
+            ": which command proves the work is done?".to_string(),
+        ),
+        Step::Verify => (
+            "Test tools",
+            ": make sure every tool you chose works".to_string(),
+        ),
+        Step::Link => ("Save", ": write these answers to igris.toml?".to_string()),
         Step::Test => (
-            "Test",
+            "Try it",
             match &ui.test.sample {
                 _ if ui.test.sample_running => ": running the sample task".to_string(),
                 Some(Err(_)) if ui.test.waiting => {
@@ -1095,6 +1113,7 @@ mod tests {
         let mut u = at_builder(&s);
         u.builder = Some(kind.into());
         u.reviewer = Some(other.into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         u.settle(&s);
         (s, u)
@@ -1211,6 +1230,7 @@ mod tests {
         let mut u = at_builder(&s);
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         u.work
             .insert("claude".into(), Work::Installing { secs: 42 });
@@ -1419,6 +1439,7 @@ mod tests {
         u.risky = vec![".env*".into(), "**/auth/**".into()];
         u.enter(s);
         u.enter(s);
+        u.enter(s);
         assert_eq!(u.step, Step::Pipeline);
         u
     }
@@ -1429,11 +1450,11 @@ mod tests {
         let u = on_pipeline(&s, &[("cargo test", "found Cargo.toml")]);
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Pipeline: how does IGRIS check the work?",
+            "Checks: which command proves the work is done?",
             "cargo test",
             "found Cargo.toml",
             "Type my own command",
-            "These paths wait for a human before a merge:",
+            "These paths need your approval before a merge:",
             ".env*, **/auth/** · edit them in igris.toml",
             "Check with this command",
         ] {
@@ -1476,8 +1497,8 @@ mod tests {
         u.work.insert("claude".into(), Work::Passed { ms: 2100 });
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Verify: check every tool you chose, live",
-            "Check the tools now",
+            "Test tools: make sure every tool you chose works",
+            "Test the tools now",
             "Claude Code",
             "Builder · replied in 2.1 s",
             "Reviewer · not checked yet",
@@ -1516,8 +1537,8 @@ mod tests {
         assert_eq!(u.history(&s).len(), 6, "the six answered lines");
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Pipeline",
-            "Verify: check every tool you chose, live",
+            "Checks",
+            "Test tools: make sure every tool you chose works",
             "Check again",
             "Herdr",
             "Needs a step",
@@ -1543,7 +1564,7 @@ mod tests {
         for h in 14..=24 {
             let text = render(&u, &s, Glyphs::Unicode, 80, h).join("\n");
             assert!(
-                text.contains("These paths wait for a human")
+                text.contains("These paths need your approval")
                     && text.contains("Check with this command"),
                 "at height {h}:\n{text}"
             );
@@ -1587,7 +1608,7 @@ mod tests {
         for (glyphs, w) in [(Glyphs::Unicode, 120), (Glyphs::Ascii, 80)] {
             let text = render(&u, &s, glyphs, w, 30).join("\n");
             for want in [
-                "Link: write these answers to igris.toml?",
+                "Save: write these answers to igris.toml?",
                 "New file, 4 lines",
                 "+ key0 = \"value\"",
                 "Write igris.toml",
@@ -1596,6 +1617,22 @@ mod tests {
                 assert!(text.contains(want), "missing {want}:\n{text}");
             }
         }
+    }
+
+    #[test]
+    fn the_longest_step_name_still_has_a_space_before_its_answer_in_the_history() {
+        let s = ready_pair();
+        let u = on_link(&s, fresh_file(2), false);
+        let text = render(&u, &s, Glyphs::Unicode, 120, 30).join("\n");
+        let line = text
+            .lines()
+            .find(|l| l.contains("Test tools"))
+            .unwrap_or_else(|| panic!("no Test tools line:\n{text}"));
+        let after = line.split("Test tools").nth(1).unwrap();
+        assert!(
+            after.starts_with(' ') && after.trim_start().len() > 1,
+            "{line:?}"
+        );
     }
 
     #[test]
@@ -1641,7 +1678,7 @@ mod tests {
         let u = on_link(&s, fresh_file(40), false);
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Link: write these answers",
+            "Save: write these answers",
             "New file, 40 lines",
             "key0 =",
             "PgDn",
@@ -1775,6 +1812,7 @@ mod tests {
         u.assistant = Some(assistant.into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.check = Some("cargo test".into());
         u.verified = true;
         u.linked = true;
@@ -1830,7 +1868,7 @@ mod tests {
         };
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Test: run one small task",
+            "Try it: run one small task",
             "Run the sample task",
             "spends your agents' quota",
             "Skip it",
@@ -1866,7 +1904,7 @@ mod tests {
         assert!(text.contains("the sample task did not pass"), "{text}");
         assert!(!text.contains("Setup is done."), "{text}");
         assert!(
-            text.contains("did not pass") && text.contains("Test"),
+            text.contains("did not pass") && text.contains("Try it"),
             "{text}"
         );
     }

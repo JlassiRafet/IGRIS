@@ -249,8 +249,9 @@ fn a_helper_that_keeps_the_pipe_open_cannot_stretch_the_time_limit() {
     j.timeout = Duration::from_secs(1);
     let started = std::time::Instant::now();
     let r = j.judge("x");
+    // The limit is 1 s plus 5 s of grace, so 6 s is the deadline itself: stay under the helper's 8 s.
     assert!(
-        started.elapsed() < Duration::from_secs(6),
+        started.elapsed() < Duration::from_secs(7),
         "took {:?}",
         started.elapsed()
     );

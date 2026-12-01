@@ -191,10 +191,10 @@ tmux capture-pane -t "$CH" -p | grep -q "Decision" && chain_fail "the Decision l
 tmux send-keys -t "$CH" Enter; chain_wait "Builder: which agent" 5
 tmux capture-pane -t "$CH" -p | grep -q "Assistant  *Terminal only" || chain_fail "the answered Assistant is not in the history"
 echo "ok  chain: the Assistant question first, the hint under it, no Next banner, Workspace and the answered Assistant as history"
-tmux send-keys -t "$CH" Down Enter; chain_wait "Reviewer: who checks" 5
+tmux send-keys -t "$CH" Down Enter; chain_wait "Reviewer: which agent reviews" 5
 tmux capture-pane -t "$CH" -p | grep -q "Builder  " || chain_fail "the answered Builder is not in the history"
 tmux send-keys -t "$CH" Left; chain_wait "Builder: which agent" 5
-tmux send-keys -t "$CH" Enter; chain_wait "Reviewer: who checks" 5
+tmux send-keys -t "$CH" Enter; chain_wait "Reviewer: which agent reviews" 5
 tmux send-keys -t "$CH" Escape; chain_wait "Builder: which agent" 5
 tmux send-keys -t "$CH" Left; chain_wait "Assistant: how do you send tasks" 5
 tmux send-keys -t "$CH" Left; sleep 0.3
@@ -228,7 +228,7 @@ cp "$FAKES/a/herdr" "$FAKES/b/herdr"; cp "$FAKES/a/codex" "$FAKES/b/codex"
 chmod +x "$FAKES/a/herdr" "$FAKES/a/codex" "$FAKES/b/herdr" "$FAKES/b/codex"
 start_chain() { # directory with the fakes, then the rest of PATH (default: the system folders)
   tmux new-session -d -s "$CH" -x 120 -y 36 \
-    "env PATH=$1${2-:/usr/bin:/bin} HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
+    "env -u TYPESAFE_API_KEY PATH=$1${2-:/usr/bin:/bin} HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
 }
 start_chain "$FAKES/a"
 chain_wait "Assistant: how do you send tasks" 60
@@ -255,15 +255,17 @@ chmod +x "$FAKES/b/claude"
 start_chain "$FAKES/b"
 chain_wait "Assistant: how do you send tasks" 60
 tmux send-keys -t "$CH" Enter; chain_wait "Builder: which agent" 5
-tmux send-keys -t "$CH" Down Enter; chain_wait "Reviewer: who checks" 5
+tmux send-keys -t "$CH" Down Enter; chain_wait "Reviewer: which agent reviews" 5
 tmux send-keys -t "$CH" Enter; chain_wait "Connect: make Claude Code ready" 5
 tmux capture-pane -t "$CH" -p | grep -q "Log in" || chain_fail "the Connect question has no Log in"
 tmux send-keys -t "$CH" Down Down Down; chain_wait "Enter  Check Claude Code" 5
-tmux send-keys -t "$CH" Enter; chain_wait "Pipeline: how does IGRIS check the work" 20
+tmux send-keys -t "$CH" Enter; chain_wait "Decision: what decides how risky a task is" 20
 tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no latency line after the live check"
-tmux capture-pane -t "$CH" -p | grep -q "Decision" || chain_fail "no Decision line after the reviewer"
+tmux capture-pane -t "$CH" -p | grep -q "needs TYPESAFE_API_KEY" || chain_fail "Jev does not say it needs its key"
+tmux send-keys -t "$CH" Enter; chain_wait "Checks: which command proves the work is done" 5
+tmux capture-pane -t "$CH" -p | grep -q "Decision *Rules" || chain_fail "no Decision line after the question"
 tmux capture-pane -t "$CH" -p | grep -q "Terminal only" || chain_fail "the Assistant answer is not in the history"
-tmux capture-pane -t "$CH" -p | grep -q "These paths wait for a human" || chain_fail "the risk paths are not shown on the Pipeline question"
+tmux capture-pane -t "$CH" -p | grep -q "These paths need your approval" || chain_fail "the risky paths are not shown on the Checks question"
 echo "ok  chain: Connect offers the login and a live check, and a passed check reaches the Pipeline question"
 # The repository has no known test file, so the only row is "Type my own command". `q` and `r` are
 # letters in the field (the command below contains both), Enter stores it, and nothing is run.
@@ -271,14 +273,14 @@ tmux capture-pane -t "$CH" -p | grep -q "Type my own command" || chain_fail "no 
 tmux send-keys -t "$CH" Enter; chain_wait "type the command that proves the work is done" 5
 tmux send-keys -t "$CH" -l "make qr"; chain_wait "make qr" 5
 tmux capture-pane -t "$CH" -p | grep -q "EXIT=" && chain_fail "q quit the app while typing"
-tmux send-keys -t "$CH" Enter; chain_wait "Verify: check every tool you chose" 5
-tmux capture-pane -t "$CH" -p | grep -q "Pipeline  *make qr" || chain_fail "the typed command is not in the history"
+tmux send-keys -t "$CH" Enter; chain_wait "Test tools: make sure every tool you chose works" 5
+tmux capture-pane -t "$CH" -p | grep -q "Checks  *make qr" || chain_fail "the typed command is not in the history"
 echo "ok  chain: a typed command (with q and r in it) is stored and opens Verify; nothing is run"
 # Verify: Check all runs the fakes' live checks (they answer at once); Continue appears when they pass.
 tmux send-keys -t "$CH" Enter; chain_wait "Enter  Continue" 20
 tmux capture-pane -t "$CH" -p | grep -q "replied in" || chain_fail "no result on the Verify rows"
-tmux send-keys -t "$CH" Enter; chain_wait "Link: write these answers to igris.toml" 5
-tmux capture-pane -t "$CH" -p | grep -q "Verify  *3 tools" || chain_fail "Verify is not in the history"
+tmux send-keys -t "$CH" Enter; chain_wait "Save: write these answers to igris.toml" 5
+tmux capture-pane -t "$CH" -p | grep -q "Test tools  *3 tools" || chain_fail "Test tools is not in the history"
 echo "ok  chain: Verify checks every tool live and Continue appears when they pass"
 # Link: the diff shows the typed command, nothing is on disk before the yes, one Enter writes it.
 tmux capture-pane -t "$CH" -p | grep -q 'command = "make qr"' || chain_fail "the diff does not show the typed command"
@@ -286,8 +288,8 @@ tmux capture-pane -t "$CH" -p | grep -q 'command = "make qr"' || chain_fail "the
 tmux send-keys -t "$CH" Enter; chain_wait "Wrote " 5
 grep -q 'command = "make qr"' "$REPO/igris.toml" || chain_fail "igris.toml lacks the typed command"
 tmux capture-pane -t "$CH" -p | grep -q "Enter  Continue" || chain_fail "no Continue after the write"
-tmux send-keys -t "$CH" Enter; chain_wait "Test: run one small task" 20
-tmux capture-pane -t "$CH" -p | grep -q "Link  *igris.toml" || chain_fail "Link is not in the history"
+tmux send-keys -t "$CH" Enter; chain_wait "Try it: run one small task" 20
+tmux capture-pane -t "$CH" -p | grep -q "Save  *igris.toml" || chain_fail "Save is not in the history"
 echo "ok  chain: Link shows the diff and writes only after Enter"
 # Test: the doctor's checks start by themselves; the sample is a real model call, so it is skipped
 # here. A failing check is shown and never stops the question.
@@ -297,8 +299,8 @@ tmux send-keys -t "$CH" Down Enter; chain_wait "Setup is done" 5
 tmux capture-pane -t "$CH" -p | grep -q "igris run --task" || chain_fail "Done has no run command"
 tmux capture-pane -t "$CH" -p | grep -q "igris continue <id>" || chain_fail "Done has no continue command"
 tmux capture-pane -t "$CH" -p | grep -q "Chat later" || chain_fail "Done has no chat-later line for the terminal-only assistant"
-tmux send-keys -t "$CH" Left; chain_wait "Test: run one small task" 5
-tmux send-keys -t "$CH" Left; chain_wait "Link: write these answers to igris.toml" 5
+tmux send-keys -t "$CH" Left; chain_wait "Try it: run one small task" 5
+tmux send-keys -t "$CH" Left; chain_wait "Save: write these answers to igris.toml" 5
 echo "ok  chain: Test starts its checks, the sample is skippable, Done names the commands, Left walks back"
 tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true

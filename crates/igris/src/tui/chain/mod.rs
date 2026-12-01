@@ -64,7 +64,7 @@ pub fn run(s: &mut State, w: Want) -> Effect {
                 // The chain draws no toast: the guidance box under the question says it.
                 if let Some(c) = s.chain.as_mut() {
                     c.hint =
-                        Some("Nothing to check: every tool with a live check has passed.".into());
+                        Some("Nothing to test: every tool with a live check has passed.".into());
                 }
             }
             for id in due {
@@ -221,13 +221,14 @@ pub fn plan(s: &mut State) {
         return;
     };
     let (builder, reviewer, check) = (c.builder.clone(), c.reviewer.clone(), c.check.clone());
+    let d = c.decision.clone().unwrap_or_else(|| "rules".into());
     if c.link.is_none() {
         // A new visit: an earlier write or failure belongs to an earlier plan.
         s.review.outcome = None;
     }
     let mirrored = match (builder, reviewer, check, s.pipeline.form.as_mut()) {
         (Some(b), Some(r), Some(cmd), Some(f)) => f
-            .answer(&b, &r, &cmd)
+            .answer(&b, &r, &cmd, &d)
             .map_err(|e| format!("{e} Press the left arrow to go back and choose another.")),
         (_, _, _, None) => Err("The setup is not ready yet: wait for the scan to finish.".into()),
         _ => Err("An answer is missing: press the left arrow to go back and answer it.".into()),
@@ -498,6 +499,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         st.chain = Some(u);
         st.apply(Msg::Detected(Box::new(s)));
@@ -623,6 +625,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.step = Step::End;
         st.chain = Some(u);
         st.tools
@@ -673,8 +676,8 @@ mod tests {
         }
         assert_eq!(u.step, Step::Pipeline);
         assert_eq!(
-            keys, 3,
-            "B1: one Enter per question: assistant, builder, reviewer"
+            keys, 4,
+            "B1: one Enter per question: assistant, builder, reviewer, decision"
         );
     }
 
@@ -684,7 +687,7 @@ mod tests {
         let s = ready();
         let mut u = ChainUi::new();
         u.settle(&s);
-        for _ in 0..3 {
+        for _ in 0..4 {
             key(&mut u, Some(&s), k(KeyCode::Enter));
         }
         assert_eq!(u.step, Step::Pipeline);
@@ -767,6 +770,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.check = Some("cargo test".into());
         u.step = Step::Verify;
         st.chain = Some(u);
@@ -804,7 +808,7 @@ mod tests {
                 why: "found Cargo.toml".into()
             }]
         );
-        assert!(!u.risky.is_empty(), "the default risk paths are shown");
+        assert!(!u.risky.is_empty(), "the default risky paths are shown");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -815,6 +819,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.check = Some("cargo test".into());
         u.step = Step::Verify;
         st.chain = Some(u);
@@ -831,7 +836,7 @@ mod tests {
         let c = st.chain.as_ref().unwrap();
         let said = c.blocker(st.snapshot.as_ref().unwrap());
         assert!(
-            said.is_some_and(|t| t.contains("Nothing to check")),
+            said.is_some_and(|t| t.contains("Nothing to test")),
             "a key that changes nothing must say why, in the chain's own box (it draws no toast)"
         );
     }
@@ -859,6 +864,7 @@ mod tests {
         u.assistant = Some("cli".into());
         u.builder = Some("claude".into());
         u.reviewer = Some("codex".into());
+        u.decision = Some("rules".into());
         u.check = Some("make qr".into());
         u.verified = true;
         u.step = Step::Link;
@@ -903,7 +909,31 @@ mod tests {
             !st.dirty,
             "a plan is not an unsaved edit: q must still quit at once"
         );
+        let snap = st.snapshot.clone().expect("a scan");
+        st.apply(Msg::Detected(Box::new(snap)));
+        assert!(!st.dirty, "a scan between the plan and q is no edit either");
         assert_eq!(update(&mut st, Action::Quit), Eff::Quit);
+    }
+
+    #[test]
+    fn the_chosen_decision_model_is_in_the_diff_and_one_that_cannot_run_is_a_problem() {
+        let (mut st, _, _) = link_app(None);
+        st.chain.as_mut().unwrap().decision = Some("laya".into());
+        plan(&mut st);
+        let a = adds(&st).join("\n");
+        assert!(a.contains("backend = \"laya\""), "{a}");
+
+        // Jev has no key on this machine: nothing is written for it, and the reason is in words.
+        let (mut st, _, _) = link_app(None);
+        st.chain.as_mut().unwrap().decision = Some("jev".into());
+        plan(&mut st);
+        let v = link(&st);
+        assert!(v.diff.is_empty(), "{:?}", v.diff);
+        assert!(
+            v.problems.iter().any(|p| p.contains("jev")),
+            "{:?}",
+            v.problems
+        );
     }
 
     #[test]
@@ -1402,6 +1432,40 @@ mod tests {
         assert!(said.contains("Chat later"), "the cli assistant: {said}");
     }
 
+    #[test]
+    fn done_gives_a_chat_assistant_its_two_lines_and_says_what_was_measured() {
+        for (assistant, slot, measured) in [
+            ("hermes", "SOUL.md", "not measured"),
+            ("openclaw", "AGENTS.md", "not measured"),
+        ] {
+            let mut st = at_test();
+            run(&mut st, Want::Sample);
+            st.apply(WorkerMsg::Sampled(Ok("done".into())));
+            sync(&mut st);
+            enter(&mut st);
+            st.chain.as_mut().unwrap().assistant = Some(assistant.into());
+            let said = st.chain.as_ref().unwrap().done_lines().join("\n");
+            for want in [
+                slot,
+                "igris run --repo <path> --task",
+                "Never edit the files yourself",
+                "4 of 5",
+                "0 of 5",
+                measured,
+            ] {
+                assert!(said.contains(want), "{assistant}: {want} in {said}");
+            }
+        }
+        // No chat assistant: nothing to instruct.
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok("done".into())));
+        sync(&mut st);
+        enter(&mut st);
+        let said = st.chain.as_ref().unwrap().done_lines().join("\n");
+        assert!(!said.contains("Never edit the files yourself"), "{said}");
+    }
+
     fn blocked(st: &mut State) {
         run(st, Want::Sample);
         st.apply(WorkerMsg::SampleBlocked(
@@ -1460,7 +1524,7 @@ mod tests {
         assert_eq!((c.step, c.tried), (Step::End, model::Tried::Failed));
         let h = c.history(st.snapshot.as_ref().unwrap());
         assert!(
-            h.iter().any(|l| l.0 == "Test" && l.2 == "did not pass"),
+            h.iter().any(|l| l.0 == "Try it" && l.2 == "did not pass"),
             "{h:?}"
         );
     }

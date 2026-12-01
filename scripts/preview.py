@@ -287,18 +287,20 @@ def chain_screens(binary, out, scrub, chrome):
             shots[f"chain-assistant{name}"] = t.text(True)
             t.keys("Enter"); t.wait("Builder: which agent"); time.sleep(0.8)
             shots[f"chain-builder{name}"] = t.text(True)
-            t.keys("Enter"); t.wait("Reviewer: who checks"); time.sleep(0.8)
+            t.keys("Enter"); t.wait("Reviewer: which agent reviews"); time.sleep(0.8)
             shots[f"chain-reviewer{name}"] = t.text(True)
             if name == "-logged-in":
-                t.keys("Enter"); t.wait("Pipeline: how does IGRIS check the work"); time.sleep(0.8)
+                t.keys("Enter"); t.wait("Decision: what decides how risky a task is"); time.sleep(0.8)
+                shots["chain-decision"] = t.text(True)
+                t.keys("Enter"); t.wait("Checks: which command proves the work is done"); time.sleep(0.8)
                 shots["chain-pipeline"] = t.text(True)
                 t.keys("Down", "Enter"); t.wait("type the command that proves"); t.keys("make check", literal=True); time.sleep(0.8)
                 shots["chain-pipeline-typing"] = t.text(True)
-                t.keys("Escape", pause=0.6); t.keys("Up"); t.keys("Enter"); t.wait("Verify: check every tool you chose"); time.sleep(0.8)
+                t.keys("Escape", pause=0.6); t.keys("Up"); t.keys("Enter"); t.wait("Test tools: make sure every tool you chose works"); time.sleep(0.8)
                 shots["chain-verify"] = t.text(True)
                 t.keys("Enter"); t.wait("Enter  Continue", 30); time.sleep(0.8)
                 shots["chain-verify-done"] = t.text(True)
-                t.keys("Enter"); t.wait("Link: write these answers to igris.toml"); time.sleep(0.8)
+                t.keys("Enter"); t.wait("Save: write these answers to igris.toml"); time.sleep(0.8)
                 shots["chain-link"] = t.text(True)
                 t.keys("PageDown"); time.sleep(0.8)
                 shots["chain-link-scrolled"] = t.text(True)
@@ -352,7 +354,7 @@ def chain_install_screens(binary, out, scrub, chrome):
             t.kill(); shutil.rmtree(home, ignore_errors=True)
     run("a", [("Assistant: how do you send tasks", None, None), ("Builder: which agent", ("Enter",), None), ("Install: Claude Code is not installed", ("Down", "Enter"), "chain-install-guidance")])
     run("c", [("Workspace: Herdr runs", None, "chain-install-herdr"), ("Installing Herdr", ("Enter",), "chain-installing")])
-    run("b", [("Assistant: how do you send tasks", None, None), ("Builder: which agent", ("Enter",), None), ("Reviewer: who checks", ("Down", "Enter"), None),
+    run("b", [("Assistant: how do you send tasks", None, None), ("Builder: which agent", ("Enter",), None), ("Reviewer: which agent reviews", ("Down", "Enter"), None),
               ("Connect: make Claude Code ready", ("Enter",), "chain-connect-logged-out"),
               ("the check of Claude Code failed", ("Down", "Down", "Down", "Enter"), "chain-connect-failed")])
     shutil.rmtree(private, ignore_errors=True)

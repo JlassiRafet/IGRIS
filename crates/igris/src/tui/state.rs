@@ -179,6 +179,24 @@ impl State {
             self.applied = self.pipeline.load(&self.repo, &snap);
             super::pipeline_screen::refresh(self);
         }
+        // The saved copy is rebuilt too, so a scan alone never makes the form look edited.
+        let could_run = |s: &State| {
+            s.pipeline
+                .form
+                .as_ref()
+                .map(|f| f.backend_problem().is_none())
+        };
+        let before = could_run(self);
+        for f in [self.pipeline.form.as_mut(), self.pipeline.saved.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            f.rescan(&snap);
+        }
+        // The chosen backend started or stopped running: Review plans again, so Apply never holds a stale plan.
+        if before.is_some() && before != could_run(self) {
+            super::review::refresh(self);
+        }
         let prev = self.snapshot.replace(*snap);
         super::install::after_scan(self);
         // After the install bookkeeping, so the chain sees an install that this scan settled.

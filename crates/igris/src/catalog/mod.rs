@@ -408,12 +408,12 @@ mod tests {
     }
 
     #[test]
-    fn rules_is_selectable_and_jev_laya_are_not() {
+    fn rules_jev_and_laya_are_all_selectable() {
         let d = tools_in(Group::Decision);
         let sel = |id: &str| d.iter().find(|t| t.id == id).map(|t| t.selectable);
         assert_eq!(sel("rules"), Some(true));
-        assert_eq!(sel("jev"), Some(false));
-        assert_eq!(sel("laya"), Some(false));
+        assert_eq!(sel("jev"), Some(true));
+        assert_eq!(sel("laya"), Some(true));
     }
 
     #[test]

@@ -80,11 +80,18 @@ fn kinds(current: &str, snap: &Snapshot) -> Select {
     Select::new(items, index)
 }
 
-fn backend(current: &str) -> Select {
+/// Rules always; Laya when it is installed; Jev when its key is set. A backend that cannot run
+/// is listed with its reason and cannot be chosen.
+fn backend(current: &str, snap: &Snapshot) -> Select {
+    let (laya, key) = (snap.decision.laya.found, snap.decision.jev.key);
     let mut items = vec![
         item("rules", None, true),
-        item("jev", Some("Soon"), false),
-        item("laya", Some("Soon"), false),
+        item(
+            "laya",
+            Some(if laya { "local" } else { "not installed" }),
+            laya,
+        ),
+        item("jev", Some(if key { "hosted" } else { "no key" }), key),
     ];
     if !items.iter().any(|i| i.label == current) {
         items.push(item(current, Some("unknown"), false));
@@ -201,7 +208,7 @@ impl PipelineForm {
             max_review_rounds: NumberInput::whole(c.policy.max_review_rounds.into()),
             max_fix_rounds: NumberInput::whole(c.policy.max_fix_rounds.into()),
             build_timeout: NumberInput::whole(c.policy.build_timeout_s),
-            backend: backend(&c.decision.backend),
+            backend: backend(&c.decision.backend, snap),
             // Through text, so an f32 0.85 shows as 0.85 and not 0.8500000238418579.
             threshold: NumberInput::decimal(
                 c.decision.threshold.to_string().parse().unwrap_or(0.85),
@@ -211,9 +218,15 @@ impl PipelineForm {
         }
     }
 
-    /// Set the agents and the check command from the chain's answers, leaving every other field
+    /// Set the agents, the check command and the decision model from the chain's answers, leaving every other field
     /// as it was. An answer that is not in a list is refused and nothing at all is changed.
-    pub fn answer(&mut self, builder: &str, reviewer: &str, command: &str) -> Result<(), String> {
+    pub fn answer(
+        &mut self,
+        builder: &str,
+        reviewer: &str,
+        command: &str,
+        decision: &str,
+    ) -> Result<(), String> {
         let at = |s: &Select, what: &str, label: &str| {
             s.items
                 .iter()
@@ -226,10 +239,33 @@ impl PipelineForm {
             at(&self.builder, "builder", builder)?,
             at(&self.reviewer, "reviewer", reviewer)?,
         );
+        let d = self
+            .backend
+            .items
+            .iter()
+            .position(|i| i.label == decision && i.enabled)
+            .ok_or_else(|| format!("{decision} cannot be used as the decision model here."))?;
         self.builder.index = b;
         self.reviewer.index = r;
+        self.backend.index = d;
         self.command = Input::new(command);
         Ok(())
+    }
+
+    /// A new scan: the backends that can run now are listed again. The choice stays where it is, even
+    /// when it can no longer run, so that Save says why instead of quietly writing another one.
+    pub fn rescan(&mut self, snap: &Snapshot) {
+        self.backend = backend(&Self::label(&self.backend), snap);
+    }
+
+    /// Why the chosen decision model cannot run on this machine, if it cannot.
+    pub fn backend_problem(&self) -> Option<String> {
+        let i = self.backend.current().filter(|i| !i.enabled)?;
+        Some(format!(
+            "The decision model {} cannot run here ({}). Pick rules, or fix it and press r to re-scan.",
+            i.label,
+            i.note.as_deref().unwrap_or("unavailable")
+        ))
     }
 
     fn label(s: &Select) -> String {
@@ -337,6 +373,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_rescan_rebuilds_the_backend_list_and_keeps_the_choice() {
+        let mut none = snap_with(&[]);
+        none.decision.laya.found = false;
+        none.decision.jev.key = true;
+        let mut c = valid();
+        c.decision.backend = "jev".into();
+        let mut f = PipelineForm::from_config(&c, &none);
+        assert!(!f.backend.clone().choose(1), "laya is missing at first");
+
+        let mut now = none.clone();
+        now.decision.laya.found = true;
+        now.decision.jev.key = false;
+        f.rescan(&now);
+        assert_eq!(f.backend.current().unwrap().label, "jev", "choice is kept");
+        assert!(!f.backend.current().unwrap().enabled, "but it cannot run");
+        assert!(
+            f.backend.choose(1),
+            "laya found by the rescan can be chosen"
+        );
+        assert_eq!(f.backend_problem(), None);
+        f.backend.choose(0);
+        f.backend.index = 2;
+        let why = f.backend_problem().expect("jev has no key now");
+        assert!(why.contains("jev") && why.contains("no key"), "{why}");
     }
 
     #[test]
@@ -497,29 +560,61 @@ mod tests {
         );
     }
 
-    #[test]
-    fn jev_and_laya_are_shown_as_soon_and_cannot_be_chosen() {
-        let mut f = PipelineForm::from_config(&valid(), &real());
-        let note: Vec<_> = f
-            .backend
+    fn ready(laya: bool, key: bool) -> Snapshot {
+        let mut s = real();
+        s.decision.laya.found = laya;
+        s.decision.jev.key = key;
+        s
+    }
+
+    fn backends(f: &PipelineForm) -> Vec<(&str, bool, Option<&str>)> {
+        f.backend
             .items
             .iter()
             .map(|i| (i.label.as_str(), i.enabled, i.note.as_deref()))
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn laya_and_jev_are_offered_only_when_they_can_run() {
+        let f = PipelineForm::from_config(&valid(), &ready(false, false));
         assert_eq!(
-            note,
+            backends(&f),
             [
                 ("rules", true, None),
-                ("jev", false, Some("Soon")),
-                ("laya", false, Some("Soon"))
+                ("laya", false, Some("not installed")),
+                ("jev", false, Some("no key"))
             ]
         );
+        let mut f = PipelineForm::from_config(&valid(), &ready(true, true));
+        assert_eq!(
+            backends(&f),
+            [
+                ("rules", true, None),
+                ("laya", true, Some("local")),
+                ("jev", true, Some("hosted"))
+            ]
+        );
+        assert!(f.backend.choose(1) && f.backend.choose(2));
+        let mut f = PipelineForm::from_config(&valid(), &ready(false, false));
         assert!(!f.backend.choose(1) && !f.backend.choose(2));
         assert!(f.to_config().is_ok());
     }
 
     #[test]
-    fn a_loaded_jev_config_is_kept_though_the_picker_does_not_offer_it_yet() {
+    fn the_decision_answer_sets_the_backend_and_an_unready_one_is_refused() {
+        let snap = ready(true, false);
+        let mut f = PipelineForm::from_config(&valid(), &snap);
+        f.answer("claude", "codex", "make qr", "laya").unwrap();
+        assert_eq!(f.to_config().unwrap().decision.backend, "laya");
+        let before = f.clone();
+        let err = f.answer("claude", "codex", "make qr", "jev").unwrap_err();
+        assert!(err.contains("jev"), "{err}");
+        assert_eq!(f, before, "a refused answer changes nothing");
+    }
+
+    #[test]
+    fn a_loaded_jev_config_is_kept_even_when_it_cannot_run_here() {
         let mut c = valid();
         c.decision.backend = "jev".into();
         let kept = PipelineForm::from_config(&c, &real()).to_config().unwrap();
@@ -593,7 +688,7 @@ mod tests {
         c.policy.risky_paths = vec!["secrets/**".into()];
         c.agents.builder_args = vec!["--x".into()];
         let mut f = PipelineForm::from_config(&c, &snap);
-        f.answer("claude", "codex", "make qr").unwrap();
+        f.answer("claude", "codex", "make qr", "rules").unwrap();
         let out = f.to_config().unwrap();
         assert_eq!(
             (
@@ -612,7 +707,9 @@ mod tests {
         let snap = snap_with(&[("claude", Login::LoggedIn)]);
         let mut f = PipelineForm::from_config(&Config::default(), &snap);
         let before = f.clone();
-        let err = f.answer("claude", "nope-agent", "make qr").unwrap_err();
+        let err = f
+            .answer("claude", "nope-agent", "make qr", "rules")
+            .unwrap_err();
         assert!(err.contains("nope-agent"), "{err}");
         assert_eq!(
             f, before,

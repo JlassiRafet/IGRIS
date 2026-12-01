@@ -64,6 +64,7 @@ pub fn refresh(s: &mut State) {
     } else if let Some(form) = &s.pipeline.form {
         match form.to_config() {
             Err(errs) => r.problems.extend(errs.into_iter().map(|e| e.message)),
+            Ok(_) if form.backend_problem().is_some() => r.problems.extend(form.backend_problem()),
             Ok(cfg) => match target_path(s, r.target.unwrap_or_else(|| chosen(s))) {
                 Err(e) => r.problems.push(e),
                 Ok(path) => match plan_change(&path, cfg.to_toml()) {
@@ -401,6 +402,46 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         (text, hits)
+    }
+
+    #[test]
+    fn a_chosen_backend_that_cannot_run_blocks_save_and_names_why() {
+        let s = on_review(Some(
+            "[checks]\ncommand = \"cargo test\"\n[decision]\nbackend = \"jev\"\n",
+        ));
+        assert!(s.review.change.is_none(), "nothing to write");
+        assert!(
+            s.review
+                .problems
+                .iter()
+                .any(|p| p.contains("jev") && p.contains("no key")),
+            "{:?}",
+            s.review.problems
+        );
+    }
+
+    #[test]
+    fn a_rescan_that_changes_the_backend_re_plans_review_both_ways() {
+        let mut s = on_review(Some(
+            "[checks]\ncommand = \"cargo test\"\n[decision]\nbackend = \"jev\"\n",
+        ));
+        let mut snap = real();
+        snap.decision.jev.key = true;
+        s.apply(Msg::Detected(Box::new(snap.clone())));
+        crate::tui::review::refresh(&mut s);
+        assert!(s.review.change.is_some(), "a keyed Jev has a plan to apply");
+        snap.decision.jev.key = false;
+        s.apply(Msg::Detected(Box::new(snap)));
+        assert!(s.review.change.is_none(), "the plan went with the key");
+        assert!(s.review.problems.iter().any(|p| p.contains("no key")));
+        snap = real();
+        snap.decision.jev.key = true;
+        s.apply(Msg::Detected(Box::new(snap)));
+        assert!(
+            s.review.change.is_some(),
+            "the key is back: the plan is back"
+        );
+        assert!(s.review.problems.is_empty(), "{:?}", s.review.problems);
     }
 
     #[test]
