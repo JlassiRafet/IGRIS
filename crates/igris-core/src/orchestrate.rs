@@ -120,6 +120,10 @@ pub struct Report {
     /// the reviewer, so what is checked is what was reviewed.
     #[serde(default)]
     pub reviewed_sha: Option<String>,
+    /// The commit the reviewer was asked to read, noted when the review prompt is first sent. An
+    /// approval counts only while the branch is still there; a resumed review keeps this value.
+    #[serde(default)]
+    pub review_head: Option<String>,
     /// The commit the task ended on when it was done: `igris merge` lands this one or nothing.
     #[serde(default)]
     pub head_sha: Option<String>,
@@ -448,6 +452,7 @@ impl Orchestrator<'_> {
             reviewed_by: None,
             judged,
             reviewed_sha: None,
+            review_head: None,
             head_sha: None,
         };
         if needs_approval == "yes" && !approved {
@@ -588,7 +593,19 @@ impl Orchestrator<'_> {
                 Stage::Build => self.build(r)?,
                 Stage::Review => self.review(r)?,
                 Stage::Checks => self.checks(r)?,
-                Stage::Report => return self.finish(r),
+                Stage::Report => {
+                    // Done means the reviewed commit is the one that was checked, and it is the
+                    // tip. A commit that landed since (a check fix, a resumed run) goes to the
+                    // reviewer first.
+                    if r.reviewed_sha.as_deref() != Some(git_head(&r.worktree)?.as_str()) {
+                        r.verdict = None;
+                        r.stage = Stage::Review;
+                        self.save(r)?;
+                        true
+                    } else {
+                        return self.finish(r);
+                    }
+                }
             };
             if !advanced {
                 return Ok(());
@@ -862,6 +879,7 @@ impl Orchestrator<'_> {
                 _ => {
                     let t = format!("VERDICT-{}", hex4());
                     r.review_tag = Some(t.clone());
+                    r.review_head = Some(git_head(&r.worktree)?);
                     t
                 }
             };
@@ -891,7 +909,22 @@ impl Orchestrator<'_> {
             r.reviewed_by.get_or_insert_with(|| self.reviewed_by());
             r.findings = findings;
             if verdict == Verdict::Approve {
-                r.reviewed_sha = Some(git_head(&r.worktree)?);
+                let head = git_head(&r.worktree)?;
+                if r.review_head.as_deref() != Some(head.as_str()) {
+                    // The branch moved while the reviewer was reading: the approval is for a
+                    // commit that is no longer the tip. Read it again.
+                    r.verdict = None;
+                    if r.rounds.review >= self.cfg.policy.max_review_rounds {
+                        return self.fail(
+                            r,
+                            "the branch kept moving while the reviewer read it".into(),
+                        );
+                    }
+                    r.rounds.review += 1;
+                    self.save(r)?;
+                    continue;
+                }
+                r.reviewed_sha = Some(head);
                 r.stage = Stage::Checks;
                 self.save(r)?;
                 return Ok(true);
@@ -944,13 +977,15 @@ impl Orchestrator<'_> {
             self.save(r)?;
             match code {
                 Some(0) => {
-                    // The check passed on a commit the reviewer has not seen (a check fix): back to
-                    // the reviewer, then the check runs again on what was approved.
-                    if r.reviewed_sha.as_deref() != Some(git_head(&r.worktree)?.as_str()) {
-                        r.verdict = None;
-                        r.stage = Stage::Review;
-                        self.save(r)?;
-                        return Ok(true);
+                    // A check that rewrites tracked files passed on code the branch does not hold.
+                    let changed: Vec<String> = dirty_files(&r.worktree)?
+                        .into_iter()
+                        .filter(|e| !e.starts_with("??"))
+                        .collect();
+                    if !changed.is_empty() {
+                        let why =
+                            format!("the check changed tracked files: {}", leftovers(&changed));
+                        return self.fail(r, why);
                     }
                     r.stage = Stage::Report;
                     self.save(r)?;

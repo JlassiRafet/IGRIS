@@ -53,7 +53,7 @@ pub fn run(home: &Path, id: &str, config: Option<&Path>) -> Result<Value, Box<dy
     if git::is_dirty(&r.repo)? {
         return Err("the repo has uncommitted changes: commit or stash them before merging".into());
     }
-    git::run(&r.repo, &["merge", "--ff-only", &r.branch]).map_err(|e| {
+    git::run(&r.repo, &["merge", "--ff-only", &tip]).map_err(|e| {
         format!("cannot fast-forward {} onto {}: {e}. The base moved: rebase the task branch in its worktree, then merge again", r.branch, r.base)
     })?;
     let commit = git::run(&r.repo, &["rev-parse", "--short", "HEAD"])?
