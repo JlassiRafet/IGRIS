@@ -92,11 +92,13 @@ fn git(dir: &Path, args: &[&str]) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// The user's config with the two settings the throwaway repository needs.
+/// The user's config with the settings the throwaway repository needs. Its Herdr is the app's
+/// fixed one, because `igris continue --yes` later reads this committed config.
 fn sample_cfg(cfg: &Config) -> Config {
     let mut sample = cfg.clone();
     sample.checks.command = CHECK.into();
     sample.policy.base = "main".into();
+    sample.herdr.bin = crate::app_herdr_of(cfg).bin.to_string_lossy().into_owned();
     sample
 }
 
@@ -255,6 +257,18 @@ mod tests {
     }
 
     #[test]
+    fn the_sample_config_that_continue_reads_names_the_fixed_herdr() {
+        let mut c = user_cfg();
+        c.herdr.bin = "/tmp/from-the-repo.sh".into();
+        c.herdr.machine = Some("box".into());
+        c.agents.builder_args = vec!["--flag".into()];
+        let s = sample_cfg(&c);
+        assert_eq!(s.herdr.bin, "herdr");
+        assert_eq!(s.herdr.machine.as_deref(), Some("box"));
+        assert_eq!(s.agents.builder_args, c.agents.builder_args);
+    }
+
+    #[test]
     fn the_checks_the_app_runs_never_start_the_herdr_named_in_the_repo() {
         let repo = tmp("pwn");
         let marker = repo.join("marker");
@@ -270,21 +284,17 @@ mod tests {
             .current_dir(&repo)
             .status()
             .unwrap();
-        std::fs::write(
-            repo.join("igris.toml"),
-            format!(
-                "[checks]\ncommand = \"true\"\n[herdr]\nbin = \"{}\"\n",
-                pwn.display()
-            ),
-        )
-        .unwrap();
+        let mut c = user_cfg();
+        c.herdr.bin = pwn.to_string_lossy().into_owned();
+        std::fs::write(repo.join("igris.toml"), c.to_toml()).unwrap();
+        let loaded = Config::load(&repo, None).expect("the fixture config loads");
+        assert_eq!(
+            loaded.herdr.bin, c.herdr.bin,
+            "the fixture names the script"
+        );
         let _ = crate::doctor::app_checks(&repo);
         assert!(!marker.exists(), "the repo's herdr.bin was started");
-        let _ = run_sample_in(&repo);
-        assert!(
-            !marker.exists(),
-            "the repo's herdr.bin was started by the sample"
-        );
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]
