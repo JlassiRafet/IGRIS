@@ -143,7 +143,7 @@ Clone the repo, then run the same four checks CI runs: `cargo fmt --check`, `car
 
 ## Privacy
 
-IGRIS has no telemetry, no analytics and no network library in the build. It never stores a login or a key. It only runs fixed commands: a tool's own login, and the documented Herdr installer after you say yes. Your code and your tasks stay on your machine, apart from what your own agents send to their own providers, and one exception you choose: with Jev as the decision backend, IGRIS itself sends the task text (not your code) to `api.typesafe.ai`, and the setup screen says so.
+IGRIS has no telemetry, no analytics and no network library in the build. It never stores a login or a key. It only runs fixed commands: a tool's own login, and the documented Herdr installer after you say yes. Your code and your tasks stay on your machine, apart from what your own agents send to their own providers, and one exception you choose: with Jev as the decision backend, IGRIS itself sends the task text to `api.typesafe.ai` (any code you paste into the task goes with it), and the setup screen says so.
 
 ## License
 
