@@ -14,10 +14,10 @@ if (at !== null || rec) document.documentElement.classList.add('still');
 
 const mix = (a, b, k) => Math.round(a + (b - a) * k);
 const rgb = c => `rgb(${c})`;
-// The wordmark keeps the app's gradient (GLOW to ACC, sheen on top); the rest of the page wears the character's colours.
-const GLOW = [0xbc, 0xfa, 0xf1], ACC = [0x08, 0x79, 0xf3], SHEEN = [0xf2, 0xff, 0xfd];
-const LAV2 = [0xc4, 0xb5, 0xfd], LAV = [0xe9, 0xe2, 0xff], WHITE = [0xff, 0xff, 0xff];
-const HEX = { done: '#e9e2ff', work: '#a78bfa', red: '#ff3038', idle: '#3a3550' };
+// The colours of the terminal app (tui/style.rs), taken from the character art: lavender armour (GLOW), the violet glow of
+// the eyes (VIOLET, ACC), the crimson cape (red). The wordmark runs GLOW to ACC with the sheen on top.
+const GLOW = [0xee, 0xe5, 0xff], ACC = [0x6a, 0x3d, 0xf0], SHEEN = [0xfa, 0xf7, 0xff], VIOLET = [0xb0, 0x8c, 0xff];
+const HEX = { done: '#eee5ff', work: '#b08cff', red: '#ff3038', idle: '#3a3550' };
 
 // Wordmark: decoded from the same half-block rows the terminal app uses (wordmark.rs).
 const ROWS = ['▀█▀ █▀▀ █▀█ ▀█▀ █▀▀', '▄█▄ █▄█ █▀▄ ▄█▄ ▄▄█'];
@@ -56,7 +56,7 @@ function paintChip(t) {
   const at = ((t / 100) % (chipText.length + 4 + 14)) - 2;
   chipLetters.forEach((e, i) => {
     const k = reduce ? 0 : Math.max(0, 1 - Math.abs(i - at) / 2.2);
-    e.style.background = rgb(k < 0.5 ? LAV2.map((b, j) => mix(b, LAV[j], k * 2)) : LAV.map((g, j) => mix(g, WHITE[j], (k - 0.5) * 2)));
+    e.style.background = rgb(k < 0.5 ? VIOLET.map((b, j) => mix(b, GLOW[j], k * 2)) : GLOW.map((g, j) => mix(g, SHEEN[j], (k - 0.5) * 2)));
   });
 }
 
@@ -96,7 +96,7 @@ const ST = { idle: [HEX.idle, 'idle'], working: [HEX.work, 'Running'], done: [HE
 const NS = 'http://www.w3.org/2000/svg';
 
 // A short tail of pixels runs along a wire: the task moving from one part to the next.
-const TAIL = [[5, '#ffffff', 1], [4, '#e9e2ff', 0.8], [3, '#a78bfa', 0.6], [2, '#8b5cf6', 0.4]];
+const TAIL = [[5, '#faf7ff', 1], [4, '#eee5ff', 0.8], [3, '#b08cff', 0.6], [2, '#6a3df0', 0.4]];
 function fly(id) {
   const p = $(id), L = p.getTotalLength(), dur = Math.max(450, L * 4.2) * pace, g = $('dots');
   const cs = TAIL.map(([s, col, o]) => {

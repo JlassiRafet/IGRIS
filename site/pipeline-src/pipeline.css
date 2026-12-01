@@ -2,7 +2,7 @@
    done, red only when something needs you or failed. Tools keep only their logo tint, in the icon. */
 :root{color-scheme:dark;
 --bg:#000;--line:#1c1829;--line2:#2c2740;--txt:#f1eeff;--dim:#8d88a8;
---violet:#a78bfa;--eye:#8b5cf6;--lav:#e9e2ff;--lav2:#c4b5fd;--red:#ff3038;--idle:#3a3550;--ink:#08040f;
+--violet:#b08cff;--eye:#6a3df0;--lav:#eee5ff;--lav2:#b08cff;--red:#ff3038;--idle:#3a3550;--ink:#08040f;
 --mono:ui-monospace,'JetBrains Mono','SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace}
 *{box-sizing:border-box;min-width:0}
 html{background:var(--bg)}
