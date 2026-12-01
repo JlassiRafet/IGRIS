@@ -41,6 +41,9 @@ struct Cli {
     /// Do not capture the mouse (keeps your terminal's own text selection).
     #[arg(long)]
     no_mouse: bool,
+    /// Open the dashboard (Scan, Tools, Pipeline, Verify, Review, Test) instead of the guided setup.
+    #[arg(long)]
+    home: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -189,14 +192,18 @@ fn dispatch(cmd: Cmd) -> Out {
 }
 
 /// The app needs a terminal on both ends. Scripts get the usage and exit code 2, never a hang.
-fn app(repo: PathBuf, no_mouse: bool) -> ExitCode {
+fn app(repo: PathBuf, no_mouse: bool, home: bool) -> ExitCode {
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         eprintln!("igris: the terminal app needs a terminal; use a command from the list below.");
         let _ = <Cli as clap::CommandFactory>::command().write_help(&mut std::io::stderr());
         return ExitCode::from(2);
     }
-    match tui::run(tui::Opts { repo, no_mouse }) {
+    match tui::run(tui::Opts {
+        repo,
+        no_mouse,
+        home,
+    }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("igris: {e}");
@@ -208,7 +215,7 @@ fn app(repo: PathBuf, no_mouse: bool) -> ExitCode {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let Some(cmd) = cli.cmd else {
-        return app(cli.repo, cli.no_mouse);
+        return app(cli.repo, cli.no_mouse, cli.home);
     };
     match dispatch(cmd) {
         Ok((v, code)) => {

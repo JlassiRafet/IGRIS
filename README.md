@@ -33,7 +33,24 @@ You run it from a terminal, with the keyboard, the mouse, or both. It checks wha
 
 `IGRIS_VERSION` is only needed while IGRIS has pre-releases and no stable one. With Rust installed you can build it instead: `cargo install --git https://github.com/JlassiRafet/IGRIS igris`.
 
-## Setting up, in six steps
+## Setting up
+
+Run `igris` in your repository. It asks one question at a time and keeps each answer as one line above the next question. `Enter` answers, the arrow keys choose, `←` goes back, `r` scans again, `q` quits; a click does the same as the matching key.
+
+1. **Workspace**: [Herdr](https://herdr.dev) runs each agent in its own pane. IGRIS offers its documented install if it is missing.
+2. **Assistant**: Hermes Agent, OpenClaw or Terminal only. A chat assistant takes your requests from a chat app; Terminal only means you start tasks with `igris run`.
+3. **Builder** and 4. **Reviewer**: the agents you have, ready ones first. One agent can do both; the review then runs in a new session. A missing agent opens its install question, a logged-out one its login and a live check.
+5. **Decision**: what decides how risky a task is. Rules (built in, the default), Laya (a small model on this machine, optional) or Jev (hosted: your task text leaves this machine, and its key comes from the `TYPESAFE_API_KEY` environment variable, which IGRIS never stores).
+6. **Checks**: the command that proves a task is done, such as `cargo test`. IGRIS proposes one from the files it finds.
+7. **Test tools**: one live check per chosen tool, with its time. (A check of an agent is a real, tiny model call.)
+8. **Save**: the exact change to `igris.toml` as a diff. Nothing is written before your yes.
+9. **Try it**: a small sample task through your own agents. You can skip it.
+
+The last screen lists the commands to use next (`igris run`, `igris doctor`, `igris continue`) and, for a chat assistant, the two lines that make it hand code requests to IGRIS.
+
+## The dashboard
+
+`igris --home` opens the dashboard instead: six screens you can visit in any order. It is the place to change one tool later without going through every question again.
 
 The rail on the left lists the steps; keys `1` to `6` jump to one, and the `Next` row under the panel names what to do now.
 

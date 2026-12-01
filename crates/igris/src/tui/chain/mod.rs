@@ -1,7 +1,7 @@
 //! The guided chain (spec 2026-11-26-guided-chain-setup): one question at a time, answered ones
-//! above as history. Slice 2: Workspace, Builder and Reviewer, then install, login and a live check
-//! for an agent that is not ready. It is shown only
-//! with `IGRIS_CHAIN=1`; the dashboard stays the default until every step is ported.
+//! above as history: Workspace, Assistant, Builder and Reviewer (with install, login and a live
+//! check for an agent that is not ready), Decision, Checks, Test tools, Save, Try it and Done. It is
+//! the first screen; `igris --home` opens the dashboard instead.
 pub mod draw;
 pub mod model;
 
@@ -15,11 +15,6 @@ use igris_detect::Snapshot;
 use model::{ChainUi, LinkView, Proposal, Step, TestView, Want, Work, WorkMap};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::time::Instant;
-
-/// The chain is on only for `IGRIS_CHAIN=1`.
-pub fn enabled(var: Option<&str>) -> bool {
-    var == Some("1")
-}
 
 /// Do what a chain choice asked. Only fixed commands from the catalog run: an install is the
 /// tool's verified `install` argv (never for a tool without one), a check its `check` argv, a login
@@ -513,15 +508,6 @@ mod tests {
         assert_eq!(key(&mut u, None, k(KeyCode::Char('r'))), None);
         assert_eq!(u, ChainUi::new());
         assert_eq!(key(&mut u, None, k(KeyCode::Char('q'))), Some(Action::Quit));
-    }
-
-    #[test]
-    fn the_flag_is_on_only_for_1_and_the_default_state_has_no_chain() {
-        assert!(enabled(Some("1")));
-        for off in [None, Some(""), Some("0"), Some("true")] {
-            assert!(!enabled(off), "{off:?}");
-        }
-        assert!(State::new((100, 30)).chain.is_none());
     }
 
     use crate::catalog::TOOLS;

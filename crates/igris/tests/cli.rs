@@ -547,3 +547,21 @@ fn continue_yes_refuses_with_exit_3_and_presses_nothing_when_herdr_cannot_say_wh
     );
     assert!(!e.fake.calls().iter().any(|c| c[1] == "send-keys"));
 }
+
+#[test]
+fn the_guided_setup_is_the_default_and_home_opens_the_dashboard() {
+    let bin = env!("CARGO_BIN_EXE_igris");
+    let help = Command::new(bin).arg("--help").output().unwrap();
+    let text = String::from_utf8_lossy(&help.stdout).to_string();
+    assert!(text.contains("--home"), "{text}");
+    assert!(!text.contains("_CHAIN"), "{text}");
+    // Both ways need a terminal: without one the app prints usage and exits 2.
+    for args in [&[][..], &["--home"][..]] {
+        let out = Command::new(bin)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}

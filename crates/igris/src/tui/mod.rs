@@ -61,6 +61,8 @@ pub const MIN_HEIGHT: u16 = 24;
 pub struct Opts {
     pub repo: PathBuf,
     pub no_mouse: bool,
+    /// The dashboard instead of the guided setup.
+    pub home: bool,
 }
 
 pub fn draw(f: &mut Frame, s: &State, t: &Theme, hits: &mut HitMap) {
@@ -382,7 +384,7 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
     let mut state = State::new(size);
     state.repo = opts.repo.clone();
     state.home = igris_core::platform::home();
-    if chain::enabled(std::env::var("IGRIS_CHAIN").ok().as_deref()) {
+    if !opts.home {
         state.chain = Some(chain::model::ChainUi::new());
     }
     // A blocked sample keeps its throwaway repository for `igris continue`: remove it on the way out.

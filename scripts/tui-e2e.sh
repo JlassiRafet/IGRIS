@@ -41,7 +41,7 @@ code=0
 echo "ok  no terminal: usage and exit 2"
 
 tmux new-session -d -s "$S" -x 100 -y 30 \
-  "env PATH=$FAKES:\$PATH HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 60"
+  "env PATH=$FAKES:\$PATH HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --home --repo '$REPO'; echo EXIT=\$?; sleep 60"
 
 wait_for "▀█▀ █▀▀ █▀█" 10   # the wordmark
 wait_for "Pipeline" 5       # the tab strip
@@ -97,7 +97,7 @@ echo "ok  quitting kills the live checks Verify started"
 # Closing the terminal must end igris. It once kept running at about 45% CPU on a dead terminal.
 HUP_REPO=$(mktemp -d)
 git -C "$HUP_REPO" init -q -b main
-tmux new-session -d -s "$S-hup" -x 100 -y 30 "env HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --repo '$HUP_REPO'; sleep 30"
+tmux new-session -d -s "$S-hup" -x 100 -y 30 "env HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --home --repo '$HUP_REPO'; sleep 30"
 for _ in $(seq 1 100); do tmux capture-pane -t "$S-hup" -p | grep -q "Pipeline" && break; sleep 0.1; done
 tmux kill-session -t "$S-hup"
 ended=0
@@ -113,7 +113,7 @@ printf '#!/bin/sh\ncase "$1" in -p) exec sleep 60173 ;; *) echo claude; exit 1 ;
 chmod +x "$FAKE/claude"
 JOB_REPO=$(mktemp -d)
 git -C "$JOB_REPO" init -q -b main
-tmux new-session -d -s "$S-job" -x 100 -y 30 "env PATH=$FAKE:\$PATH HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --repo '$JOB_REPO'; sleep 30"
+tmux new-session -d -s "$S-job" -x 100 -y 30 "env PATH=$FAKE:\$PATH HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --home --repo '$JOB_REPO'; sleep 30"
 for _ in $(seq 1 600); do tmux capture-pane -t "$S-job" -p | grep -q "optional" && break; sleep 0.1; done
 tmux send-keys -t "$S-job" 2 Tab c End Enter
 for _ in $(seq 1 100); do pgrep -f "sleep 60173" >/dev/null && break; sleep 0.1; done
@@ -136,7 +136,7 @@ printf '#!/bin/sh\ncase "$1" in exec) echo ok ;; *) echo codex; exit 1 ;; esac\n
 printf '#!/bin/sh\necho "herdr 0.9.1"\n' > "$PASS/herdr"
 chmod +x "$PASS/claude" "$PASS/codex" "$PASS/herdr"
 W="$S-walk"
-tmux new-session -d -s "$W" -x 100 -y 30 "env PATH=$PASS:\$PATH HOME=$WHOME COLORTERM=truecolor '$BIN' --repo '$WALK'; sleep 30"
+tmux new-session -d -s "$W" -x 100 -y 30 "env PATH=$PASS:\$PATH HOME=$WHOME COLORTERM=truecolor '$BIN' --home --repo '$WALK'; sleep 30"
 walk_fail() { echo "FAIL: walk: $1"; tmux capture-pane -t "$W" -p; tmux kill-session -t "$W" 2>/dev/null || true; rm -rf "$PASS" "$WALK" "$WHOME"; exit 1; }
 walk_wait() { # pattern, seconds
   for _ in $(seq 1 $((${2:-10} * 10))); do tmux capture-pane -t "$W" -p | grep -q -- "$1" && return 0; sleep 0.1; done
@@ -172,12 +172,12 @@ for _ in $(seq 1 30); do pgrep -f -- "--repo $WALK" >/dev/null || { ended=1; bre
 rm -rf "$PASS" "$WALK" "$WHOME"
 echo "ok  the whole walk: Tools, Pipeline, Verify (latency), Review unlocked and written, Test; no orphan"
 
-# The guided chain (IGRIS_CHAIN=1, slice 1): one question at a time with the hint under the options,
+# The guided chain (the first screen, slice 1): one question at a time with the hint under the options,
 # Enter answers, Left goes back, q quits. The fake agents answer "not logged in" (worst case W3), so
 # no option is the default and the row says what is missing.
 CH="igris-e2e-c$$"
 tmux new-session -d -s "$CH" -x 100 -y 30 \
-  "env PATH=$FAKES:\$PATH HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
+  "env PATH=$FAKES:\$PATH HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
 chain_fail() { echo "FAIL: chain: $1"; echo "---- screen ----"; tmux capture-pane -t "$CH" -p; tmux kill-session -t "$CH" 2>/dev/null || true; exit 1; }
 chain_wait() { # pattern, seconds
   for _ in $(seq 1 $((${2:-10} * 10))); do tmux capture-pane -t "$CH" -p | grep -q -- "$1" && return 0; sleep 0.1; done
@@ -212,7 +212,7 @@ tmux kill-session -t "$CH" 2>/dev/null || true
 echo "ok  chain: q quits with exit 0"
 # Ctrl-C quits too, in a real terminal.
 tmux new-session -d -s "$CH" -x 100 -y 30 \
-  "env PATH=$FAKES:\$PATH HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
+  "env PATH=$FAKES:\$PATH HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
 chain_wait "Assistant: how do you send tasks" 60
 tmux send-keys -t "$CH" C-c; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
@@ -228,7 +228,7 @@ cp "$FAKES/a/herdr" "$FAKES/b/herdr"; cp "$FAKES/a/codex" "$FAKES/b/codex"
 chmod +x "$FAKES/a/herdr" "$FAKES/a/codex" "$FAKES/b/herdr" "$FAKES/b/codex"
 start_chain() { # directory with the fakes, then the rest of PATH (default: the system folders)
   tmux new-session -d -s "$CH" -x 120 -y 36 \
-    "env -u TYPESAFE_API_KEY PATH=$1${2-:/usr/bin:/bin} HOME=$HOME_DIR COLORTERM=truecolor IGRIS_CHAIN=1 '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
+    "env -u TYPESAFE_API_KEY PATH=$1${2-:/usr/bin:/bin} HOME=$HOME_DIR COLORTERM=truecolor '$BIN' --repo '$REPO'; echo EXIT=\$?; sleep 30"
 }
 start_chain "$FAKES/a"
 chain_wait "Assistant: how do you send tasks" 60
@@ -339,7 +339,7 @@ echo "ok  chain: the Herdr install runs as a job, shows its clock, and quitting 
 # Motion: the wordmark sheen moves in a truecolor terminal and stands still with IGRIS_NO_MOTION=1.
 distinct_frames() { # extra environment, for example IGRIS_NO_MOTION=1
   local sess="igris-e2e-m$$"
-  tmux new-session -d -s "$sess" -x 100 -y 30 "env HOME=$HOME_DIR COLORTERM=truecolor $1 '$BIN' --repo '$REPO'; sleep 30"
+  tmux new-session -d -s "$sess" -x 100 -y 30 "env HOME=$HOME_DIR COLORTERM=truecolor $1 '$BIN' --home --repo '$REPO'; sleep 30"
   for _ in $(seq 1 600); do tmux capture-pane -t "$sess" -p | grep -q "optional" && break; sleep 0.1; done
   local n
   n=$(for _ in 1 2 3 4; do tmux capture-pane -t "$sess" -e -p | head -4 | md5sum; sleep 0.7; done | sort -u | wc -l)

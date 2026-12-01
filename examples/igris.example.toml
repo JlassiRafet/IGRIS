@@ -20,7 +20,7 @@ max_fix_rounds = 2
 build_timeout_s = 1800
 
 [decision]
-backend = "rules"         # "jev" and "laya" arrive in a later milestone
+backend = "rules"         # "rules" (default), "laya" (a small local model) or "jev" (hosted; needs TYPESAFE_API_KEY)
 threshold = 0.85          # confidence at or above this acts; below it escalates
 
 [herdr]
