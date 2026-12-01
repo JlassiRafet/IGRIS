@@ -17,6 +17,7 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 - Release archives get a GitHub build-provenance attestation, and SECURITY.md describes what exists (#116).
 
 ### Changed
+- The terminal app starts only the `herdr` found on PATH. A `herdr.bin` in a repository's `igris.toml` is no longer run when you open that repository in the app (`igris run`, `doctor` and `merge` still read it).
 - The call to action and the step names are plain words: Checks, Test tools, Save, Try it.
 - A task is done only for one commit: the reviewer approves it, the checks pass on it, and `igris merge` lands that commit or nothing. Work a builder leaves uncommitted after a fix round fails the task instead of ending as done, a check fix is shown to the reviewer again, and a branch that moved after done is refused. Tasks finished by earlier builds record no commit and must be run again before they merge.
 

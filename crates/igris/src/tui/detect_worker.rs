@@ -23,7 +23,7 @@ pub enum Msg {
 
 pub fn spawn_checks(tx: Sender<Msg>, repo: std::path::PathBuf) {
     std::thread::spawn(move || {
-        let _ = tx.send(Msg::Checked(crate::doctor::checks(&repo, None)));
+        let _ = tx.send(Msg::Checked(crate::doctor::app_checks(&repo)));
     });
 }
 
