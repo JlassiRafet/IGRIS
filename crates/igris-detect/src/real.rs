@@ -107,6 +107,9 @@ impl Host for RealHost {
     fn has_env(&self, name: &str) -> bool {
         std::env::var_os(name).is_some_and(|v| !v.is_empty())
     }
+    fn env_value(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok().filter(|v| !v.is_empty())
+    }
     fn http_get(&self, port: u16, path: &str) -> Option<String> {
         const WAIT: Duration = Duration::from_millis(300);
         // A model list is small: anything bigger is not what we asked for.

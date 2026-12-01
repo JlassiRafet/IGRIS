@@ -21,6 +21,7 @@ pub struct FakeHost {
     files: HashMap<String, String>,
     bins: Vec<String>,
     envs: Vec<String>,
+    env_values: Vec<(String, String)>,
     stderr: HashMap<String, String>,
     http: HashMap<(u16, String), String>,
 }
@@ -45,6 +46,11 @@ impl FakeHost {
     pub fn cmd_stderr(mut self, line: &str, text: &str) -> Self {
         self.commands.insert(line.into(), String::new());
         self.stderr.insert(line.into(), text.into());
+        self
+    }
+    /// A variable with a value that may be read (a path, never a secret).
+    pub fn env_value(mut self, name: &str, value: &str) -> Self {
+        self.env_values.push((name.into(), value.into()));
         self
     }
     pub fn env(mut self, name: &str) -> Self {
@@ -86,6 +92,12 @@ impl Host for FakeHost {
     }
     fn read(&self, path: &str) -> Option<String> {
         self.files.get(path).cloned()
+    }
+    fn env_value(&self, name: &str) -> Option<String> {
+        self.env_values
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
     }
     fn has_env(&self, name: &str) -> bool {
         self.envs.iter().any(|e| e == name)

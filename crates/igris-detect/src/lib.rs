@@ -29,6 +29,10 @@ pub trait Host {
     fn which(&self, name: &str) -> Option<String>;
     /// True when the variable is set and not empty. The value is never exposed.
     fn has_env(&self, name: &str) -> bool;
+    /// The value of a variable that holds a path (`IGRIS_HOME`), never a secret.
+    fn env_value(&self, _name: &str) -> Option<String> {
+        None
+    }
     /// Body of `GET http://127.0.0.1:<port><path>` when it answers 200 within 300 ms.
     fn http_get(&self, port: u16, path: &str) -> Option<String>;
 }

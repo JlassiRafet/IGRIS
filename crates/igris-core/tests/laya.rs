@@ -206,7 +206,7 @@ fn a_missing_program_says_how_to_get_laya() {
     assert!(e.fix.contains("decision.backend"), "{e}");
 }
 
-/// Run by hand: `IGRIS_TEST_LAYA_DIR=~/.local/share/igris/laya cargo test -p igris-core --test laya -- --ignored`
+/// Run by hand: `IGRIS_TEST_LAYA_DIR=~/.igris/laya cargo test -p igris-core --test laya -- --ignored`
 #[test]
 #[ignore = "needs a real Laya install (a folder with venv/ and hf/)"]
 fn a_real_laya_answers_the_four_questions_sensibly() {

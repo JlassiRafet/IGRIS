@@ -102,9 +102,11 @@ pub fn local_llm(host: &dyn Host, opts: &Options) -> Vec<LocalLlm> {
 const LAYA_VERSION: &str = "import importlib.metadata as m;print(m.version('laya'))";
 
 fn laya(host: &dyn Host) -> Laya {
+    // The folder the install script fills and `igris run` reads: $IGRIS_HOME/laya, else ~/.igris/laya.
     let own = host
-        .home()
-        .map(|h| format!("{h}/.local/share/igris/laya/venv/bin/python"));
+        .env_value("IGRIS_HOME")
+        .or_else(|| host.home().map(|h| format!("{h}/.igris")))
+        .map(|d| format!("{d}/laya/venv/bin/python"));
     let candidates = own
         .iter()
         .map(|p| (p.as_str(), "igris"))
