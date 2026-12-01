@@ -15,13 +15,13 @@ You run it from a terminal, with the keyboard, the mouse, or both. It checks wha
    macOS and Linux:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.sh | IGRIS_VERSION=v0.1.0-rc3 sh
+   curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.sh | sh
    ```
 
    Windows (PowerShell):
 
    ```powershell
-   $env:IGRIS_VERSION = "v0.1.0-rc3"; irm https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.ps1 | iex
+   irm https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.ps1 | iex
    ```
 
 2. **Open a terminal in a git repository.**
@@ -31,7 +31,7 @@ You run it from a terminal, with the keyboard, the mouse, or both. It checks wha
    igris
    ```
 
-`IGRIS_VERSION` is only needed while IGRIS has pre-releases and no stable one. With Rust installed you can build it instead: `cargo install --git https://github.com/JlassiRafet/IGRIS igris`.
+The scripts install the latest release; `IGRIS_VERSION=v0.1.0` picks a tag. With Rust installed you can build it instead: `cargo install --git https://github.com/JlassiRafet/IGRIS igris`.
 
 ## Setting up, in six steps
 
