@@ -756,9 +756,9 @@ impl ChainUi {
             )
         } else {
             let (label, cta) = if any_failed {
-                ("Check again", "Check the tools again")
+                ("Check again", "Test the tools again")
             } else {
-                ("Check the tools now", "Check all")
+                ("Test the tools now", "Check all")
             };
             pick(
                 "all",
@@ -828,9 +828,9 @@ impl ChainUi {
                 "jev",
                 "Jev",
                 if key {
-                    "hosted: sends your task text away".to_string()
+                    "hosted: your task text leaves this machine".to_string()
                 } else {
-                    "needs TYPESAFE_API_KEY; sends your task text".to_string()
+                    "needs TYPESAFE_API_KEY; your task text leaves this machine".to_string()
                 },
                 key,
                 "Use Jev",
@@ -1361,7 +1361,7 @@ impl ChainUi {
         if let Some(d) = &self.decision {
             let (name, status) = match d.as_str() {
                 "laya" => ("Laya", "local, on this machine"),
-                "jev" => ("Jev", "hosted: task text is sent"),
+                "jev" => ("Jev", "hosted: your task text leaves this machine"),
                 _ => ("Rules", "built in"),
             };
             h.push(("Decision".to_string(), name.to_string(), status.to_string()));
@@ -1369,15 +1369,15 @@ impl ChainUi {
         if let Some(c) = &self.check {
             let n = self.risky.len();
             h.push((
-                "Pipeline".to_string(),
+                "Checks".to_string(),
                 c.clone(),
-                format!("{n} risk path{}", if n == 1 { "" } else { "s" }),
+                format!("{n} risky path{}", if n == 1 { "" } else { "s" }),
             ));
         }
         if self.verified {
             let n = self.verify_rows(snap).len();
             h.push((
-                "Verify".to_string(),
+                "Test tools".to_string(),
                 format!("{n} tools"),
                 "checked".to_string(),
             ));
@@ -1386,7 +1386,7 @@ impl ChainUi {
             && let Some(v) = &self.link
         {
             h.push((
-                "Link".to_string(),
+                "Save".to_string(),
                 "igris.toml".to_string(),
                 if v.in_repo {
                     "in this repository"
@@ -1398,7 +1398,7 @@ impl ChainUi {
         }
         if self.tested {
             h.push((
-                "Test".to_string(),
+                "Try it".to_string(),
                 "sample task".to_string(),
                 match self.tried {
                     Tried::Passed => "passed",
@@ -1481,7 +1481,7 @@ impl ChainUi {
     pub fn note(&self) -> Vec<String> {
         match (self.step, &self.typing) {
             (Step::Pipeline, None) if !self.risky.is_empty() => vec![
-                "These paths wait for a human before a merge:".to_string(),
+                "These paths need your approval before a merge:".to_string(),
                 format!("{} · edit them in igris.toml", self.risky.join(", ")),
             ],
             (Step::Test, _) if self.test.sample.is_none() && !self.test.failing.is_empty() => {
@@ -1767,9 +1767,7 @@ fn status(a: &Agent) -> (&'static str, Mark, Option<String>) {
         Login::LoggedOut => (
             "needs a step: log in",
             Mark::Step,
-            Some(
-                "log in before the first task: the check in Verify fails until you do".to_string(),
-            ),
+            Some("log in before the first task: the tool test fails until you do".to_string()),
         ),
     }
 }
@@ -1900,7 +1898,7 @@ mod tests {
             assert!(ready_note.contains(want), "{want} in {ready_note}");
         }
         let jev = note("jev");
-        assert!(jev.contains("sends your task text"), "{jev}");
+        assert!(jev.contains("your task text leaves this machine"), "{jev}");
     }
 
     #[test]
@@ -1989,7 +1987,7 @@ mod tests {
         let d = h.iter().find(|(q, _, _)| q == "Decision").unwrap();
         assert_eq!(
             (d.1.as_str(), d.2.as_str()),
-            ("Jev", "hosted: task text is sent")
+            ("Jev", "hosted: your task text leaves this machine")
         );
     }
 
@@ -3113,7 +3111,7 @@ mod tests {
         assert_eq!(
             u.enter(&s),
             Some(Want::Confirm),
-            "the app checks the file once more before Link ends"
+            "the app checks the file once more before Save ends"
         );
         assert_eq!((u.step, u.linked), (Step::Link, false));
         u.confirm_link();
@@ -3189,13 +3187,13 @@ mod tests {
     fn going_back_drops_a_hint_that_belonged_to_the_question_left() {
         let s = ready();
         let mut u = at_verify(&s);
-        u.hint = Some("Nothing to check: every tool with a live check has passed.".into());
+        u.hint = Some("Nothing to test: every tool with a live check has passed.".into());
         u.back(&s);
         assert_eq!(u.step, Step::Pipeline);
         assert_eq!(
             u.blocker(&s),
             None,
-            "the Pipeline question shows no stale Verify message"
+            "the Checks question shows no stale Test tools message"
         );
     }
 
@@ -3258,11 +3256,11 @@ mod tests {
         let s = ready();
         let mut u = at_link(&s);
         u.link = Some(view(vec![DiffLine::Same("a".into())], true));
-        assert!(u.history(&s).iter().all(|h| h.0 != "Link"));
+        assert!(u.history(&s).iter().all(|h| h.0 != "Save"));
         u.enter(&s);
         u.confirm_link();
         let h = u.history(&s);
-        let link = h.iter().find(|h| h.0 == "Link").unwrap();
+        let link = h.iter().find(|h| h.0 == "Save").unwrap();
         assert_eq!(
             (link.1.as_str(), link.2.as_str()),
             ("igris.toml", "in this repository")
@@ -3304,9 +3302,9 @@ mod tests {
         assert_eq!(u.check.as_deref(), Some("cargo test"));
         assert_eq!(u.step, Step::Verify);
         let h = u.history(&s);
-        let line = h.iter().find(|(q, _, _)| q == "Pipeline").unwrap();
+        let line = h.iter().find(|(q, _, _)| q == "Checks").unwrap();
         assert_eq!(line.1, "cargo test");
-        assert!(line.2.contains("2 risk paths"), "{line:?}");
+        assert!(line.2.contains("2 risky paths"), "{line:?}");
     }
 
     #[test]
@@ -3456,7 +3454,7 @@ mod tests {
         assert_eq!(
             u.enter(&s),
             Some(Want::Plan),
-            "Link is next, and it is planned"
+            "Save is next, and it is planned"
         );
         assert_eq!((u.step, u.verified), (Step::Link, true));
     }
@@ -3516,7 +3514,7 @@ mod tests {
         assert_eq!(
             u.step,
             Step::Verify,
-            "not the Pipeline question again: it is answered"
+            "not the Checks question again: it is answered"
         );
     }
 
@@ -3544,7 +3542,7 @@ mod tests {
         assert_eq!(
             u.step,
             Step::Test,
-            "not Pipeline, Verify or Link: all answered"
+            "not Checks, Test tools or Save: all answered"
         );
     }
 
@@ -3695,7 +3693,7 @@ mod tests {
         assert_eq!(u.step, Step::Builder);
         assert!(
             u.typing.is_none(),
-            "Enter must not answer Pipeline without a builder"
+            "Enter must not answer Checks without a builder"
         );
     }
 

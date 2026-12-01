@@ -240,7 +240,7 @@ fn hint(s: &State) -> (String, Role) {
             ),
         },
         Group::Decision => (
-            "Rules are built in. Laya runs on this machine. Jev is hosted and sends your task text away."
+            "Rules are built in. Laya runs on this machine. Jev is hosted: your task text leaves this machine."
                 .into(),
             Role::Dim,
         ),
@@ -549,7 +549,10 @@ mod tests {
         assert!(text.contains("Rules") && text.contains("ready"), "{text}");
         assert!(text.contains("Jev") && text.contains("Laya"), "{text}");
         assert!(!text.contains("not selectable yet"), "{text}");
-        assert!(text.contains("sends your task text"), "{text}");
+        assert!(
+            text.contains("your task text leaves this machine"),
+            "{text}"
+        );
     }
 
     #[test]

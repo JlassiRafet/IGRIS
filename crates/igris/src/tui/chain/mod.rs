@@ -64,7 +64,7 @@ pub fn run(s: &mut State, w: Want) -> Effect {
                 // The chain draws no toast: the guidance box under the question says it.
                 if let Some(c) = s.chain.as_mut() {
                     c.hint =
-                        Some("Nothing to check: every tool with a live check has passed.".into());
+                        Some("Nothing to test: every tool with a live check has passed.".into());
                 }
             }
             for id in due {
@@ -808,7 +808,7 @@ mod tests {
                 why: "found Cargo.toml".into()
             }]
         );
-        assert!(!u.risky.is_empty(), "the default risk paths are shown");
+        assert!(!u.risky.is_empty(), "the default risky paths are shown");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -836,7 +836,7 @@ mod tests {
         let c = st.chain.as_ref().unwrap();
         let said = c.blocker(st.snapshot.as_ref().unwrap());
         assert!(
-            said.is_some_and(|t| t.contains("Nothing to check")),
+            said.is_some_and(|t| t.contains("Nothing to test")),
             "a key that changes nothing must say why, in the chain's own box (it draws no toast)"
         );
     }
@@ -1521,7 +1521,7 @@ mod tests {
         assert_eq!((c.step, c.tried), (Step::End, model::Tried::Failed));
         let h = c.history(st.snapshot.as_ref().unwrap());
         assert!(
-            h.iter().any(|l| l.0 == "Test" && l.2 == "did not pass"),
+            h.iter().any(|l| l.0 == "Try it" && l.2 == "did not pass"),
             "{h:?}"
         );
     }

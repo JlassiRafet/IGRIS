@@ -361,8 +361,11 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
             ": Herdr runs your agents side by side".to_string(),
         ),
         Step::Builder => ("Builder", ": which agent writes the code?".to_string()),
-        Step::Reviewer => ("Reviewer", ": who checks the builder's work?".to_string()),
-        Step::Decision => ("Decision", ": who judges how risky a task is?".to_string()),
+        Step::Reviewer => ("Reviewer", ": which agent reviews the code?".to_string()),
+        Step::Decision => (
+            "Decision",
+            ": what decides how risky a task is?".to_string(),
+        ),
         Step::Assistant => ("Assistant", ": how do you send tasks to IGRIS?".to_string()),
         Step::Install => ("Install", format!(": {who} is not installed")),
         Step::Connect => (
@@ -378,14 +381,20 @@ fn question(ui: &ChainUi, m: &Marks, t: &Theme) -> Line<'static> {
             },
         ),
         Step::Pipeline if ui.typing.is_some() => (
-            "Pipeline",
+            "Checks",
             ": type the command that proves the work is done".to_string(),
         ),
-        Step::Pipeline => ("Pipeline", ": how does IGRIS check the work?".to_string()),
-        Step::Verify => ("Verify", ": check every tool you chose, live".to_string()),
-        Step::Link => ("Link", ": write these answers to igris.toml?".to_string()),
+        Step::Pipeline => (
+            "Checks",
+            ": which command proves the work is done?".to_string(),
+        ),
+        Step::Verify => (
+            "Test tools",
+            ": make sure every tool you chose works".to_string(),
+        ),
+        Step::Link => ("Save", ": write these answers to igris.toml?".to_string()),
         Step::Test => (
-            "Test",
+            "Try it",
             match &ui.test.sample {
                 _ if ui.test.sample_running => ": running the sample task".to_string(),
                 Some(Err(_)) if ui.test.waiting => {
@@ -1439,11 +1448,11 @@ mod tests {
         let u = on_pipeline(&s, &[("cargo test", "found Cargo.toml")]);
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Pipeline: how does IGRIS check the work?",
+            "Checks: which command proves the work is done?",
             "cargo test",
             "found Cargo.toml",
             "Type my own command",
-            "These paths wait for a human before a merge:",
+            "These paths need your approval before a merge:",
             ".env*, **/auth/** · edit them in igris.toml",
             "Check with this command",
         ] {
@@ -1486,8 +1495,8 @@ mod tests {
         u.work.insert("claude".into(), Work::Passed { ms: 2100 });
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Verify: check every tool you chose, live",
-            "Check the tools now",
+            "Test tools: make sure every tool you chose works",
+            "Test the tools now",
             "Claude Code",
             "Builder · replied in 2.1 s",
             "Reviewer · not checked yet",
@@ -1526,8 +1535,8 @@ mod tests {
         assert_eq!(u.history(&s).len(), 6, "the six answered lines");
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Pipeline",
-            "Verify: check every tool you chose, live",
+            "Checks",
+            "Test tools: make sure every tool you chose works",
             "Check again",
             "Herdr",
             "Needs a step",
@@ -1553,7 +1562,7 @@ mod tests {
         for h in 14..=24 {
             let text = render(&u, &s, Glyphs::Unicode, 80, h).join("\n");
             assert!(
-                text.contains("These paths wait for a human")
+                text.contains("These paths need your approval")
                     && text.contains("Check with this command"),
                 "at height {h}:\n{text}"
             );
@@ -1597,7 +1606,7 @@ mod tests {
         for (glyphs, w) in [(Glyphs::Unicode, 120), (Glyphs::Ascii, 80)] {
             let text = render(&u, &s, glyphs, w, 30).join("\n");
             for want in [
-                "Link: write these answers to igris.toml?",
+                "Save: write these answers to igris.toml?",
                 "New file, 4 lines",
                 "+ key0 = \"value\"",
                 "Write igris.toml",
@@ -1651,7 +1660,7 @@ mod tests {
         let u = on_link(&s, fresh_file(40), false);
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Link: write these answers",
+            "Save: write these answers",
             "New file, 40 lines",
             "key0 =",
             "PgDn",
@@ -1841,7 +1850,7 @@ mod tests {
         };
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
         for want in [
-            "Test: run one small task",
+            "Try it: run one small task",
             "Run the sample task",
             "spends your agents' quota",
             "Skip it",
@@ -1877,7 +1886,7 @@ mod tests {
         assert!(text.contains("the sample task did not pass"), "{text}");
         assert!(!text.contains("Setup is done."), "{text}");
         assert!(
-            text.contains("did not pass") && text.contains("Test"),
+            text.contains("did not pass") && text.contains("Try it"),
             "{text}"
         );
     }
