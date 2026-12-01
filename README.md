@@ -83,7 +83,7 @@ Step 6 runs the same checks as `igris doctor` and can run a small sample task th
 
 ## How a task runs
 
-One task, start to finish. You ask in a chat app, or run `igris run` yourself. IGRIS answers four questions (which agent, how big, how risky, does it need your yes) and starts the builder in its own worktree. A different agent reviews the diff, then your check command runs in the shell. Exit code 0 and an approving review mean done; merging still waits for you. A task that touches migrations, `auth`, `.env` files or SQL stops and asks first.
+One task, start to finish. You ask in a chat app, or run `igris run` yourself. IGRIS answers four questions (which agent, how big, how risky, does it need your yes) and starts the builder in its own worktree. A different agent reviews the diff, then your check command runs in the shell. Exit code 0 and an approving review mean done; merging still waits for you. A task whose words look risky (a migration, `auth`, a token, SQL, a release) stops before any work and asks. A task whose finished work touches a risky path (`.env` files, SQL, migrations, `auth`, `igris.toml`, `.github`) ends as `needs_approval` with the checks done, and `igris merge <id> --approved` is your yes.
 
 ![One task from start to finish: you, Hermes, IGRIS's decision, Claude Code building, Codex reviewing, your checks, then the report](preview/how-it-runs.gif)
 
@@ -95,7 +95,7 @@ The example is a rate-limiting task: Codex asks for one change, Claude Code make
 igris run --task "fix the failing cart test"
 ```
 
-IGRIS answers its four questions, starts the builder in a Herdr pane in its own git worktree, has the reviewer read the diff, then runs your check command. The result is one JSON document, and the exit code says where it ended: `0` done, `3` not done (it needs your yes, or an agent is waiting on a question), `1` failed. When it is done, `igris merge <id>` merges it.
+IGRIS answers its four questions, starts the builder in a Herdr pane in its own git worktree, has the reviewer read the diff, then runs your check command. The result is one JSON document, and the exit code says where it ended: `0` done, `3` not done (read `status`: `needs_approval`, `blocked` or `failed`), `1` the command itself could not run. When it is done, `igris merge <id>` merges it.
 
 The first time an agent works in a new folder it asks you a question inside its Herdr pane, for example whether you trust the folder. IGRIS reports the task as `blocked`: answer in Herdr, then run `igris continue <id>`. For the folder-trust dialog of Claude Code or Codex you can let IGRIS answer it: `igris continue <id> --yes` presses the keys only when the screen is that exact dialog in this task's own worktree, and tells you what it saw otherwise. The agent's own trust list is not touched by IGRIS, and an update prompt or any other question is always yours to answer.
 
@@ -129,7 +129,7 @@ Every check has a command, for scripts and CI. Results are JSON on stdout, and t
 | `igris run --task "…"` | Runs one task through build, review and your check command. Risky changes wait unless you pass `--approved`. |
 | `igris status [id]` | Lists tasks, or shows one in full. |
 | `igris continue` | Continues a task that was waiting for you in Herdr. `--yes` first answers a recorded folder-trust dialog. |
-| `igris merge` | Merges an approved, green task into its base branch (fast-forward only). |
+| `igris merge` | Merges an approved, green task into its base branch (fast-forward only), and only the commit that was reviewed and checked. A task that touches risky paths needs `--approved`. |
 
 `igris --no-mouse` keeps your terminal's own text selection. `?` in the app shows every key and `q` quits. A font with Braille and block characters looks best; `IGRIS_NO_MOTION=1` stops the animation.
 

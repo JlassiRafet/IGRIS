@@ -408,6 +408,44 @@ fn merge_refuses_a_branch_that_moved_after_the_task_was_done() {
 }
 
 #[test]
+fn merge_needs_your_yes_for_a_risky_task_that_finished_and_takes_it_with_approved() {
+    let e = env();
+    e.fake.on("worktree-remove", "worktree-remove.json");
+    let id = finished_task(&e);
+    edit_report(&e, &id, |r| {
+        r["status"] = json!("needs_approval");
+        r["reason"] = json!("the work touches risky paths: db/migrations/001.sql");
+    });
+    let o = e.igris(&["merge", &id]);
+    assert_eq!(o.status.code(), Some(1), "{}", json_of(&o));
+    let err = json_of(&o)["error"].as_str().unwrap().to_string();
+    assert!(err.contains("--approved") && err.contains("risky"), "{err}");
+    assert!(!e.repo.join("a.txt").exists(), "nothing merged");
+
+    let wt = e.repo.parent().unwrap().join("wt");
+    git(
+        &e.repo,
+        &["worktree", "remove", "--force", wt.to_str().unwrap()],
+    );
+    let o = e.igris(&["merge", &id, "--approved"]);
+    assert_eq!(o.status.code(), Some(0), "{} {}", json_of(&o), stderr(&o));
+    assert!(e.repo.join("a.txt").exists(), "the work is on main");
+}
+
+#[test]
+fn approved_does_not_merge_a_task_that_never_started() {
+    let e = env();
+    let id = finished_task(&e);
+    edit_report(&e, &id, |r| {
+        r["status"] = json!("needs_approval");
+        r.as_object_mut().unwrap().remove("head_sha");
+    });
+    let o = e.igris(&["merge", &id, "--approved"]);
+    assert_eq!(o.status.code(), Some(1), "{}", json_of(&o));
+    assert!(!e.repo.join("a.txt").exists(), "nothing merged");
+}
+
+#[test]
 fn merge_refuses_when_the_repo_is_not_on_the_base_branch() {
     let e = env();
     let id = finished_task(&e);

@@ -1133,3 +1133,93 @@ fn a_check_that_rewrites_a_tracked_file_does_not_pass() {
         r.reason
     );
 }
+
+// ---- risky work waits for the human's yes, before the work and before the merge ----
+
+fn risk_of(task: &str, paths: &[&str]) -> String {
+    let c = igris_core::config::Config::default();
+    let paths: Vec<String> = paths.iter().map(|p| (*p).to_string()).collect();
+    igris_core::decide::decide(task, &c, &paths)
+        .into_iter()
+        .find(|d| d.question == "risk")
+        .unwrap()
+        .answer
+}
+
+#[test]
+fn the_default_risky_words_cover_the_common_phrasings() {
+    for t in [
+        "migrate the orders table",
+        "add OAuth sign-in",
+        "rotate the token in .env",
+        "rewrite the SQL query",
+        "change the login password rules",
+        "truncate the sessions table",
+        "update the CI release workflow",
+        "store the credentials in the vault",
+        "change the schema of orders",
+    ] {
+        assert_eq!(risk_of(t, &[]), "high", "{t}");
+    }
+    for t in [
+        "add a dark mode toggle",
+        "fix the typo in the README",
+        "rename foo to count in utils.py",
+        "write a unit test for the date parser",
+        "speed up the user list",
+        "ask the author to sign the page",
+    ] {
+        assert_eq!(risk_of(t, &[]), "low", "{t}");
+    }
+}
+
+#[test]
+fn the_default_risky_paths_cover_the_policy_file_and_ci() {
+    for p in [
+        "igris.toml",
+        ".github/workflows/release.yml",
+        "db/migrations/001.sql",
+    ] {
+        assert_eq!(risk_of("speed up the user list", &[p]), "high", "{p}");
+    }
+    assert_eq!(risk_of("speed up the user list", &["src/main.rs"]), "low");
+}
+
+#[test]
+fn a_task_whose_work_touches_a_risky_path_waits_for_approval_before_merge() {
+    let w = world(false);
+    fs::create_dir_all(w.wt.join("db/migrations")).unwrap();
+    fs::write(w.wt.join("db/migrations/001.sql"), "SELECT 1;").unwrap();
+    git(&w.wt, &["add", "."]);
+    git(&w.wt, &["commit", "-q", "-m", "work"]);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "speed up the user list", false)
+        .unwrap();
+    assert_eq!(r.status, Status::NeedsApproval, "{}", r.reason);
+    assert!(r.head_sha.is_some(), "the finished commit is recorded");
+    assert!(r.reason.contains("db/migrations/001.sql"), "{}", r.reason);
+    assert!(
+        r.next.contains("igris merge") && r.next.contains("--approved"),
+        "{}",
+        r.next
+    );
+}
+
+#[test]
+fn a_task_started_with_approved_is_done_even_when_it_touches_a_risky_path() {
+    let w = world(false);
+    fs::create_dir_all(w.wt.join("db/migrations")).unwrap();
+    fs::write(w.wt.join("db/migrations/001.sql"), "SELECT 1;").unwrap();
+    git(&w.wt, &["add", "."]);
+    git(&w.wt, &["commit", "-q", "-m", "work"]);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "speed up the user list", true)
+        .unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+}

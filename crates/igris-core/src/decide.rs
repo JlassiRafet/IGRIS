@@ -74,6 +74,24 @@ const NOT_RISKY: [&str; 12] = [
     "secretariat",
 ];
 
+/// The changed paths that match a risky-path pattern. Patterns that cannot be read match every
+/// path (fail closed), and with no paths at all they still count as one match.
+pub fn risky_files(cfg: &Config, paths: &[String]) -> Vec<String> {
+    match risky_globs(&cfg.policy.risky_paths) {
+        Ok(set) => paths
+            .iter()
+            .filter(|p| {
+                set.is_match(p)
+                    || Path::new(p)
+                        .file_name()
+                        .is_some_and(|n| set.is_match(Path::new(n)))
+            })
+            .cloned()
+            .collect(),
+        Err(_) => vec!["(unreadable policy.risky_paths)".to_string()],
+    }
+}
+
 /// Answer the four questions for `task`, given the paths the work touched (empty before the work).
 pub fn decide(task: &str, cfg: &Config, paths: &[String]) -> Vec<Decision> {
     decide_with(task, cfg, paths, None)
@@ -100,15 +118,7 @@ pub fn decide_with(
             w == r || (!NOT_RISKY.contains(&w.as_str()) && w.starts_with(&r))
         })
     });
-    let risky_path = match risky_globs(&cfg.policy.risky_paths) {
-        Ok(set) => paths.iter().any(|p| {
-            set.is_match(p)
-                || Path::new(p)
-                    .file_name()
-                    .is_some_and(|n| set.is_match(Path::new(n)))
-        }),
-        Err(_) => true, // fail closed: patterns we cannot read are treated as a match
-    };
+    let risky_path = !risky_files(cfg, paths).is_empty();
     let model = judged.map(|(_, j)| combine(j));
     let high = risky_word || risky_path || matches!(model, Some(Verdict::Yes | Verdict::Unsettled));
     let source = match judged {
