@@ -123,7 +123,8 @@ pub fn sample_task_with<R>(
     )?;
     let sample = sample_cfg(cfg);
     std::fs::write(repo.join("igris.toml"), sample.to_toml())?;
-    git(repo, &["add", "README.md", "igris.toml"])?;
+    // -f: a global ignore of igris.toml must not stop the sample
+    git(repo, &["add", "-f", "README.md", "igris.toml"])?;
     git(repo, &["commit", "-q", "-m", "Initial commit"])?;
     run(repo, &sample, &scratch.keep)
 }
