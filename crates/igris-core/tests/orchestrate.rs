@@ -990,3 +990,146 @@ fn an_approved_task_the_model_flagged_still_says_high_risk_after_the_work() {
     );
     assert_eq!(j.calls.get(), 1);
 }
+
+// ---- a task is done only when the commit that was reviewed is the commit that was checked ----
+
+/// A herdr that runs `side` (sh) before handing the call to the fake, when the call is
+/// `herdr <first> <second> <pane glob> <text>` and the text holds `needle`.
+fn herdr_with_side_effect_on(
+    w: &World,
+    (first, second, pane): (&str, &str, &str),
+    needle: &str,
+    side: &str,
+) -> PathBuf {
+    let p = w.fake.dir.join("herdr-side.sh");
+    fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = {first} ] && [ \"$2\" = {second} ]; then case \"$3\" in {pane}) case \"$4\" in *'{needle}'*) {side} ;; esac ;; esac; fi\nIGRIS_FAKE_HERDR='{}' exec sh '{}' \"$@\"\n",
+            w.fake.dir.display(),
+            common::SCRIPT
+        ),
+    )
+    .unwrap();
+    Command::new("chmod").arg("+x").arg(&p).status().unwrap();
+    p
+}
+
+/// The same, for a prompt sent to a builder pane.
+fn herdr_with_side_effect(w: &World, needle: &str, side: &str) -> PathBuf {
+    herdr_with_side_effect_on(w, ("agent", "prompt", "ib-*"), needle, side)
+}
+
+fn reviewer_prompts(w: &World) -> usize {
+    w.fake
+        .calls()
+        .iter()
+        .filter(|c| c[1] == "prompt" && c[2].starts_with("ir-"))
+        .count()
+}
+
+const RED: &str =
+    r#"{"id":"x","result":{"matched_line":"IGRIS_EXIT_ab=1","type":"output_matched"}}"#;
+
+#[test]
+fn a_check_fix_left_uncommitted_fails_the_task_instead_of_ending_done() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake.queue_raw_ok("pane-wait-output", RED);
+    let side = format!("echo fixed > '{}/a.txt'", w.wt.display());
+    let mut c = cfg();
+    c.policy.max_fix_rounds = 1;
+    let bin = herdr_with_side_effect(&w, "The check", &side);
+    let mut o = w.orch(&c);
+    o.herdr.bin = bin;
+    let r = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(r.status, Status::Failed, "{}", r.reason);
+    assert!(r.reason.contains("uncommitted"), "{}", r.reason);
+}
+
+#[test]
+fn a_review_fix_left_uncommitted_fails_the_task_instead_of_ending_done() {
+    let w = world(true);
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nvalidate the input\n");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let side = format!("echo validated > '{}/a.txt'", w.wt.display());
+    let bin = herdr_with_side_effect(&w, "A reviewer asked for changes", &side);
+    let c = cfg();
+    let mut o = w.orch(&c);
+    o.herdr.bin = bin;
+    let r = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(r.status, Status::Failed, "{}", r.reason);
+    assert!(r.reason.contains("uncommitted"), "{}", r.reason);
+}
+
+#[test]
+fn a_committed_check_fix_is_reviewed_again_and_the_done_commit_is_recorded() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake.queue_raw_ok("pane-wait-output", RED);
+    let wt = w.wt.display();
+    let side = format!(
+        "echo fixed > '{wt}/a.txt'; git -C '{wt}' -c user.name=t -c user.email=t@example.com commit -qam fix"
+    );
+    let bin = herdr_with_side_effect(&w, "The check", &side);
+    let c = cfg();
+    let mut o = w.orch(&c);
+    o.herdr.bin = bin;
+    let r = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(
+        reviewer_prompts(&w),
+        2,
+        "the reviewer saw the fix before the task was done"
+    );
+    let head = Command::new("git")
+        .args(["-C", w.wt.to_str().unwrap(), "rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let head = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    assert_eq!(r.head_sha.as_deref(), Some(head.as_str()));
+}
+
+#[test]
+fn a_commit_that_lands_while_the_reviewer_reads_is_reviewed_before_the_task_is_done() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let wt = w.wt.display();
+    let side = format!(
+        "echo moved > '{wt}/a.txt'; git -C '{wt}' -c user.name=t -c user.email=t@example.com commit -qam moved >/dev/null 2>&1"
+    );
+    let bin =
+        herdr_with_side_effect_on(&w, ("agent", "prompt", "ir-*"), "Review the changes", &side);
+    let c = cfg();
+    let mut o = w.orch(&c);
+    o.herdr.bin = bin;
+    let r = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(
+        reviewer_prompts(&w),
+        2,
+        "the first approval was for a commit that was no longer the tip"
+    );
+    assert_eq!(r.reviewed_sha, r.head_sha);
+}
+
+#[test]
+fn a_check_that_rewrites_a_tracked_file_does_not_pass() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let side = format!("echo changed-by-the-check > '{}/a.txt'", w.wt.display());
+    let bin = herdr_with_side_effect_on(&w, ("pane", "run", "*"), "IGRIS_EXIT_", &side);
+    let c = cfg();
+    let mut o = w.orch(&c);
+    o.herdr.bin = bin;
+    let r = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(r.status, Status::Failed, "{}", r.reason);
+    assert!(
+        r.reason.contains("the check changed tracked files"),
+        "{}",
+        r.reason
+    );
+}

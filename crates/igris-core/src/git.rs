@@ -42,12 +42,18 @@ pub fn is_dirty(dir: &Path) -> Result<bool, String> {
 
 /// Files that differ between `base` and the working tree.
 pub fn changed_files(dir: &Path, base: &str) -> Result<Vec<String>, String> {
-    Ok(run(dir, &["diff", "--name-only", base])?
+    // `--`: a file or folder named like the base branch must not make the revision ambiguous.
+    Ok(run(dir, &["diff", "--name-only", base, "--"])?
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(String::from)
         .collect())
+}
+
+/// The commit the work tree stands on.
+pub fn head(dir: &Path) -> Result<String, String> {
+    run(dir, &["rev-parse", "HEAD"]).map(|s| s.trim().to_string())
 }
 
 pub fn toplevel(dir: &Path) -> Result<PathBuf, String> {
