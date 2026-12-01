@@ -100,6 +100,8 @@ hermes config set model.default qwen3:4b-instruct-2507-q4_K_M
 
 We ran the whole chain this way on an 8-core laptop with 4 GB of GPU memory: Hermes started the task, IGRIS reported it blocked on a trust prompt, and after the answer in Herdr, Hermes continued it and merged it. A 4B model needs the exact command in the request (`run igris run --repo … --task "…"`); a 3B model answered chat but did not call tools. A larger model follows the skill more reliably.
 
+[OpenClaw](https://docs.openclaw.ai) works the same way. Add the two lines in [`examples/openclaw/AGENTS.md`](examples/openclaw/AGENTS.md) to `AGENTS.md` in your OpenClaw workspace; IGRIS shows them at the end of setup and never writes into OpenClaw's files. Measured once, on version 2026.11.13 with one small hosted model (`gemini-3.5-flash-lite`) and a stand-in `igris` that only logged its calls: with the lines OpenClaw called `igris run` in 5 of 5 runs, without them in 0 of 5. A larger model and a full run through IGRIS were not tried.
+
 ## Headless
 
 Every check has a command, for scripts and CI. Results are JSON on stdout, and the exit code says what happened.

@@ -87,6 +87,7 @@ pub fn rerun(s: &mut State) -> Effect {
 /// Where the chat skill is kept in this repository, and where Hermes reads it.
 const SKILL: &str = "examples/hermes/igris/SKILL.md";
 const SKILL_TARGET: &str = "~/.hermes/skills/igris/SKILL.md";
+const OPENCLAW_LINES: &str = "examples/openclaw/AGENTS.md";
 
 /// Every check passes and a sample task ran: setup is finished.
 fn finished(s: &State) -> bool {
@@ -146,6 +147,9 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
         Some("hermes") => v.push(format!(
             "Chat: copy {SKILL} to {SKILL_TARGET}, then link a chat app in Hermes."
         )),
+        Some("openclaw") => v.push(format!(
+            "Chat: add the two lines in {OPENCLAW_LINES} to AGENTS.md in your OpenClaw workspace, then link a chat app in OpenClaw."
+        )),
         _ => {}
     }
     v
@@ -155,16 +159,22 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
 /// assistant keeps its instructions, and what was measured. Shown, never written: the file is the
 /// assistant's own. `None` when there is no chat assistant.
 pub fn instruction_lines(assistant: Option<&str>) -> Vec<String> {
-    let slot = match assistant {
-        Some("hermes") => "~/.hermes/SOUL.md",
-        Some("openclaw") => "AGENTS.md in its workspace",
+    let (slot, measured) = match assistant {
+        Some("hermes") => (
+            "~/.hermes/SOUL.md",
+            "Measured with Hermes and a hosted model, 5 runs each way: without the lines it called igris 0 of 5 times, with them 4 of 5.",
+        ),
+        Some("openclaw") => (
+            "AGENTS.md in its workspace",
+            "Measured with OpenClaw and one small hosted model (gemini-3.5-flash-lite), 5 runs each way: without the lines it called igris 0 of 5 times, with them 5 of 5. A larger model was not run.",
+        ),
         _ => return vec![],
     };
     vec![
         format!("To make your assistant start tasks in IGRIS, add these two lines to {slot}:"),
         "  For any request to change code in a git repository, run it with the terminal tool: igris run --repo <path> --task \"<the request>\".".to_string(),
         "  Never edit the files yourself; report the JSON result.".to_string(),
-        "Measured with Hermes and a hosted model, 5 runs each way: without the lines it called igris 0 of 5 times, with them 4 of 5. OpenClaw was not measured.".to_string(),
+        measured.to_string(),
     ]
 }
 
@@ -173,6 +183,7 @@ pub fn next_steps_lines(s: &State) -> Vec<String> {
     next_steps(match s.tools.assistant {
         AssistantChoice::CliOnly => Some("cli"),
         AssistantChoice::Tool("hermes") => Some("hermes"),
+        AssistantChoice::Tool("openclaw") => Some("openclaw"),
         _ => None,
     })
 }

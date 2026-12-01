@@ -197,6 +197,8 @@ impl VerifyRow {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChainUi {
     pub step: Step,
+    /// Tools on `PATH` that the scan has no field for (OpenClaw).
+    pub extra: std::collections::BTreeSet<&'static str>,
     pub builder: Option<String>,
     pub reviewer: Option<String>,
     /// `rules`, `laya` or `jev`: the answer of the Decision question.
@@ -316,6 +318,7 @@ impl ChainUi {
             && self.subject.as_deref().is_some_and(|k| {
                 snap.agents.iter().any(|a| a.kind == k && a.found)
                     || (k == "laya" && snap.decision.laya.found)
+                    || self.extra.contains(k)
             })
         {
             // It was installed by hand and the scan found it: back to the list.
@@ -395,6 +398,9 @@ impl ChainUi {
             Some(Work::Passed { .. }) => false,
             Some(Work::Checking { .. }) if self.checking_here() => false,
             Some(_) => true,
+            // OpenClaw has no live check IGRIS can run: found on PATH is all that can be told,
+            // and the row already said to run its onboarding.
+            None if kind == "openclaw" => !self.extra.contains("openclaw"),
             None => !(snap.hermes.found && snap.hermes.provider.is_some()),
         }
     }
@@ -868,7 +874,7 @@ impl ChainUi {
             .collect()
     }
 
-    /// The chat assistants first (Hermes Agent with how it is set up, OpenClaw not supported yet),
+    /// The chat assistants first (Hermes Agent with how it is set up, OpenClaw installed or not),
     /// then the answer without one, which stays the last row so the chat assistants are seen first.
     fn assistant_choices(&self, snap: &Snapshot) -> Vec<Choice> {
         let hermes = tool("hermes");
@@ -901,13 +907,28 @@ impl ChainUi {
                 warn: None,
                 cta,
             },
-            Choice {
-                id: "openclaw".into(),
-                label: name("openclaw"),
-                note: "not supported yet".into(),
-                mark: Mark::Dim,
-                warn: None,
-                cta: None,
+            {
+                // The scan has no field for it: it is on PATH or it is not. Whether it was set up
+                // (`openclaw onboard`) cannot be read from outside, so the row does not say ready.
+                let found = self.extra.contains("openclaw");
+                let t = tool("openclaw");
+                Choice {
+                    id: "openclaw".into(),
+                    label: name("openclaw"),
+                    note: if found {
+                        "installed · set it up with openclaw onboard".into()
+                    } else {
+                        "not installed".into()
+                    },
+                    mark: if found { Mark::Step } else { Mark::Dim },
+                    warn: None,
+                    cta: (!found).then(|| match t.map(install_offer) {
+                        Some(Offer::Run(_) | Offer::Copy(_) | Offer::Script(_)) => {
+                            format!("Install {}", name("openclaw"))
+                        }
+                        _ => format!("How to install {}", name("openclaw")),
+                    }),
+                }
             },
             Choice {
                 id: "cli".into(),
@@ -1067,6 +1088,13 @@ impl ChainUi {
                         self.cursor = 0;
                     }
                     ("hermes", _) => self.answer("hermes", snap),
+                    ("openclaw", Mark::Dim) => {
+                        self.from = Step::Assistant;
+                        self.step = Step::Install;
+                        self.subject = Some("openclaw".to_string());
+                        self.cursor = 0;
+                    }
+                    ("openclaw", _) => self.answer("openclaw", snap),
                     _ => {}
                 }
                 None
@@ -1345,7 +1373,21 @@ impl ChainUi {
                 TERMINAL_ONLY.to_string(),
                 "no chat app".to_string(),
             )),
-            Some(k) => h.push(("Assistant".to_string(), name(k), state_of(k))),
+            Some(k) => {
+                // Neither assistant is in the agent list: Hermes has its own field, OpenClaw is on PATH.
+                let found = match k {
+                    "hermes" => Some(snap.hermes.found),
+                    "openclaw" => Some(self.extra.contains("openclaw")),
+                    _ => None,
+                };
+                let state = match (found, k) {
+                    (Some(true), "hermes") if snap.hermes.provider.is_some() => "ready".to_string(),
+                    (Some(true), _) => "installed".to_string(),
+                    (Some(false), _) => "not installed".to_string(),
+                    (None, _) => state_of(k),
+                };
+                h.push(("Assistant".to_string(), name(k), state));
+            }
             None => {}
         }
         if let Some(b) = &self.builder {
@@ -2162,7 +2204,7 @@ mod tests {
     }
 
     #[test]
-    fn openclaw_is_listed_but_cannot_be_chosen() {
+    fn openclaw_not_found_opens_its_install_question_and_found_it_is_chosen() {
         let s = ready();
         let mut u = at_assistant(&s);
         let o = u
@@ -2171,10 +2213,65 @@ mod tests {
             .position(|c| c.id == "openclaw")
             .unwrap();
         assert_eq!(u.choices(&s)[o].mark, Mark::Dim);
-        assert_eq!(u.choices(&s)[o].note, "not supported yet");
+        assert_eq!(u.choices(&s)[o].note, "not installed");
         u.cursor = o;
         assert_eq!(u.enter(&s), None);
-        assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
+        assert_eq!(
+            (u.step, u.subject.as_deref(), u.from),
+            (Step::Install, Some("openclaw"), Step::Assistant)
+        );
+        // Installed by hand: the next scan finds it on PATH and the question comes back.
+        u.extra.insert("openclaw");
+        u.settle(&s);
+        assert_eq!((u.step, u.subject.clone()), (Step::Assistant, None));
+        let c = &u.choices(&s)[o];
+        assert!(c.note.starts_with("installed"), "{}", c.note);
+        u.cursor = o;
+        assert_eq!(u.enter(&s), None);
+        assert_eq!(
+            (u.step, u.assistant.as_deref()),
+            (Step::Builder, Some("openclaw"))
+        );
+    }
+
+    #[test]
+    fn a_chosen_openclaw_without_hermes_does_not_stop_the_chain_at_connect() {
+        let s = ready();
+        let mut u = at_assistant(&s);
+        u.extra.insert("openclaw");
+        u.settle(&s);
+        u.cursor = u
+            .choices(&s)
+            .iter()
+            .position(|c| c.id == "openclaw")
+            .unwrap();
+        u.enter(&s);
+        finish_agents(&mut u, &s);
+        assert_eq!(
+            (u.step, u.assistant.as_deref()),
+            (Step::Pipeline, Some("openclaw")),
+            "no live check exists for it, so found is as far as the chain can tell"
+        );
+    }
+
+    #[test]
+    fn the_history_says_the_chosen_assistant_is_installed_not_missing() {
+        let mut s = hermes_machine(Some("anthropic"), LoggedIn);
+        let mut u = at_assistant(&s);
+        u.extra.insert("openclaw");
+        for (id, want) in [("hermes", "ready"), ("openclaw", "installed")] {
+            u.assistant = Some(id.into());
+            let h = u.history(&s);
+            let a = h.iter().find(|(q, _, _)| q == "Assistant").unwrap();
+            assert_eq!(a.2, want, "{id}: {a:?}");
+        }
+        s.hermes.provider = None;
+        u.assistant = Some("hermes".into());
+        let h = u.history(&s);
+        assert_eq!(
+            h.iter().find(|(q, _, _)| q == "Assistant").unwrap().2,
+            "installed"
+        );
     }
 
     #[test]
