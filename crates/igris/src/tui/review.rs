@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rescan_that_loses_the_backend_drops_the_prepared_plan() {
+    fn a_rescan_that_changes_the_backend_re_plans_review_both_ways() {
         let mut s = on_review(Some(
             "[checks]\ncommand = \"cargo test\"\n[decision]\nbackend = \"jev\"\n",
         ));
@@ -434,6 +434,14 @@ mod tests {
         s.apply(Msg::Detected(Box::new(snap)));
         assert!(s.review.change.is_none(), "the plan went with the key");
         assert!(s.review.problems.iter().any(|p| p.contains("no key")));
+        snap = real();
+        snap.decision.jev.key = true;
+        s.apply(Msg::Detected(Box::new(snap)));
+        assert!(
+            s.review.change.is_some(),
+            "the key is back: the plan is back"
+        );
+        assert!(s.review.problems.is_empty(), "{:?}", s.review.problems);
     }
 
     #[test]

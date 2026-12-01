@@ -180,20 +180,21 @@ impl State {
             super::pipeline_screen::refresh(self);
         }
         // The saved copy is rebuilt too, so a scan alone never makes the form look edited.
+        let could_run = |s: &State| {
+            s.pipeline
+                .form
+                .as_ref()
+                .map(|f| f.backend_problem().is_none())
+        };
+        let before = could_run(self);
         for f in [self.pipeline.form.as_mut(), self.pipeline.saved.as_mut()]
             .into_iter()
             .flatten()
         {
             f.rescan(&snap);
         }
-        // A plan prepared for a backend that just stopped running is not applied: Review plans it again.
-        if self.review.change.is_some()
-            && self
-                .pipeline
-                .form
-                .as_ref()
-                .is_some_and(|f| f.backend_problem().is_some())
-        {
+        // The chosen backend started or stopped running: Review plans again, so Apply never holds a stale plan.
+        if before.is_some() && before != could_run(self) {
             super::review::refresh(self);
         }
         let prev = self.snapshot.replace(*snap);
