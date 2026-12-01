@@ -421,6 +421,22 @@ mod tests {
     }
 
     #[test]
+    fn a_rescan_that_loses_the_backend_drops_the_prepared_plan() {
+        let mut s = on_review(Some(
+            "[checks]\ncommand = \"cargo test\"\n[decision]\nbackend = \"jev\"\n",
+        ));
+        let mut snap = real();
+        snap.decision.jev.key = true;
+        s.apply(Msg::Detected(Box::new(snap.clone())));
+        crate::tui::review::refresh(&mut s);
+        assert!(s.review.change.is_some(), "a keyed Jev has a plan to apply");
+        snap.decision.jev.key = false;
+        s.apply(Msg::Detected(Box::new(snap)));
+        assert!(s.review.change.is_none(), "the plan went with the key");
+        assert!(s.review.problems.iter().any(|p| p.contains("no key")));
+    }
+
+    #[test]
     fn without_a_check_command_there_is_nothing_to_apply_and_it_says_why() {
         let mut s = on_review(None);
         assert!(s.review.change.is_none());

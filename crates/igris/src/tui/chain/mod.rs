@@ -909,6 +909,9 @@ mod tests {
             !st.dirty,
             "a plan is not an unsaved edit: q must still quit at once"
         );
+        let snap = st.snapshot.clone().expect("a scan");
+        st.apply(Msg::Detected(Box::new(snap)));
+        assert!(!st.dirty, "a scan between the plan and q is no edit either");
         assert_eq!(update(&mut st, Action::Quit), Eff::Quit);
     }
 
