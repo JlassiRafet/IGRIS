@@ -241,6 +241,18 @@ tmux send-keys -t "$CH" Left; chain_wait "Builder: which agent" 5
 tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
 echo "ok  chain: a missing agent opens its install question with the line to copy; Left goes back"
+# A mouse: a click on the action row confirms, a click on an answered line asks that question again.
+click() { # column, row (1-based): a left press and release as the terminal sends them
+  tmux send-keys -t "$CH" -l $'\033[<0;'"$1;$2"$'M'; sleep 0.1; tmux send-keys -t "$CH" -l $'\033[<0;'"$1;$2"$'m'
+}
+row_of() { tmux capture-pane -t "$CH" -p | grep -n "$1" | head -1 | cut -d: -f1; }
+start_chain "$FAKES/a"
+chain_wait "Assistant: how do you send tasks" 60
+click 6 "$(row_of 'Enter  Use')"; chain_wait "Builder: which agent" 5
+click 8 "$(row_of 'Assistant  ')"; chain_wait "Assistant: how do you send tasks" 5
+tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
+tmux kill-session -t "$CH" 2>/dev/null || true
+echo "ok  chain: a click on the action row confirms and a click on an answered line goes back"
 # B: Claude Code is installed but logged out: after both answers the Connect question offers the
 #    login and a live check; the fake check answers at once and the chain reaches its end.
 cat > "$FAKES/b/claude" <<'FAKE'

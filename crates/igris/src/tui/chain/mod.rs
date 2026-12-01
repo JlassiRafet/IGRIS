@@ -24,6 +24,30 @@ pub fn enabled(var: Option<&str>) -> bool {
 /// Do what a chain choice asked. Only fixed commands from the catalog run: an install is the
 /// tool's verified `install` argv (never for a tool without one), a check its `check` argv, a login
 /// the method's own command on the terminal.
+/// A click: the same as the key it stands for. Out of range or without a scan, nothing happens.
+pub fn click(s: &mut State, a: Action) -> Effect {
+    let (Some(c), Some(snap)) = (s.chain.as_mut(), s.snapshot.as_ref()) else {
+        return Effect::None;
+    };
+    let want = match a {
+        Action::ChainPick(i) if c.typing.is_none() && i < c.choices(snap).len() => {
+            c.cursor = i;
+            None
+        }
+        Action::ChainConfirm if c.typing.is_some() => {
+            c.type_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            None
+        }
+        Action::ChainConfirm => c.enter(snap),
+        Action::ChainTo(k) if c.typing.is_none() => {
+            c.go_to(k, snap);
+            None
+        }
+        _ => None,
+    };
+    want.map_or(Effect::None, |w| run(s, w))
+}
+
 pub fn run(s: &mut State, w: Want) -> Effect {
     match w {
         Want::Install(id) => {
@@ -413,6 +437,33 @@ mod tests {
         assert_eq!(u.step, Step::Reviewer);
         key(&mut u, Some(&s), k(KeyCode::Left));
         assert_eq!(u.step, Step::Builder);
+    }
+
+    /// The app on the Builder question (the Assistant answered with its default).
+    fn at_builder_app() -> State {
+        let mut st = State::new((100, 30));
+        st.chain = Some(ChainUi::new());
+        st.apply(WorkerMsg::Detected(Box::new(ready())));
+        st.chain.as_mut().unwrap().enter(&ready());
+        st
+    }
+
+    #[test]
+    fn a_click_does_what_the_matching_key_does() {
+        let mut st = at_builder_app();
+        let before = st.chain.as_ref().unwrap().cursor;
+        assert_eq!(update(&mut st, Action::ChainPick(1)), Eff::None);
+        assert_eq!(st.chain.as_ref().unwrap().cursor, 1);
+        assert_ne!(before, 1);
+        // Out of range: nothing moves.
+        update(&mut st, Action::ChainPick(99));
+        assert_eq!(st.chain.as_ref().unwrap().cursor, 1);
+        // The action row is Enter.
+        update(&mut st, Action::ChainConfirm);
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Reviewer);
+        // An answered line goes back to its question.
+        update(&mut st, Action::ChainTo(2));
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Builder);
     }
 
     #[test]

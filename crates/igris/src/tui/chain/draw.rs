@@ -1,7 +1,9 @@
 //! The chain screen: header band, history of answered questions, the active question with its
 //! hint right under the options, and a one-line footer. Pure drawing of a `ChainUi`.
 use super::model::{ChainUi, Choice, Mark, Step, Tried, Work, name};
+use crate::tui::action::Action;
 use crate::tui::apply::DiffLine;
+use crate::tui::hit::HitMap;
 use crate::tui::input::Input;
 use crate::tui::style::{GLOW, GUIDE, GUIDE_GLOW, Role, SHEEN, VIOLET, rgb};
 use crate::tui::theme::{ColorDepth, Glyphs, Theme};
@@ -82,7 +84,22 @@ fn option_prefix(m: &Marks) -> usize {
     w(m.rail) + 1 + w(m.bar) + 2 + w(m.on)
 }
 
+#[cfg(test)]
 pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme, tick: usize) {
+    draw_with(f, area, ui, snap, t, tick, &mut HitMap::default());
+}
+
+/// `draw`, and what a click on each row does: an option moves the highlight, the action row
+/// confirms, an answered line asks its question again.
+pub fn draw_with(
+    f: &mut Frame,
+    area: Rect,
+    ui: &ChainUi,
+    snap: &Snapshot,
+    t: &Theme,
+    tick: usize,
+    hits: &mut HitMap,
+) {
     let big = area.height >= layout::TALL_HEIGHT && t.glyphs == Glyphs::Unicode;
     let a = layout::compute(area, big);
     header::draw_band(f, a.band, t, tick, big);
@@ -117,6 +134,12 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
             ])
         })
         .collect();
+    let answered = lines.len();
+    let row_at = |line: usize| Rect::new(body.x, body.y + line as u16, body.width, 1);
+    let on_screen = |line: usize| line < usize::from(body.height);
+    for i in (0..answered).filter(|i| on_screen(*i)) {
+        hits.add(row_at(i), Action::ChainTo(i));
+    }
     let notes = ui.note();
     let fixed = FIXED_ROWS + notes.len();
     // The box is as tall as its wrapped text, but leaves the question and two options on screen.
@@ -181,6 +204,18 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
                 .position(|(_, i)| *i == Some(ui.cursor))
                 .unwrap_or(0);
             let start = (at + 1).saturating_sub(room);
+            for (line, i) in rows
+                .iter()
+                .skip(start)
+                .take(room)
+                .map(|(_, i)| *i)
+                .enumerate()
+            {
+                let line = lines.len() + line;
+                if let (Some(i), true) = (i, ui.typing.is_none() && on_screen(line)) {
+                    hits.add(row_at(line), Action::ChainPick(i));
+                }
+            }
             lines.extend(rows.into_iter().skip(start).take(room).map(|(l, _)| l));
             for note in &notes {
                 let room = usize::from(body.width).saturating_sub(4);
@@ -191,6 +226,9 @@ pub fn draw(f: &mut Frame, area: Rect, ui: &ChainUi, snap: &Snapshot, t: &Theme,
                         t.style(Role::Dim),
                     ),
                 ]));
+            }
+            if on_screen(lines.len()) {
+                hits.add(row_at(lines.len()), Action::ChainConfirm);
             }
             lines.push(action_row(ui, &options, &m, t, tick));
         }
@@ -618,6 +656,63 @@ mod tests {
         (0..h)
             .map(|y| (0..w).map(|x| b[(x, y)].symbol().to_string()).collect())
             .collect()
+    }
+
+    /// The screen's text and what a click on each row does.
+    fn render_hits(ui: &ChainUi, s: &Snapshot, w: u16, h: u16) -> (Vec<String>, HitMap) {
+        let t = theme(Glyphs::Unicode);
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let mut hits = HitMap::default();
+        term.draw(|f| draw_with(f, f.area(), ui, s, &t, 0, &mut hits))
+            .unwrap();
+        let b = term.backend().buffer().clone();
+        let rows = (0..h)
+            .map(|y| (0..w).map(|x| b[(x, y)].symbol().to_string()).collect())
+            .collect();
+        (rows, hits)
+    }
+
+    fn click_on(rows: &[String], hits: &HitMap, text: &str) -> Option<Action> {
+        let y = rows.iter().position(|r| r.contains(text))?;
+        let x = rows[y].find(text)?;
+        hits.at(rows[y][..x].chars().count() as u16 + 1, y as u16)
+    }
+
+    #[test]
+    fn options_the_action_row_and_answered_lines_carry_a_click() {
+        let s = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedIn)]);
+        let u = at_builder(&s);
+        let (rows, hits) = render_hits(&u, &s, 110, 34);
+        assert_eq!(
+            click_on(&rows, &hits, "Codex CLI"),
+            Some(Action::ChainPick(1))
+        );
+        assert_eq!(
+            click_on(&rows, &hits, "Claude Code  "),
+            Some(Action::ChainPick(0))
+        );
+        assert_eq!(
+            click_on(&rows, &hits, "Enter  Use"),
+            Some(Action::ChainConfirm)
+        );
+        assert_eq!(
+            click_on(&rows, &hits, "Workspace"),
+            Some(Action::ChainTo(0))
+        );
+        assert_eq!(
+            click_on(&rows, &hits, "Terminal only"),
+            Some(Action::ChainTo(1))
+        );
+        assert_eq!(
+            click_on(&rows, &hits, "Builder: which agent"),
+            None,
+            "the question itself is not a button"
+        );
+        // An open field takes the keys: no option is a click target then.
+        let mut u = at_builder(&s);
+        u.typing = Some(crate::tui::input::Input::new("x"));
+        let (rows, hits) = render_hits(&u, &s, 110, 34);
+        assert_eq!(click_on(&rows, &hits, "Codex CLI"), None);
     }
 
     /// The first question, the Assistant.

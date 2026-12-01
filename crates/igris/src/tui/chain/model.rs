@@ -1266,6 +1266,61 @@ impl ChainUi {
 
     /// One step back; the answer of the step landed on, and every later one, is cleared. From an
     /// install or connect question it goes back to choose another agent.
+    /// A click on the answered line `k` (0 is Workspace): that question is asked again, and its
+    /// answer and every answer after it are forgotten. What came before stays.
+    pub fn go_to(&mut self, k: usize, snap: &Snapshot) {
+        // A running sample is not abandoned: its worker cannot be stopped from here.
+        if self.test.sample_running {
+            return;
+        }
+        let Some(label) = self.history(snap).into_iter().nth(k).map(|r| r.0) else {
+            return;
+        };
+        let order = [
+            ("Assistant", Step::Assistant),
+            ("Builder", Step::Builder),
+            ("Reviewer", Step::Reviewer),
+            ("Decision", Step::Decision),
+            ("Checks", Step::Pipeline),
+            ("Test tools", Step::Verify),
+            ("Save", Step::Link),
+            ("Try it", Step::Test),
+        ];
+        let Some(at) = order.iter().position(|(l, _)| *l == label) else {
+            return; // Workspace has no question to go back to
+        };
+        if at == 0 {
+            self.assistant = None;
+        }
+        if at <= 1 {
+            self.builder = None;
+        }
+        if at <= 2 {
+            self.reviewer = None;
+        }
+        if at <= 3 {
+            self.decision = None;
+        }
+        if at <= 4 {
+            self.check = None;
+        }
+        if at <= 5 {
+            self.verified = false;
+        }
+        if at <= 6 {
+            self.linked = false;
+            self.link = None;
+            self.scroll = 0;
+        }
+        self.tested = false;
+        self.tried = Tried::Skipped;
+        self.step = order[at].1;
+        self.subject = None;
+        self.typing = None;
+        self.hint = None;
+        self.reset_cursor(snap);
+    }
+
     pub fn back(&mut self, snap: &Snapshot) {
         // A message belongs to the question it was shown on.
         self.hint = None;
@@ -2232,6 +2287,68 @@ mod tests {
             (u.step, u.assistant.as_deref()),
             (Step::Builder, Some("openclaw"))
         );
+    }
+
+    #[test]
+    fn going_to_an_answered_line_asks_that_question_again_and_forgets_what_followed() {
+        let s = ready();
+        let mut u = at_assistant(&s);
+        u.enter(&s);
+        finish_agents(&mut u, &s);
+        assert_eq!(u.step, Step::Pipeline);
+        u.go_to(2, &s);
+        assert_eq!(
+            (
+                u.step,
+                u.builder.clone(),
+                u.reviewer.clone(),
+                u.decision.clone()
+            ),
+            (Step::Builder, None, None, None)
+        );
+        assert_eq!(
+            u.assistant.as_deref(),
+            Some("cli"),
+            "what came before stays"
+        );
+        u.go_to(1, &s);
+        assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
+        // The last answered line is the question just before the open one: one step back.
+        let mut u = at_assistant(&s);
+        u.enter(&s);
+        u.go_to(1, &s);
+        assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
+        // The first line (Workspace) has no question to go back to.
+        u.go_to(0, &s);
+        assert_eq!((u.step, u.assistant.clone()), (Step::Assistant, None));
+    }
+
+    #[test]
+    fn a_click_on_an_answered_line_while_connect_is_open_asks_that_question() {
+        // Claude is installed but logged out: after both agents are answered, Connect opens for it.
+        let s = snap(&[("claude", true, LoggedOut), ("codex", true, LoggedIn)]);
+        let mut u = at_assistant(&s);
+        u.enter(&s);
+        u.cursor = ordered(&s).iter().position(|a| a.kind == "claude").unwrap();
+        u.enter(&s);
+        u.cursor = ordered(&s).iter().position(|a| a.kind == "codex").unwrap();
+        u.enter(&s);
+        assert_eq!(u.step, Step::Connect, "builder {:?}", u.builder);
+        let rows: Vec<String> = u.history(&s).into_iter().map(|r| r.0).collect();
+        assert_eq!(rows, ["Workspace", "Assistant", "Builder", "Reviewer"]);
+        u.go_to(3, &s);
+        assert_eq!(
+            (
+                u.step,
+                u.builder.is_some(),
+                u.reviewer.clone(),
+                u.subject.clone()
+            ),
+            (Step::Reviewer, true, None, None),
+            "the clicked question, not the one before it"
+        );
+        u.go_to(2, &s);
+        assert_eq!((u.step, u.builder.clone()), (Step::Builder, None));
     }
 
     #[test]
