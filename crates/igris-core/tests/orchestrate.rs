@@ -516,6 +516,41 @@ fn parse_verdict_takes_the_last_matching_line_and_ignores_the_echoed_instruction
 }
 
 #[test]
+fn parse_verdict_drops_the_agents_screen_chrome_after_the_findings() {
+    let tag = "VERDICT-ab12";
+    // Codex: a tip, the "Worked for" line, the empty prompt box and its footer.
+    let codex = "VERDICT-ab12: CHANGES — no input check\n- no test for it\n  └ Tip: Use /status to see the model\n\n  Worked for 18s • 9:54 AM\n\n\n› Ask Codex to do anything\n\n  GPT-6-Luna medium · ~/.herdr/worktrees/x · Review the\n  changes on this branch\n  ← for agents · ? for shortcuts\n";
+    let (v, findings) = parse_verdict(codex, tag);
+    assert_eq!(v.map(|v| v.as_str()), Some("changes"));
+    assert_eq!(findings, "— no input check\n- no test for it");
+    // An approval carries no findings, only chrome.
+    let (v, findings) = parse_verdict(
+        "VERDICT-ab12: APPROVE\n\n  Worked for 20s • 9:56 AM\n\n› Ask Codex to do anything\n",
+        tag,
+    );
+    assert_eq!(v.map(|v| v.as_str()), Some("approve"));
+    assert_eq!(findings, "");
+    // Claude Code: the "Churned for" line and the prompt.
+    let (_, findings) = parse_verdict(
+        "VERDICT-ab12: CHANGES\n- Missing check for empty input\n\n✻ Churned for 2m 58s · done 9:18 AM\n\n❯ \n",
+        tag,
+    );
+    assert_eq!(findings, "- Missing check for empty input");
+    // A duration with no timestamp after it is chrome too.
+    let (_, findings) = parse_verdict("VERDICT-ab12: APPROVE\n✻ Churned for 7m 50s\n❯ \n", tag);
+    assert_eq!(findings, "");
+    // A finding that only looks like a timer header stays, and so does everything after it.
+    let (_, findings) = parse_verdict(
+        "VERDICT-ab12: CHANGES\n- Blocks for 5s · on every call\n1. Retries for 3s\n- no test\n",
+        tag,
+    );
+    assert_eq!(
+        findings,
+        "- Blocks for 5s · on every call\n1. Retries for 3s\n- no test"
+    );
+}
+
+#[test]
 fn a_codex_update_prompt_is_reported_as_codex_with_the_screen() {
     let w = world(true);
     w.fake.queue_ok("agent-start", "agent-start-ok.json"); // the builder starts

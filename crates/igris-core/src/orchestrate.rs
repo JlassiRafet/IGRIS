@@ -204,6 +204,33 @@ impl Verdict {
     }
 }
 
+/// A line of the agent's own screen, not of its answer: its tip line, the "Worked for 18s" line,
+/// the prompt box (`›`, `❯`) and the footer hints (`←`). The pane capture holds them after the
+/// last reply, and they would reach the builder as "findings".
+fn is_screen_chrome(line: &str) -> bool {
+    let t = line.trim_start();
+    if t.starts_with(['›', '❯', '←']) || t.starts_with("└ Tip:") {
+        return true;
+    }
+    // "✻ Churned for 7m 50s" or "Worked for 18s • 9:54 AM": a glyph, a word, `for`, a duration and
+    // maybe a timestamp. A leading ASCII bullet ("- Blocks for 5s") makes it a finding instead.
+    let mut words = t
+        .trim_start_matches(|c: char| !c.is_ascii())
+        .split_whitespace();
+    let (Some(verb), Some("for"), Some(first)) = (words.next(), words.next(), words.next()) else {
+        return false;
+    };
+    let duration = |w: &str| {
+        w.strip_suffix(['h', 'm', 's'])
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    verb.bytes().all(|b| b.is_ascii_alphabetic())
+        && duration(first)
+        && words
+            .find(|w| !duration(w))
+            .is_none_or(|w| w.starts_with(['•', '·']))
+}
+
 /// Find the reviewer's verdict: the last line that starts with `<tag>:` followed by APPROVE or
 /// CHANGES, ignoring leading terminal bullets. The tag is unique per request, so neither the
 /// echoed instruction (the tag sits mid-sentence there) nor an earlier round's verdict can match.
@@ -234,7 +261,12 @@ pub fn parse_verdict(text: &str, tag: &str) -> (Option<Verdict>, String) {
         None => (None, String::new()),
         Some((i, v, same_line)) => {
             let mut out = vec![same_line];
-            out.extend(lines[i + 1..].iter().map(|l| l.to_string()));
+            out.extend(
+                lines[i + 1..]
+                    .iter()
+                    .take_while(|l| !is_screen_chrome(l))
+                    .map(|l| l.to_string()),
+            );
             (Some(v), out.join("\n").trim().to_string())
         }
     }
