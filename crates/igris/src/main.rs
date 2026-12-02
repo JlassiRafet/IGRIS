@@ -87,6 +87,9 @@ enum Cmd {
     /// Merge an approved, green task into its base branch (fast-forward only).
     Merge {
         id: String,
+        /// Your yes for a task that finished but touches risky paths: read its diff first.
+        #[arg(long)]
+        approved: bool,
         #[arg(long)]
         config: Option<PathBuf>,
     },
@@ -195,9 +198,11 @@ fn dispatch(cmd: Cmd) -> Out {
         } => run(&repo, &task, approved, config.as_deref()),
         Cmd::Continue { id, config, yes } => resume(&id, config.as_deref(), yes),
         Cmd::Status { id } => status(id.as_deref()),
-        Cmd::Merge { id, config } => {
-            merge::run(&igris_home(), &id, config.as_deref()).map(|v| (v, 0))
-        }
+        Cmd::Merge {
+            id,
+            approved,
+            config,
+        } => merge::run(&igris_home(), &id, approved, config.as_deref()).map(|v| (v, 0)),
     }
 }
 

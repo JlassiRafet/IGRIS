@@ -40,15 +40,27 @@ pub fn is_dirty(dir: &Path) -> Result<bool, String> {
     Ok(!dirty_files(dir)?.is_empty())
 }
 
-/// Files that differ between `base` and the working tree.
+/// Files that differ between `base` and the commit the work tree stands on: what would land.
 pub fn changed_files(dir: &Path, base: &str) -> Result<Vec<String>, String> {
     // `--`: a file or folder named like the base branch must not make the revision ambiguous.
-    Ok(run(dir, &["diff", "--name-only", base, "--"])?
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect())
+    // `-z` keeps unusual names literal (no quoting); `--no-renames` lists both ends of a move, so a
+    // file leaving a risky folder is still seen.
+    Ok(run(
+        dir,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            base,
+            "HEAD",
+            "--",
+        ],
+    )?
+    .split('\0')
+    .filter(|l| !l.is_empty())
+    .map(String::from)
+    .collect())
 }
 
 /// The commit the work tree stands on.
@@ -98,4 +110,84 @@ pub fn has_branch(dir: &Path, name: &str) -> bool {
         ],
     )
     .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    fn repo(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("igris-git-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        sh(&d, &["init", "-q", "-b", "main"]);
+        d
+    }
+
+    #[test]
+    fn a_rename_reports_both_paths_so_a_risky_source_is_not_hidden() {
+        let d = repo("rename");
+        fs::create_dir_all(d.join("src/auth")).unwrap();
+        fs::write(d.join("src/auth/login.rs"), "fn login() {}\n".repeat(20)).unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        fs::create_dir_all(d.join("src/account")).unwrap();
+        sh(&d, &["mv", "src/auth/login.rs", "src/account/login.rs"]);
+        sh(&d, &["commit", "-q", "-m", "move"]);
+        let files = changed_files(&d, "HEAD~1").unwrap();
+        assert!(
+            files.contains(&"src/auth/login.rs".to_string()),
+            "{files:?}"
+        );
+        assert!(
+            files.contains(&"src/account/login.rs".to_string()),
+            "{files:?}"
+        );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unusual_file_name_is_returned_as_it_is_not_quoted() {
+        let d = repo("quote");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        fs::create_dir_all(d.join(".github/workflows")).unwrap();
+        fs::write(d.join(".github/workflows/a\tb é.yml"), "on: push").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "ci"]);
+        let files = changed_files(&d, "HEAD~1").unwrap();
+        assert_eq!(files, [".github/workflows/a\tb é.yml"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_committed_work_counts_as_changed() {
+        let d = repo("committed");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        let base = run(&d, &["rev-parse", "HEAD"]).unwrap().trim().to_string();
+        fs::write(d.join("b.txt"), "y").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "work"]);
+        // A tracked edit nobody committed is not what would land.
+        fs::write(d.join("a.txt"), "edited").unwrap();
+        assert_eq!(changed_files(&d, &base).unwrap(), ["b.txt"]);
+        let _ = fs::remove_dir_all(&d);
+    }
 }

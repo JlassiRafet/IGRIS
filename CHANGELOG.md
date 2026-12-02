@@ -6,7 +6,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [0.1.0] - 2026-12-01
 
-The first release. IGRIS asks nine questions in the terminal, writes `igris.toml` after a yes, and runs one task through a builder agent, a reviewer agent and your check command, with a decision layer that picks the agent and says when a task needs your yes.
+The first release. IGRIS asks nine questions in the terminal, writes `igris.toml` after a yes, and runs one task through a builder agent, a reviewer agent and your check command, with a decision layer that says when a task needs your yes (rules by default; Laya or Jev can only raise the risk).
 
 ### Added
 - Guided setup as the first screen: Workspace, Assistant, Builder, Reviewer, Decision, Checks, Test tools, Save, Try it. One question at a time, answered ones kept as one line, the exact `igris.toml` diff before anything is written. Keys and mouse clicks do the same. `igris --home` opens the dashboard instead.
@@ -19,6 +19,7 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 ### Changed
 - The terminal app starts only the `herdr` found on PATH. A `herdr.bin` in a repository's `igris.toml` is no longer run when you open that repository in the app (`igris run`, `doctor` and `merge` still read it).
 - The call to action and the step names are plain words: Checks, Test tools, Save, Try it.
+- Risky work waits for your yes in code, not only in the docs. More default risky words (`migrat`, `oauth`, `token`, `password`, `credential`, `sql`, `schema`, `truncate`, `release`) and paths (`igris.toml`, `.github/**`) apply to new configs; a config that already lists its own words and paths keeps them. A task whose finished work touches a risky path ends as `needs_approval` (exit 3), and `igris merge <id> --approved` is your yes.
 - A task is done only for one commit: the reviewer approves it, the checks pass on it, and `igris merge` lands that commit or nothing. Work a builder leaves uncommitted after a fix round fails the task instead of ending as done, a check fix is shown to the reviewer again, and a branch that moved after done is refused. Tasks finished by earlier builds record no commit and must be run again before they merge.
 
 ### Known limits

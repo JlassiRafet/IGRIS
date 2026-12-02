@@ -12,15 +12,29 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::path::Path;
 
-pub fn run(home: &Path, id: &str, config: Option<&Path>) -> Result<Value, Box<dyn Error>> {
+pub fn run(
+    home: &Path,
+    id: &str,
+    approved: bool,
+    config: Option<&Path>,
+) -> Result<Value, Box<dyn Error>> {
     let mut r = load_report(home, id)?;
-    let ready = r.status == Status::Done
+    // A task that finished but touches risky paths waits for the owner's yes, given with --approved.
+    let waits = r.status == Status::NeedsApproval && r.head_sha.is_some();
+    let ready = (r.status == Status::Done || waits)
         && r.checks.exit == Some(0)
         && r.verdict.as_deref() == Some("approve");
     if !ready {
         return Err(format!(
             "task {id} is not mergeable: it needs status done, checks exit 0 and a reviewer approval (it has status {:?}, checks exit {:?}, verdict {:?})",
             r.status, r.checks.exit, r.verdict
+        )
+        .into());
+    }
+    if waits && !approved {
+        return Err(format!(
+            "task {id} finished but needs your yes ({}): read the diff, then run `igris merge {id} --approved`",
+            r.reason
         )
         .into());
     }
