@@ -201,3 +201,13 @@ fn a_character_range_keeps_matching_after_case_folding() {
     let paths = vec!["_config".to_string()];
     assert_eq!(risky_files(&c, &paths), paths);
 }
+
+#[test]
+fn a_pattern_that_is_valid_stays_valid_when_its_lowercase_copy_is_not() {
+    // `[Z-a]` is a valid range; its lowercase copy `[z-a]` is reversed and must not make the config fail.
+    let mut c = cfg();
+    c.policy.risky_paths = vec!["[Z-a]*".into()];
+    assert!(igris_core::decide::risky_globs(&c.policy.risky_paths).is_ok());
+    let paths = vec!["_x".to_string()];
+    assert_eq!(risky_files(&c, &paths), paths);
+}

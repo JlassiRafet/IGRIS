@@ -41,13 +41,12 @@ pub fn risky_globs(patterns: &[String]) -> Result<GlobSet, String> {
         // The glob engine folds ASCII only, so a lowercased copy of the pattern is added as well and
         // `risky_files` also matches the lowercased path (`é` and `É`). The original stays, so a
         // range such as `[A-z]` keeps its members.
-        for pat in [p.clone(), p.to_lowercase()] {
-            b.add(
-                GlobBuilder::new(&pat)
-                    .case_insensitive(true)
-                    .build()
-                    .map_err(|e| format!("bad pattern '{p}': {}", e.kind()))?,
-            );
+        // The original must build (a bad pattern is a clear error). Its lowercase copy is best effort:
+        // folding can turn a valid range such as `[Z-a]` into a reversed one.
+        let glob = |pat: &str| GlobBuilder::new(pat).case_insensitive(true).build();
+        b.add(glob(p).map_err(|e| format!("bad pattern '{p}': {}", e.kind()))?);
+        if let Ok(low) = glob(&p.to_lowercase()) {
+            b.add(low);
         }
     }
     b.build().map_err(|e| e.to_string())
