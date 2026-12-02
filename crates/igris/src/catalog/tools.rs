@@ -438,7 +438,7 @@ pub static TOOLS: &[Tool] = &[
     // under the IGRIS folder, installs CPU PyTorch and a pinned Laya, and fetches the weights.
     Tool {
         install_line: Some(
-            "curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install-laya.sh | sh",
+            "curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGris/main/scripts/install-laya.sh | sh",
         ),
         install_source: Some(InstallSource {
             url: "https://pypi.org/project/laya/",

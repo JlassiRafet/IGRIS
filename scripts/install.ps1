@@ -1,7 +1,7 @@
 # Install igris on Windows: download the release archive, check its SHA-256 against the release's
 # SHA256SUMS, and put igris.exe in a folder of your own (no administrator rights needed).
 #
-#   irm https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/JlassiRafet/IGris/main/scripts/install.ps1 | iex
 #
 # Environment (all optional):
 #   IGRIS_VERSION      a tag such as v0.1.0 (default: the latest release; a pre-release needs this)
@@ -11,7 +11,7 @@
 #   IGRIS_REPO, IGRIS_BASE_URL  for tests
 $ErrorActionPreference = 'Stop'
 
-$Repo = if ($env:IGRIS_REPO) { $env:IGRIS_REPO } else { 'JlassiRafet/IGRIS' }
+$Repo = if ($env:IGRIS_REPO) { $env:IGRIS_REPO } else { 'JlassiRafet/IGris' }
 $Dir = if ($env:IGRIS_INSTALL_DIR) { $env:IGRIS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\igris' }
 
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {

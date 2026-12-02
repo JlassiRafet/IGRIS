@@ -1,6 +1,6 @@
 [package]
 name = "igris-detect"
-description = "IGRIS detection: hardware, runtimes, agents and tools behind `igris doctor --json`."
+description = "IGris detection: hardware, runtimes, agents and tools behind `igris doctor --json`."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

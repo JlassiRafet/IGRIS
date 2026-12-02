@@ -421,7 +421,7 @@ mod tests {
         let t = tool("laya").unwrap();
         let line = t.install_line.expect("a line to copy");
         assert!(
-            line.contains("/JlassiRafet/IGRIS/") && line.ends_with("scripts/install-laya.sh | sh"),
+            line.contains("/JlassiRafet/IGris/") && line.ends_with("scripts/install-laya.sh | sh"),
             "{line}"
         );
         assert!(t.install.is_none(), "IGRIS never runs it");
