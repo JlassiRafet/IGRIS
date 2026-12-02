@@ -363,11 +363,9 @@ def chain_install_screens(binary, out, scrub, chrome):
         print("wrote", out / f"{name}.png")
 
 
-def igris_gif(binary, out, scrub, chrome):
-    """Record the real session with the wordmark's sheen moving, then render each distinct frame."""
-    repo, shim, git = demo_repo()
-    home = tempfile.mkdtemp()
-    t = Term(binary, home, repo, f"{shim}:{os.environ['PATH']}", motion=True)
+def record_gif(binary, home, repo, path, walk, out_gif, scrub, chrome, chain=False):
+    """Record `walk(t)` live with the wordmark's sheen moving, then render each distinct frame."""
+    t = Term(binary, home, repo, path, motion=True, chain=chain)
     frames, stop = [], threading.Event()
 
     def sample():
@@ -379,12 +377,14 @@ def igris_gif(binary, out, scrub, chrome):
     thread = threading.Thread(target=sample, daemon=True)
     thread.start()
     try:
-        walk_through(t, git, repo)
+        walk(t)
     finally:
         stop.set(); thread.join(); t.kill(); shutil.rmtree(home, ignore_errors=True)
     # Merge frames that look the same; each distinct frame lasts until the next one appears.
     uniq = []
     for at, ansi in frames:
+        if not re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\s", "", ansi):  # nothing drawn yet
+            continue
         if not uniq or uniq[-1][1] != ansi:
             uniq.append((at, ansi))
     end = frames[-1][0]
@@ -398,8 +398,41 @@ def igris_gif(binary, out, scrub, chrome):
     imgs = [Image.open(p).convert("RGB") for p in pngs]
     w, h = max(i.width for i in imgs), max(i.height for i in imgs)
     imgs = [i if i.size == (w, h) else i.resize((w, h)) for i in imgs]
-    save_gif(imgs, durations, out / "igris.gif")
+    save_gif(imgs, durations, out_gif)
     shutil.rmtree(work, ignore_errors=True)
+
+
+def igris_gif(binary, out, scrub, chrome):
+    """The dashboard (`igris --home`) in use."""
+    repo, shim, git = demo_repo()
+    record_gif(binary, tempfile.mkdtemp(), repo, f"{shim}:{os.environ['PATH']}",
+               lambda t: walk_through(t, git, repo), out / "dashboard.gif", scrub, chrome)
+
+
+def chain_gif(binary, out, scrub, chrome):
+    """The guided setup, the first screen of `igris`: every question once, the config as a diff, then done."""
+    repo, shim, git = demo_repo()
+    (repo / "Cargo.toml").write_text('[package]\nname = "my-app"\n')  # so the Checks question has a proposal
+    atexit.register(lambda: [(repo / f).unlink(missing_ok=True) for f in ("Cargo.toml", "igris.toml", "igris.toml.bak")])
+    private = tempfile.mkdtemp()
+    logged_in = login_shim(private)
+
+    def walk(t):
+        t.wait("Assistant: how do you send tasks"); time.sleep(1.4)
+        for want in ("Builder: which agent", "Reviewer: which agent reviews", "Decision: what decides how risky a task is",
+                     "Checks: which command proves the work is done", "Test tools: make sure every tool you chose works"):
+            t.keys("Enter"); t.wait(want); time.sleep(1.4)
+        t.keys("Enter"); t.wait("Enter  Continue", 30); time.sleep(1.4)
+        t.keys("Enter"); t.wait("Save: write these answers to igris.toml"); time.sleep(2.0)
+        t.keys("PageDown"); time.sleep(1.4)
+        t.keys("Enter"); t.wait("Wrote "); time.sleep(1.2)
+        t.keys("Enter"); t.wait("Run the sample task", 30); time.sleep(1.2)
+        t.keys("Down", "Enter"); t.wait("Setup is done"); time.sleep(2.5)
+
+    try:
+        record_gif(binary, tempfile.mkdtemp(), repo, f"{logged_in}:{shim}:{os.environ['PATH']}", walk, out / "igris.gif", scrub, chrome, chain=True)
+    finally:
+        shutil.rmtree(private, ignore_errors=True)
 
 
 def pipeline_gif(out, chrome, task=1, frame_ms=100):
@@ -436,9 +469,11 @@ def main():
     ap.add_argument("--bin", default=str(ROOT / "target/debug/igris"))
     ap.add_argument("--scrub")
     ap.add_argument("--out", default=str(ROOT / "preview"))
-    ap.add_argument("--only", choices=["wordmark", "screens", "igris", "pipeline", "chain"])
+    ap.add_argument("--only", choices=["wordmark", "screens", "igris", "chain-gif", "pipeline", "chain"])
     a = ap.parse_args()
     chrome = shutil.which("chromium") or shutil.which("google-chrome") or sys.exit("chromium not found")
+    if a.only in (None, "screens", "igris", "chain-gif", "chain") and not shutil.which("herdr"):
+        sys.exit("herdr not found on PATH: the guided setup stays on its Workspace question without it")
     scrub = []
     if a.scrub:
         scrub = [tuple(l.split("=>", 1)) for l in Path(a.scrub).read_text().splitlines() if "=>" in l]
@@ -450,6 +485,8 @@ def main():
         screens(a.bin, out, scrub, chrome)
     if a.only in (None, "igris"):
         igris_gif(a.bin, out, scrub, chrome)
+    if a.only in (None, "chain-gif"):
+        chain_gif(a.bin, out, scrub, chrome)
     if a.only in (None, "pipeline"):
         pipeline_gif(out, chrome)
     if a.only == "chain":
