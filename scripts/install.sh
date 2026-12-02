@@ -77,6 +77,7 @@ mkdir -p "$DIR"
 # rewritten in place is killed on Apple Silicon, and a running one reports "text file busy").
 # mktemp: a name nobody can plant as a symlink in a shared folder.
 new=$(mktemp "$DIR/.igris.XXXXXX")
+trap 'rm -rf "$tmp"; rm -f "$new"' EXIT
 cp "$tmp/igris" "$new"
 chmod 755 "$new"
 mv -f "$new" "$DIR/igris"

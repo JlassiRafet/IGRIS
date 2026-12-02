@@ -150,9 +150,8 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
             format!("  to {SKILL_TARGET}, then link a chat app in Hermes."),
         ]),
         Some("openclaw") => v.extend([
-            format!("Chat: add the two lines in {OPENCLAW_LINES} (github.com/JlassiRafet/IGRIS)"),
-            "  to AGENTS.md in your OpenClaw workspace, then link a chat app in OpenClaw."
-                .to_string(),
+            format!("Chat: add the two lines in {OPENCLAW_LINES}"),
+            "  (github.com/JlassiRafet/IGRIS) to AGENTS.md in your OpenClaw workspace.".to_string(),
         ]),
         _ => {}
     }
@@ -239,7 +238,7 @@ pub fn draw(f: &mut Frame, area: Rect, s: &State, t: &Theme, hits: &mut HitMap, 
     };
     if finished(s) {
         let mut lines = summary_lines(s);
-        lines.push(String::new());
+        // No blank line between them: the shortest panel has room for no more than eight rows.
         lines.extend(next_steps_lines(s));
         for (i, text) in lines.iter().enumerate() {
             let y = 2 + i as u16;
@@ -465,15 +464,29 @@ mod tests {
     }
 
     #[test]
-    fn every_next_step_line_fits_a_100_column_screen() {
+    fn every_next_step_line_fits_the_smallest_screen() {
         for a in [None, Some("cli"), Some("hermes"), Some("openclaw")] {
             for l in next_steps(a) {
                 assert!(
-                    l.chars().count() <= 98,
+                    l.chars().count() <= 78, // an 80-column window less its margins
                     "{} columns: {l}",
                     l.chars().count()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_chat_destination_is_visible_on_the_shortest_panel() {
+        use crate::tui::tools_screen::AssistantChoice;
+        for (id, want) in [
+            ("hermes", "~/.hermes/skills/igris/SKILL.md"),
+            ("openclaw", "your OpenClaw workspace"),
+        ] {
+            let mut s = green();
+            s.tools.assistant = AssistantChoice::Tool(id);
+            let (text, _) = render_h(&s, 15);
+            assert!(text.contains(want), "{id} at 15 rows:\n{text}");
         }
     }
 

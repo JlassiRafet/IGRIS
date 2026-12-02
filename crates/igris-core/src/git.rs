@@ -101,11 +101,9 @@ pub fn default_branch(dir: &Path) -> Option<String> {
         ],
     )
     .is_ok()
-        && let Ok(r) = run(
-            dir,
-            &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-        )
-        && let Some(b) = r.trim().strip_prefix("origin/")
+        // The full name: `--short` prints `remotes/origin/x` when a local branch is named `origin/x`.
+        && let Ok(r) = run(dir, &["symbolic-ref", "refs/remotes/origin/HEAD"])
+        && let Some(b) = r.trim().strip_prefix("refs/remotes/origin/")
         && has_branch(dir, b)
     {
         return Some(b.to_string());
@@ -158,6 +156,28 @@ mod tests {
         let d = repo("unborn");
         sh(&d, &["symbolic-ref", "HEAD", "refs/heads/trunk2"]);
         assert_eq!(default_branch(&d).as_deref(), Some("trunk2"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_remote_head_is_followed_even_when_a_local_branch_shares_its_short_name() {
+        let d = repo("collide");
+        fs::write(d.join("f"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["branch", "develop"]);
+        // A local branch named `origin/develop` makes `--short` print `remotes/origin/develop`.
+        sh(&d, &["branch", "origin/develop"]);
+        sh(&d, &["update-ref", "refs/remotes/origin/develop", "HEAD"]);
+        sh(
+            &d,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/develop",
+            ],
+        );
+        assert_eq!(default_branch(&d).as_deref(), Some("develop"));
         let _ = fs::remove_dir_all(&d);
     }
 
