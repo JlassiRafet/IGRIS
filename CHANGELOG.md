@@ -19,6 +19,7 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 ### Changed
 - The terminal app starts only the `herdr` found on PATH. A `herdr.bin` in a repository's `igris.toml` is no longer run when you open that repository in the app (`igris run`, `doctor` and `merge` still read it).
 - The call to action and the step names are plain words: Checks, Test tools, Save, Try it.
+- The README is rebuilt: install per OS, a why table, a FAQ, and a GIF and screenshots recorded from the guided setup (#152).
 - Risky work waits for your yes in code, not only in the docs. More default risky words (`migrat`, `oauth`, `token`, `password`, `credential`, `sql`, `schema`, `truncate`, `release`) and paths (`igris.toml`, `.github/**`) apply to new configs; a config that already lists its own words and paths keeps them. A task whose finished work touches a risky path ends as `needs_approval` (exit 3), and `igris merge <id> --approved` is your yes.
 - A task is done only for one commit: the reviewer approves it, the checks pass on it, and `igris merge` lands that commit or nothing. Work a builder leaves uncommitted after a fix round fails the task instead of ending as done, a check fix is shown to the reviewer again, and a branch that moved after done is refused. Tasks finished by earlier builds record no commit and must be run again before they merge.
 
@@ -27,7 +28,7 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 - A sample task that passes removes its Herdr workspace; a failed or blocked one stays open to inspect (#145).
 - The findings sent to the builder no longer hold the reviewer agent's own screen (tip line, "Worked for" line, prompt box, footer) (#144).
 - The task reports and the decision log under `~/.igris` are created readable by their owner only (0700 and 0600 on Unix). An earlier install keeps its modes: run `chmod -R go-rwx ~/.igris` once (#149).
-- A second audit of the safety gates (#151): the app's sample task no longer passes the repository's `agents` arguments (`--settings`, `--mcp-config`) to the agents, so a cloned repository cannot start code through the app (a user who needs a permission flag may see the sample stop as `blocked`); `igris merge` reads the config before it merges and refuses a commit other than the one that was reviewed; changes hidden from `git status` (`showUntrackedFiles=no`, `--skip-worktree`, `--assume-unchanged`) count as uncommitted; risky paths match whatever the case; a tag named like the branch no longer breaks the branch name.
+- A second audit of the safety gates (#151): the app's sample task no longer passes the repository's `agents` arguments (`--settings`, `--mcp-config`) to the agents, so a cloned repository cannot start code through the app (a user who needs a permission flag may see the sample stop as `blocked`); `igris merge` reads the config before it merges and refuses a commit other than the one that was reviewed; changes hidden from `git status` (`showUntrackedFiles=no`, and a content change, deletion, link swap or executable-bit change on a `--skip-worktree` or `--assume-unchanged` file) count as uncommitted, while a sparse checkout's absent files do not; risky paths match whatever the case, non-ASCII letters included; a tag named like the branch no longer breaks the branch name.
 - The Hermes skill names what the assistant must never do on its own: merge, `--yes`, `--approved`, a retry after a failure and any key press in a Herdr pane (#143).
 
 ### Known limits
@@ -36,7 +37,6 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 - Jev was called live with 12 invented tasks: no errors, 180 to 440 ms each. All 8 risky tasks asked for your yes and 1 of 4 harmless tasks asked too (a model only raises the risk, so it fails closed). The sample is small and its wording was not tuned. Laya takes about 20 s on its first call on CPU.
 - OpenClaw was measured once, with one small hosted model and a stand-in `igris`; a larger model and a full run were not tried. IGRIS has no live check for OpenClaw.
 - `continue --yes` presses keys only for Claude Code 2.1.332 and the recorded Codex dialog; the Codex run was never done end to end.
-- The preview images in `preview/` still show the earlier dashboard.
 - The Linux release needs glibc 2.35 or newer.
 - A task category (feature, bug fix, read-only) is not decided yet; only risk and the need for your yes are (planned for 0.1.1).
 - A reviewer that cannot review (a usage limit, a missing folder) is read as a request for changes and spends fix rounds (#146). A new worktree makes Claude Code and Codex ask to trust the folder, so a task stops as `blocked` until you answer it in Herdr (#147).
