@@ -114,9 +114,10 @@ pub fn default_branch(dir: &Path) -> Option<String> {
         .map(String::from)
         .or_else(|| {
             // symbolic-ref, not rev-parse: it also names the branch of a repository with no commit.
-            run(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+            // The full name: `--short` prints `heads/x` when a tag is also called `x`.
+            run(dir, &["symbolic-ref", "--quiet", "HEAD"])
                 .ok()
-                .map(|b| b.trim().to_string())
+                .and_then(|b| b.trim().strip_prefix("refs/heads/").map(String::from))
                 .filter(|b| !b.is_empty())
         })
 }
@@ -178,6 +179,19 @@ mod tests {
             ],
         );
         assert_eq!(default_branch(&d).as_deref(), Some("develop"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_current_branch_is_named_in_full_when_a_tag_shares_its_name() {
+        let d = repo("tagged");
+        fs::write(d.join("f"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["branch", "-m", "main", "release"]);
+        // With a tag `release`, `--short` prints `heads/release`.
+        sh(&d, &["tag", "release"]);
+        assert_eq!(default_branch(&d).as_deref(), Some("release"));
         let _ = fs::remove_dir_all(&d);
     }
 

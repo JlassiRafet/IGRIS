@@ -137,13 +137,13 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
         "Next steps".to_string(),
         "  igris run --task \"<your task>\"   start a task".to_string(),
         "  igris doctor                     check this machine again".to_string(),
-        "  igris continue <id>              carry on after you answer an agent in Herdr"
-            .to_string(),
+        "  igris continue <id>              carry on after you answer in Herdr".to_string(),
     ];
     match assistant {
         Some("cli") => v.extend([
-            format!("Chat later: copy {SKILL} (github.com/JlassiRafet/IGRIS)"),
-            format!("  to {SKILL_TARGET}, then set up a chat app in Hermes."),
+            format!("Chat later: copy {SKILL}"),
+            format!("  from github.com/JlassiRafet/IGRIS to {SKILL_TARGET},"),
+            "  then set up a chat app in Hermes.".to_string(),
         ]),
         Some("hermes") => v.extend([
             format!("Chat: copy {SKILL} (github.com/JlassiRafet/IGRIS)"),
@@ -390,7 +390,11 @@ mod tests {
     }
 
     fn render_h(s: &State, h: u16) -> (String, HitMap) {
-        let mut term = Terminal::new(TestBackend::new(100, h)).unwrap();
+        render_wh(s, 100, h)
+    }
+
+    fn render_wh(s: &State, w: u16, h: u16) -> (String, HitMap) {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut hits = HitMap::default();
         let t = Theme::detect(&Env::default());
         term.draw(|f| draw(f, f.area(), s, &t, &mut hits, true))
@@ -398,7 +402,7 @@ mod tests {
         let buf = term.backend().buffer().clone();
         let text = (0..h)
             .map(|y| {
-                (0..100u16)
+                (0..w)
                     .map(|x| buf[(x, y)].symbol().to_string())
                     .collect::<String>()
             })
@@ -468,10 +472,38 @@ mod tests {
         for a in [None, Some("cli"), Some("hermes"), Some("openclaw")] {
             for l in next_steps(a) {
                 assert!(
-                    l.chars().count() <= 78, // an 80-column window less its margins
+                    l.chars().count() <= 76, // an 80-column window less its margins
                     "{} columns: {l}",
                     l.chars().count()
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn the_source_and_destination_are_whole_on_the_smallest_panel() {
+        use crate::tui::tools_screen::AssistantChoice;
+        let hermes = [
+            "examples/hermes/igris/SKILL.md",
+            "github.com/JlassiRafet/IGRIS",
+            "~/.hermes/skills/igris/SKILL.md",
+        ];
+        let openclaw = [
+            "examples/openclaw/AGENTS.md",
+            "github.com/JlassiRafet/IGRIS",
+            "OpenClaw workspace",
+        ];
+        // 80 columns less the margins, 15 rows: the smallest the app supports.
+        for (assistant, wants) in [
+            (AssistantChoice::CliOnly, hermes),
+            (AssistantChoice::Tool("hermes"), hermes),
+            (AssistantChoice::Tool("openclaw"), openclaw),
+        ] {
+            let mut s = green();
+            s.tools.assistant = assistant;
+            let (text, _) = render_wh(&s, 78, 15);
+            for w in wants {
+                assert!(text.contains(w), "`{w}` is cut:\n{text}");
             }
         }
     }
