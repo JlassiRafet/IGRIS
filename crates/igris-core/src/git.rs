@@ -64,6 +64,29 @@ pub fn current_branch(dir: &Path) -> Result<String, String> {
     run(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).map(|s| s.trim().to_string())
 }
 
+/// The branch tasks start from: the remote's default, else the first of main, master, trunk or
+/// develop that exists, else the branch the repository is on. `None` outside a repository (or on a
+/// detached HEAD with none of those).
+pub fn default_branch(dir: &Path) -> Option<String> {
+    if let Ok(r) = run(
+        dir,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    ) && let Some(b) = r.trim().strip_prefix("origin/")
+        && has_branch(dir, b)
+    {
+        return Some(b.to_string());
+    }
+    ["main", "master", "trunk", "develop"]
+        .into_iter()
+        .find(|b| has_branch(dir, b))
+        .map(String::from)
+        .or_else(|| {
+            current_branch(dir)
+                .ok()
+                .filter(|b| b != "HEAD" && !b.is_empty())
+        })
+}
+
 pub fn has_branch(dir: &Path, name: &str) -> bool {
     run(
         dir,

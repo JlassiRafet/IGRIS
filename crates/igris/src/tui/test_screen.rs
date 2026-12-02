@@ -142,13 +142,13 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
     ];
     match assistant {
         Some("cli") => v.push(format!(
-            "Chat later: copy {SKILL} to {SKILL_TARGET}, then set up a chat app in Hermes."
+            "Chat later: copy {SKILL} from github.com/JlassiRafet/IGRIS to {SKILL_TARGET}, then set up a chat app in Hermes."
         )),
         Some("hermes") => v.push(format!(
-            "Chat: copy {SKILL} to {SKILL_TARGET}, then link a chat app in Hermes."
+            "Chat: copy {SKILL} from github.com/JlassiRafet/IGRIS to {SKILL_TARGET}, then link a chat app in Hermes."
         )),
         Some("openclaw") => v.push(format!(
-            "Chat: add the two lines in {OPENCLAW_LINES} to AGENTS.md in your OpenClaw workspace, then link a chat app in OpenClaw."
+            "Chat: add the two lines in {OPENCLAW_LINES} (github.com/JlassiRafet/IGRIS) to AGENTS.md in your OpenClaw workspace, then link a chat app in OpenClaw."
         )),
         _ => {}
     }
