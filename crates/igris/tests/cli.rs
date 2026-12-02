@@ -463,6 +463,23 @@ fn merge_refuses_when_the_repo_is_not_on_the_base_branch() {
 }
 
 #[test]
+fn what_igris_writes_about_a_task_is_private_to_its_owner() {
+    // Reports hold the task text and a tail of the agents' screens; decisions.jsonl holds task ids.
+    let e = env();
+    let id = finished_task(&e);
+    let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&e.home), 0o700, "the IGRIS home folder");
+    assert_eq!(mode(&e.home.join("tasks")), 0o700, "the tasks folder");
+    let report = e.home.join("tasks").join(format!("{id}.json"));
+    assert_eq!(mode(&report), 0o600, "a task report");
+    assert_eq!(
+        mode(&e.home.join("decisions.jsonl")),
+        0o600,
+        "the decision log"
+    );
+}
+
+#[test]
 fn merge_fast_forwards_cleans_up_and_logs_the_outcome() {
     let e = env();
     e.fake.on("worktree-remove", "worktree-remove.json");

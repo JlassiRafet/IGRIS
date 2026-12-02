@@ -18,6 +18,8 @@ IGRIS runs on your machine and drives other tools. The parts most worth testing:
 
 IGRIS has no telemetry and runs no server. It talks to local model servers on 127.0.0.1 only to detect them. The one network call IGRIS makes itself is to the hosted decision model Jev, and only if you select it: it sends the task text to `api.typesafe.ai` through `curl`, with the key read from `TYPESAFE_API_KEY` and passed on stdin. Any code you paste into the task text is sent too.
 
+The task reports and the decision log under `~/.igris` (or `IGRIS_HOME`) hold the task text and a tail of the agents' screens. Folders and files IGRIS creates there are readable by their owner only (0700 and 0600 on Unix). An install made by an earlier build keeps its older modes: run `chmod -R go-rwx ~/.igris` once.
+
 ## Verifying a download
 
 `scripts/install.sh` and `install.ps1` check each archive against the release's `SHA256SUMS`. Releases tagged after this change also carry a GitHub build-provenance attestation. To check an archive came from this repository's release workflow (`--signer-workflow` rejects an archive attested by any other workflow):

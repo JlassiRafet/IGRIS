@@ -162,12 +162,11 @@ fn now() -> u64 {
 /// Append one JSON line; the file is never rewritten.
 fn append(path: &Path, v: &Value) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        crate::private::create_dir_all(dir)?;
     }
     let mut line = serde_json::to_string(v).map_err(std::io::Error::other)?;
     line.push('\n');
-    std::fs::OpenOptions::new()
-        .create(true)
+    crate::private::file_options()
         .append(true)
         .open(path)?
         .write_all(line.as_bytes())
