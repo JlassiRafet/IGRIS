@@ -435,7 +435,7 @@ def chain_gif(binary, out, scrub, chrome):
         shutil.rmtree(private, ignore_errors=True)
 
 
-def pipeline_gif(out, chrome, task=1, frame_ms=100):
+def pipeline_gif(out, chrome, task=1, frame_ms=200):
     """Record the pipeline page. Its clock is virtual: ?at=MS draws exactly that moment, so every frame is exact."""
     base = (ROOT / "site/pipeline-src/index.html").as_uri() + f"?task={task}&at="
     args = [chrome, *CHROME]
