@@ -24,7 +24,8 @@ pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// Files that are modified, staged or untracked, as `XY path` (`??` is untracked). Read with
 /// `-z`, so a name with a space or non-ASCII characters comes through as it is on disk.
 pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
-    let out = run(dir, &["status", "--porcelain", "-z"])?;
+    // `-unormal`: a repository's own `status.showUntrackedFiles=no` must not hide new files.
+    let out = run(dir, &["status", "--porcelain", "-z", "-unormal"])?;
     let mut entries = out.split('\0').filter(|e| !e.is_empty());
     let mut files = Vec::new();
     while let Some(e) = entries.next() {
@@ -33,7 +34,86 @@ pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
         }
         files.push(e.to_string());
     }
+    files.extend(hidden_changes(dir)?);
     Ok(files)
+}
+
+/// Files whose changes `git status` is told to ignore (`--skip-worktree`, `--assume-unchanged`) but
+/// that differ from HEAD on disk: content, a deletion, a link in place of a file, or the executable
+/// bit. A sparse checkout's excluded files (`--skip-worktree`) are not on disk, so they do not count.
+fn hidden_changes(dir: &Path) -> Result<Vec<String>, String> {
+    let on = |key: &str| run(dir, &["config", "--bool", key]).map_or(true, |v| v.trim() != "false");
+    let (filemode, symlinks) = (on("core.filemode"), on("core.symlinks"));
+    let listed = run(dir, &["ls-files", "-v", "-z"])?;
+    let mut changed = Vec::new();
+    for e in listed.split('\0').filter(|e| e.len() > 2) {
+        let (tag, path) = (e.as_bytes()[0], &e[2..]);
+        // `S` is skip-worktree, a lowercase tag assume-unchanged (`s`: both).
+        let sparse = tag.eq_ignore_ascii_case(&b'S');
+        if !sparse && !tag.is_ascii_lowercase() {
+            continue;
+        }
+        let Ok(meta) = dir.join(path).symlink_metadata() else {
+            if !sparse {
+                changed.push(format!(" D {path}"));
+            }
+            continue;
+        };
+        let Some((mode, blob)) = head_entry(dir, path) else {
+            continue;
+        };
+        let disk_mode = if meta.is_symlink() {
+            "120000"
+        } else if meta.is_file() && filemode && is_executable(&meta) {
+            "100755"
+        } else if meta.is_file() {
+            "100644"
+        } else {
+            continue; // a folder or a submodule: not a file git hides here
+        };
+        // Without symlink support git writes a link as a plain file holding its target.
+        let head_mode = match mode.as_str() {
+            "120000" if !symlinks => "100644",
+            m if filemode || m == "120000" => m,
+            _ => "100644",
+        };
+        let same_content = if meta.is_symlink() && symlinks {
+            std::fs::read_link(dir.join(path))
+                .ok()
+                .map(|t| t.to_string_lossy().into_owned())
+                == run(dir, &["cat-file", "blob", &blob]).ok()
+        } else {
+            run(dir, &["hash-object", "--", path]).is_ok_and(|h| h.trim() == blob)
+        };
+        if disk_mode != head_mode || !same_content {
+            changed.push(format!(" M {path}"));
+        }
+    }
+    Ok(changed)
+}
+
+/// `(mode, blob id)` of a path in HEAD, or `None` when HEAD does not have it or it is a submodule.
+fn head_entry(dir: &Path, path: &str) -> Option<(String, String)> {
+    // A name like `:(literal)x` must not be read as pathspec magic.
+    let out = run(
+        dir,
+        &["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", path],
+    )
+    .ok()?;
+    let mut f = out.split('\t').next()?.split(' ');
+    let (mode, kind, blob) = (f.next()?, f.next()?, f.next()?);
+    (kind == "blob").then(|| (mode.to_string(), blob.to_string()))
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o100 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// The copies the app makes before it rewrites `igris.toml` (`igris.toml.bak`, `igris.toml.bak.N`),
@@ -82,8 +162,15 @@ pub fn toplevel(dir: &Path) -> Result<PathBuf, String> {
     run(dir, &["rev-parse", "--show-toplevel"]).map(|s| PathBuf::from(s.trim()))
 }
 
+/// The branch HEAD is on, by its own name (`rev-parse --abbrev-ref` prints `heads/x` when a tag is
+/// also called `x`); `HEAD` on a detached HEAD.
 pub fn current_branch(dir: &Path) -> Result<String, String> {
-    run(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).map(|s| s.trim().to_string())
+    // Still an error outside a repository, as before.
+    run(dir, &["rev-parse", "--git-dir"])?;
+    Ok(run(dir, &["symbolic-ref", "--quiet", "HEAD"])
+        .ok()
+        .and_then(|b| b.trim().strip_prefix("refs/heads/").map(String::from))
+        .unwrap_or_else(|| "HEAD".to_string()))
 }
 
 /// The branch tasks start from: the remote's default, else the first of main, master, trunk or
@@ -192,6 +279,140 @@ mod tests {
         // With a tag `release`, `--short` prints `heads/release`.
         sh(&d, &["tag", "release"]);
         assert_eq!(default_branch(&d).as_deref(), Some("release"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn work_hidden_from_git_status_still_counts_as_dirty() {
+        let d = repo("hidden");
+        fs::write(d.join("tracked.txt"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        assert!(!is_dirty(&d).unwrap());
+        // An untracked file that `status.showUntrackedFiles=no` would hide.
+        sh(&d, &["config", "status.showUntrackedFiles", "no"]);
+        fs::write(d.join("new.txt"), "y").unwrap();
+        assert!(is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        fs::remove_file(d.join("new.txt")).unwrap();
+        // A change that `--skip-worktree` or `--assume-unchanged` would hide.
+        for flag in ["--skip-worktree", "--assume-unchanged"] {
+            let undo = flag.replace("--", "--no-");
+            sh(&d, &["update-index", flag, "tracked.txt"]);
+            assert!(!is_dirty(&d).unwrap(), "{flag} on an unchanged file");
+            fs::write(d.join("tracked.txt"), "changed").unwrap();
+            assert!(is_dirty(&d).unwrap(), "{flag}: {:?}", dirty_files(&d));
+            fs::write(d.join("tracked.txt"), "x").unwrap();
+            sh(&d, &["update-index", undo.as_str(), "tracked.txt"]);
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_hidden_deletion_counts_as_dirty_but_a_sparse_exclusion_does_not() {
+        let d = repo("hiddendel");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        fs::write(d.join("b.txt"), "y").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        // A file git was told to ignore, then deleted.
+        sh(&d, &["update-index", "--assume-unchanged", "a.txt"]);
+        fs::remove_file(d.join("a.txt")).unwrap();
+        assert!(is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        sh(&d, &["update-index", "--no-assume-unchanged", "a.txt"]);
+        sh(&d, &["checkout", "--", "a.txt"]);
+        assert!(!is_dirty(&d).unwrap());
+        // A sparse checkout leaves a file out on purpose.
+        sh(&d, &["sparse-checkout", "set", "--no-cone", "/a.txt"]);
+        assert!(!d.join("b.txt").exists());
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hidden_mode_or_type_change_counts_as_dirty() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let d = repo("hiddenmode");
+        fs::write(d.join("run.sh"), "echo hi\n").unwrap();
+        fs::write(d.join("data.txt"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["config", "core.filemode", "true"]);
+        sh(
+            &d,
+            &["update-index", "--assume-unchanged", "run.sh", "data.txt"],
+        );
+        // Same content, new executable bit.
+        fs::set_permissions(d.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_dirty(&d).unwrap(), "exec bit: {:?}", dirty_files(&d));
+        fs::set_permissions(d.join("run.sh"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        // A file replaced by a link.
+        fs::remove_file(d.join("data.txt")).unwrap();
+        symlink("run.sh", d.join("data.txt")).unwrap();
+        assert!(is_dirty(&d).unwrap(), "symlink: {:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_sparse_exclusion_that_is_also_assumed_unchanged_is_not_dirty() {
+        let d = repo("sparse-both");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        fs::write(d.join("b.txt"), "y").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["sparse-checkout", "set", "--no-cone", "/a.txt"]);
+        sh(&d, &["update-index", "--assume-unchanged", "b.txt"]);
+        assert!(!d.join("b.txt").exists());
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_named_like_a_pathspec_is_still_checked() {
+        let d = repo("magic");
+        fs::write(d.join(":(literal)tracked"), "x").unwrap();
+        fs::write(d.join("tracked"), "other").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(
+            &d,
+            &["update-index", "--assume-unchanged", ":(literal)tracked"],
+        );
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        fs::write(d.join(":(literal)tracked"), "changed").unwrap();
+        assert!(is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_without_symlink_support_is_not_dirty() {
+        use std::os::unix::fs::symlink;
+        let d = repo("nosymlinks");
+        symlink("target.txt", d.join("link")).unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        // With core.symlinks=false git writes the link as a plain file holding the target.
+        sh(&d, &["config", "core.symlinks", "false"]);
+        fs::remove_file(d.join("link")).unwrap();
+        fs::write(d.join("link"), "target.txt").unwrap();
+        sh(&d, &["update-index", "--assume-unchanged", "link"]);
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        fs::write(d.join("link"), "elsewhere").unwrap();
+        assert!(is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_current_branch_is_its_own_name_even_when_a_tag_shares_it() {
+        let d = repo("curtag");
+        fs::write(d.join("f"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["tag", "main"]);
+        assert_eq!(current_branch(&d).unwrap(), "main");
         let _ = fs::remove_dir_all(&d);
     }
 

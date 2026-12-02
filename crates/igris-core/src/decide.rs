@@ -7,7 +7,7 @@
 
 use crate::config::Config;
 use crate::judge::{Judgment, Verdict, combine, verdict};
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -37,7 +37,17 @@ pub struct Decision {
 pub fn risky_globs(patterns: &[String]) -> Result<GlobSet, String> {
     let mut b = GlobSetBuilder::new();
     for p in patterns {
-        b.add(Glob::new(p).map_err(|e| format!("bad pattern '{p}': {}", e.kind()))?);
+        // Case-insensitive: `Migrations/` and `.ENV` are the same folder and file on macOS and Windows.
+        // The glob engine folds ASCII only, so a lowercased copy of the pattern is added as well and
+        // `risky_files` also matches the lowercased path (`é` and `É`). The original stays, so a
+        // range such as `[A-z]` keeps its members.
+        // The original must build (a bad pattern is a clear error). Its lowercase copy is best effort:
+        // folding can turn a valid range such as `[Z-a]` into a reversed one.
+        let glob = |pat: &str| GlobBuilder::new(pat).case_insensitive(true).build();
+        b.add(glob(p).map_err(|e| format!("bad pattern '{p}': {}", e.kind()))?);
+        if let Ok(low) = glob(&p.to_lowercase()) {
+            b.add(low);
+        }
     }
     b.build().map_err(|e| e.to_string())
 }
@@ -81,10 +91,13 @@ pub fn risky_files(cfg: &Config, paths: &[String]) -> Vec<String> {
         Ok(set) => paths
             .iter()
             .filter(|p| {
-                set.is_match(p)
-                    || Path::new(p)
-                        .file_name()
-                        .is_some_and(|n| set.is_match(Path::new(n)))
+                let low = p.to_lowercase();
+                [p.as_str(), low.as_str()].into_iter().any(|p| {
+                    set.is_match(p)
+                        || Path::new(p)
+                            .file_name()
+                            .is_some_and(|n| set.is_match(Path::new(n)))
+                })
             })
             .cloned()
             .collect(),

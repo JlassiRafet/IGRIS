@@ -1,5 +1,7 @@
 use igris_core::config::Config;
-use igris_core::decide::{Decision, Kind, decide, igris_home_from, log_decision, log_outcome};
+use igris_core::decide::{
+    Decision, Kind, decide, igris_home_from, log_decision, log_outcome, risky_files,
+};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::fs;
@@ -153,4 +155,59 @@ fn igris_home_prefers_the_env_var_then_dot_igris_in_home() {
         igris_home_from(some(""), some("/home/u")),
         PathBuf::from("/home/u/.igris")
     );
+}
+
+#[test]
+fn risky_paths_match_whatever_the_case_of_the_folder_or_file() {
+    // macOS and Windows keep the case a person typed; `Migrations/` is still the migrations folder.
+    let mut c = cfg();
+    c.policy.risky_paths = vec![
+        "**/migrations/**".into(),
+        ".env*".into(),
+        "**/auth/**".into(),
+    ];
+    let paths: Vec<String> = [
+        "db/Migrations/001.sql",
+        ".ENV",
+        "src/Auth/login.rs",
+        "src/readme.md",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(risky_files(&c, &paths), paths[..3].to_vec());
+}
+
+#[test]
+fn risky_paths_match_non_ascii_letters_whatever_their_case() {
+    // The glob engine folds ASCII only: `é` and `É` must still be the same folder.
+    let mut c = cfg();
+    c.policy.risky_paths = vec!["**/sécurité/**".into(), "ÉPICE.*".into()];
+    let paths: Vec<String> = [
+        "SÉCURITÉ/key.txt",
+        "src/Sécurité/a.rs",
+        "épice.txt",
+        "src/lib.rs",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(risky_files(&c, &paths), paths[..3].to_vec());
+}
+
+#[test]
+fn a_character_range_keeps_matching_after_case_folding() {
+    // `[A-z]` includes `_`; folding the pattern to `[a-z]` alone would lose it.
+    let mut c = cfg();
+    c.policy.risky_paths = vec!["[A-z]*".into()];
+    let paths = vec!["_config".to_string()];
+    assert_eq!(risky_files(&c, &paths), paths);
+}
+
+#[test]
+fn a_pattern_that_is_valid_stays_valid_when_its_lowercase_copy_is_not() {
+    // `[Z-a]` is a valid range; its lowercase copy `[z-a]` is reversed and must not make the config fail.
+    let mut c = cfg();
+    c.policy.risky_paths = vec!["[Z-a]*".into()];
+    assert!(igris_core::decide::risky_globs(&c.policy.risky_paths).is_ok());
+    let paths = vec!["_x".to_string()];
+    assert_eq!(risky_files(&c, &paths), paths);
 }

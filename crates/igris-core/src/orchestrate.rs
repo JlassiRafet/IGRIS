@@ -930,7 +930,7 @@ impl Orchestrator<'_> {
                 }
             };
             let prompt = format!(
-                "Review the changes on this branch: run `git diff {}` and read the changed files. This is a read-only review: do not edit, create or delete anything.\n\nFinish your reply with one line that starts with {tag}: and then the word APPROVE or the word CHANGES. If you ask for changes, list each finding on the lines after it.",
+                "Review the changes on this branch: run `git diff {} --` and read the changed files. This is a read-only review: do not edit, create or delete anything.\n\nFinish your reply with one line that starts with {tag}: and then the word APPROVE or the word CHANGES. If you ask for changes, list each finding on the lines after it.",
                 r.base
             );
             if !self.ask(r, "reviewer", &prompt, timeout)? {
@@ -1077,7 +1077,11 @@ impl Orchestrator<'_> {
             .decisions
             .iter()
             .any(|d| d.question == "risk" && d.answer == "high");
-        r.head_sha = Some(git_head(&r.worktree)?);
+        // The commit that was reviewed and checked, not whatever HEAD is by now.
+        r.head_sha = Some(match &r.reviewed_sha {
+            Some(reviewed) => reviewed.clone(),
+            None => git_head(&r.worktree)?,
+        });
         if high && !r.approved {
             // The work is finished and checked, but the owner never said yes to a risky change:
             // the yes is the merge flag.
