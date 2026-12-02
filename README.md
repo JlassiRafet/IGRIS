@@ -31,7 +31,7 @@ IGRIS runs a small team of AI coding tools and keeps them honest. You give it a 
 
 ## Why IGRIS
 
-| | |
+| Feature | What it means |
 |---|---|
 | **Two agents, not one** | The builder never reviews its own work. Pick any pair, for example Claude Code builds and Codex reviews. |
 | **Your tests have the last word** | Done means an approving review and exit code 0 from your own check command. |
@@ -78,7 +78,8 @@ igris
 
 1. **Workspace**: [Herdr](https://herdr.dev) runs each agent in its own pane. IGRIS offers its documented install if it is missing.
 2. **Assistant**: Hermes Agent, OpenClaw, or Terminal only. A chat assistant takes requests from a chat app; Terminal only means you start tasks with `igris run`.
-3. **Builder** and 4. **Reviewer**: the agents you have, ready ones first. One agent can do both; the review then runs in a new session. A missing agent opens its install question, a logged-out one its login and a live check.
+3. **Builder**: the agent that writes the code. The agents you have are listed, ready ones first. A missing agent opens its install question, a logged-out one its login and a live check.
+4. **Reviewer**: the agent that reads the diff. It can be the same agent as the builder; the review then runs in a new session.
 5. **Decision**: what decides how risky a task is. **Rules** (built in, the default), **Laya** (a small model on this machine, optional), or **Jev** (hosted: your task text leaves this machine, and its key comes from the `TYPESAFE_API_KEY` environment variable, which IGRIS never stores).
 6. **Checks**: the command that proves a task is done. IGRIS proposes one from the files it finds.
 7. **Test tools**: one live check per chosen tool, with its time. (A check of an agent is a real, tiny model call.)
