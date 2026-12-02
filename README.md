@@ -1,6 +1,6 @@
 <p align="center"><img src="preview/wordmark.png" alt="IGRIS" width="440"></p>
 
-<p align="center"><b>Build · Review · Verify</b><br>One AI agent writes the code, another reviews it, your tests decide. On your own machine.</p>
+<p align="center"><b>The multi-agent orchestrator for your terminal.</b><br>Ask, decide, build, review, check, report: one pipeline, on your own machine.</p>
 
 <p align="center">
   <a href="https://github.com/JlassiRafet/IGRIS/releases"><img alt="Release" src="https://img.shields.io/github/v/release/JlassiRafet/IGRIS?include_prereleases&color=7c5cff"></a>
@@ -23,7 +23,11 @@
 
 IGRIS runs a small team of AI coding tools and keeps them honest. You give it a task. One agent builds it in its own git worktree, a different agent reviews the diff, and a command you choose (`cargo test`, `npm test`, anything) decides whether the work is done. Anything risky waits for your yes, and nothing merges without it.
 
-It is a terminal app and a set of commands. It does not resell or proxy any model: each tool keeps its own login and your own subscription or key.
+- **One pipeline:** ask, decide, build, review, check, report.
+- **One agent is enough:** it reviews its own work in a fresh session. Two different agents are better.
+- **Your own subscriptions:** IGRIS does not resell or proxy any model; each tool keeps its own login.
+- **Send tasks from any device:** connect a chat assistant and ask from your phone, tablet or another computer while the work runs on your machine.
+- **One command installs it, nine questions set it up.**
 
 ## Why IGRIS
 
