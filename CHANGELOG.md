@@ -27,6 +27,7 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 - A sample task that passes removes its Herdr workspace; a failed or blocked one stays open to inspect (#145).
 - The findings sent to the builder no longer hold the reviewer agent's own screen (tip line, "Worked for" line, prompt box, footer) (#144).
 - The task reports and the decision log under `~/.igris` are created readable by their owner only (0700 and 0600 on Unix). An earlier install keeps its modes: run `chmod -R go-rwx ~/.igris` once (#149).
+- A second audit of the safety gates (#151): the app's sample task no longer passes the repository's `agents` arguments (`--settings`, `--mcp-config`) to the agents, so a cloned repository cannot start code through the app (a user who needs a permission flag may see the sample stop as `blocked`); `igris merge` reads the config before it merges and refuses a commit other than the one that was reviewed; changes hidden from `git status` (`showUntrackedFiles=no`, `--skip-worktree`, `--assume-unchanged`) count as uncommitted; risky paths match whatever the case; a tag named like the branch no longer breaks the branch name.
 - The Hermes skill names what the assistant must never do on its own: merge, `--yes`, `--approved`, a retry after a failure and any key press in a Herdr pane (#143).
 
 ### Known limits
