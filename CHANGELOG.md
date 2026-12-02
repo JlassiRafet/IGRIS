@@ -22,13 +22,24 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 - Risky work waits for your yes in code, not only in the docs. More default risky words (`migrat`, `oauth`, `token`, `password`, `credential`, `sql`, `schema`, `truncate`, `release`) and paths (`igris.toml`, `.github/**`) apply to new configs; a config that already lists its own words and paths keeps them. A task whose finished work touches a risky path ends as `needs_approval` (exit 3), and `igris merge <id> --approved` is your yes.
 - A task is done only for one commit: the reviewer approves it, the checks pass on it, and `igris merge` lands that commit or nothing. Work a builder leaves uncommitted after a fix round fails the task instead of ending as done, a check fix is shown to the reviewer again, and a branch that moved after done is refused. Tasks finished by earlier builds record no commit and must be run again before they merge.
 
+### Fixed
+- The app started in a subfolder of a repository finds the repository's root, and a fresh config takes the branch the repository is on (the remote's default, else `main`, `master`, `trunk` or `develop`, else the current branch) instead of always `main`. The app's own `igris.toml.bak` copies no longer make the repository dirty for `run`, `doctor` and `merge`. `scripts/install.sh` replaces the binary through a private temporary file and removes it if the install fails. Setup messages say where to get `igris.example.toml` (#142).
+- A sample task that passes removes its Herdr workspace; a failed or blocked one stays open to inspect (#145).
+- The findings sent to the builder no longer hold the reviewer agent's own screen (tip line, "Worked for" line, prompt box, footer) (#144).
+- The task reports and the decision log under `~/.igris` are created readable by their owner only (0700 and 0600 on Unix). An earlier install keeps its modes: run `chmod -R go-rwx ~/.igris` once (#149).
+- The Hermes skill names what the assistant must never do on its own: merge, `--yes`, `--approved`, a retry after a failure and any key press in a Herdr pane (#143).
+
 ### Known limits
 - Live-proven on Linux x86_64 only. macOS and Windows build and pass the tests in CI; the install and Herdr key presses there are not proven.
 - A fresh Claude Code profile on one account started in auto mode and ran a shell command and a git commit without asking; other accounts or versions may stop at the first command, which IGRIS then reports as `blocked`.
-- Jev is covered by tests with a stand-in `curl`; no live Jev call has been run. Laya takes about 20 s on its first call on CPU.
+- Jev was called live with 12 invented tasks: no errors, 180 to 440 ms each. All 8 risky tasks asked for your yes and 1 of 4 harmless tasks asked too (a model only raises the risk, so it fails closed). The sample is small and its wording was not tuned. Laya takes about 20 s on its first call on CPU.
 - OpenClaw was measured once, with one small hosted model and a stand-in `igris`; a larger model and a full run were not tried. IGRIS has no live check for OpenClaw.
 - `continue --yes` presses keys only for Claude Code 2.1.332 and the recorded Codex dialog; the Codex run was never done end to end.
 - The preview images in `preview/` still show the earlier dashboard.
+- The Linux release needs glibc 2.35 or newer.
+- A task category (feature, bug fix, read-only) is not decided yet; only risk and the need for your yes are (planned for 0.1.1).
+- A reviewer that cannot review (a usage limit, a missing folder) is read as a request for changes and spends fix rounds (#146). A new worktree makes Claude Code and Codex ask to trust the folder, so a task stops as `blocked` until you answer it in Herdr (#147).
+- A chat assistant decides for itself when to ask. In a real Hermes run without the skill's rules it merged a task into `main` unasked; with them it asked before merging, but it pressed one key in a pane. Read an assistant's first runs before you trust it.
 
 ## [0.1.0-rc3] - 2026-11-27
 
