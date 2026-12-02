@@ -40,5 +40,6 @@ Each one needs the user's own message saying yes to that exact action, sent afte
 - `igris continue <id> --yes`: it answers an agent's trust or permission question for the user.
 - `--approved` on any command.
 - A second `igris run` for a task that failed or is blocked. Report `reason` and ask first.
+- Key presses in a Herdr pane (`herdr pane send-keys`, `herdr pane send-text`), even Escape. An update, login or trust prompt in a pane belongs to the user: report it and wait. Reading a pane is fine.
 
 A task the user asked for ends at the report. The user asked for the work, not for the merge.
