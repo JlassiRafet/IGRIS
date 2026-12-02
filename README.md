@@ -97,7 +97,7 @@ IGris decides how risky the task is, starts the builder in its own worktree, has
 
 <p align="center"><img src="preview/how-it-runs.gif" alt="One task from request to report: decide, build, review, check"></p>
 
-**Risky work asks first.** Words like migration, auth, token, SQL or release stop a task before any work and ask. A finished task that touches risky files (`.env`, SQL, migrations, auth, `igris.toml`, `.github`) ends as `needs_approval`, and `igris merge <id> --approved` is your yes. The lists live in `igris.toml`, so you can change them for your project.
+**Risky work asks first.** Words like migration, auth, token, SQL or release stop a task before any work and ask. A finished task that touches risky files (`.env`, SQL, migrations, auth, `igris.toml`, `.github`) ends as `needs_approval`, and `igris merge <id> --approved` is your yes. The lists live in `igris.toml`, so you can change them for your project. A config that sets its own lists keeps them, so add the newer words and paths to an existing config.
 
 **Blocked.** An agent sometimes asks a question in its pane, for example whether to trust a folder. IGris reports `blocked`. Answer in Herdr, then run `igris continue <id>`. With `--yes`, IGris answers the known folder-trust dialogs for you; any other question is always yours. IGris never changes an agent's permission mode.
 

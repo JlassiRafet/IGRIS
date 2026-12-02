@@ -22,7 +22,7 @@ Task reports and the decision log under `~/.igris` (or `IGRIS_HOME`) hold the ta
 
 ## Checking a download
 
-The install scripts check each archive against the release's `SHA256SUMS`. Releases also carry a GitHub build-provenance attestation. To check that an archive was built by this repository's release workflow:
+The install scripts check each archive against the release's `SHA256SUMS`. Starting with v0.1.0, releases also carry a GitHub build-provenance attestation; the earlier pre-releases (v0.1.0-rc1 to rc3) do not. To check that an archive was built by this repository's release workflow:
 
 ```sh
 gh attestation verify igris-<tag>-<target>.tar.gz --repo JlassiRafet/IGris --signer-workflow JlassiRafet/IGris/.github/workflows/release.yml
