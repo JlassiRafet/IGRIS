@@ -12,7 +12,6 @@ Thanks for helping. A few rules keep the project easy to trust.
 | `examples/` | The example `igris.toml` and the chat-assistant files (Hermes skill, OpenClaw lines). |
 | `scripts/` | The installers, their tests, the end-to-end checks and `preview.py` (README media). |
 | `preview/` | The README's images and GIFs, rebuilt by `scripts/preview.py`. |
-| `assets/logo/` | The logo source and the few exports in use. |
 | `site/` | The website (Astro) and the pipeline page it embeds. |
 | `.github/` | CI, release and Pages workflows, issue and pull request templates. |
 

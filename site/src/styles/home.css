@@ -31,7 +31,7 @@ a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--accent)
 a:hover{color:var(--accent)}
 
 .top{display:flex;justify-content:space-between;align-items:flex-start;padding:24px clamp(20px,4vw,48px)}
-.top img{width:56px;height:56px;display:block}
+.top img{width:101px;height:36px;display:block}
 .chip{display:inline-block;background:var(--ink);color:var(--pill-text);text-decoration:none;font:600 14px/1 var(--sans);padding:8px 16px;border-radius:999px}
 .chip:hover{color:var(--paper);background:var(--accent)}
 
