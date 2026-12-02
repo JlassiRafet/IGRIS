@@ -36,8 +36,18 @@ pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
+/// The copies the app makes before it rewrites `igris.toml` (`igris.toml.bak`, `igris.toml.bak.N`),
+/// untracked, and told to stay out of commits: they must not block a run, doctor or merge.
+fn is_config_backup(entry: &str) -> bool {
+    entry.strip_prefix("?? igris.toml.bak").is_some_and(|n| {
+        n.is_empty()
+            || n.strip_prefix('.')
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 pub fn is_dirty(dir: &Path) -> Result<bool, String> {
-    Ok(!dirty_files(dir)?.is_empty())
+    Ok(dirty_files(dir)?.iter().any(|e| !is_config_backup(e)))
 }
 
 /// Files that differ between `base` and the commit the work tree stands on: what would land.
@@ -127,6 +137,24 @@ mod tests {
             .unwrap()
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn igris_own_backup_of_the_config_does_not_make_the_repo_dirty() {
+        let d = repo("bak");
+        fs::write(d.join("igris.toml"), "[checks]\ncommand = \"true\"\n").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        fs::write(d.join("igris.toml.bak"), "old").unwrap();
+        fs::write(d.join("igris.toml.bak.1"), "older").unwrap();
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        // Anything else still counts: another file, or the config itself changed.
+        fs::write(d.join("notes.txt"), "x").unwrap();
+        assert!(is_dirty(&d).unwrap());
+        fs::remove_file(d.join("notes.txt")).unwrap();
+        fs::write(d.join("igris.toml"), "changed").unwrap();
+        assert!(is_dirty(&d).unwrap());
+        let _ = fs::remove_dir_all(&d);
     }
 
     fn repo(name: &str) -> PathBuf {
