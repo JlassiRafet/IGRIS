@@ -212,8 +212,24 @@ fn is_screen_chrome(line: &str) -> bool {
     if t.starts_with(['›', '❯', '←']) || t.starts_with("└ Tip:") {
         return true;
     }
-    let t = t.trim_start_matches(|c: char| !c.is_alphanumeric());
-    t.split_whitespace().nth(1) == Some("for") && (t.contains('•') || t.contains('·'))
+    // "✻ Churned for 7m 50s" or "Worked for 18s • 9:54 AM": a glyph, a word, `for`, a duration and
+    // maybe a timestamp. A leading ASCII bullet ("- Blocks for 5s") makes it a finding instead.
+    let mut words = t
+        .trim_start_matches(|c: char| !c.is_ascii())
+        .split_whitespace();
+    let (Some(verb), Some("for"), Some(first)) = (words.next(), words.next(), words.next()) else {
+        return false;
+    };
+    let duration = |w: &str| {
+        w.strip_suffix(['h', 'm', 's'])
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    verb.bytes().all(|b| b.is_ascii_alphabetic())
+        && duration(first)
+        && words
+            .skip_while(|w| duration(w))
+            .next()
+            .is_none_or(|w| w.starts_with(['•', '·']))
 }
 
 /// Find the reviewer's verdict: the last line that starts with `<tag>:` followed by APPROVE or

@@ -536,6 +536,18 @@ fn parse_verdict_drops_the_agents_screen_chrome_after_the_findings() {
         tag,
     );
     assert_eq!(findings, "- Missing check for empty input");
+    // A duration with no timestamp after it is chrome too.
+    let (_, findings) = parse_verdict("VERDICT-ab12: APPROVE\n✻ Churned for 7m 50s\n❯ \n", tag);
+    assert_eq!(findings, "");
+    // A finding that only looks like a timer header stays, and so does everything after it.
+    let (_, findings) = parse_verdict(
+        "VERDICT-ab12: CHANGES\n- Blocks for 5s · on every call\n1. Retries for 3s\n- no test\n",
+        tag,
+    );
+    assert_eq!(
+        findings,
+        "- Blocks for 5s · on every call\n1. Retries for 3s\n- no test"
+    );
 }
 
 #[test]
