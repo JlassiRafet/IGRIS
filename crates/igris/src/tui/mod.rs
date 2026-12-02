@@ -382,7 +382,7 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout()))?;
     let size = ratatui::crossterm::terminal::size()?;
     let mut state = State::new(size);
-    state.repo = opts.repo.clone();
+    state.repo = resolve_repo(&opts.repo);
     state.home = igris_core::platform::home();
     if !opts.home {
         state.chain = Some(chain::model::ChainUi::new());
@@ -551,6 +551,12 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
 fn copied_toast(text: &str, then: Option<&str>) -> String {
     let next = then.map(|t| format!("{t} ")).unwrap_or_default();
     format!("{next}Copied: {text}  (if your terminal blocks copying, run it yourself)")
+}
+
+/// The repository the app works on: the top of the git work tree the folder is in, so the config
+/// it writes is the one `igris run` and `igris doctor` read. Outside a repository, the folder as given.
+fn resolve_repo(repo: &std::path::Path) -> PathBuf {
+    igris_core::git::toplevel(repo).unwrap_or_else(|_| repo.to_path_buf())
 }
 
 #[cfg(test)]
@@ -1167,5 +1173,36 @@ mod tests {
                 rows[22]
             );
         }
+    }
+
+    #[test]
+    fn started_in_a_subfolder_the_app_works_on_the_repository_top() {
+        let d = std::env::temp_dir().join(format!("igris-top-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let sub = d.join("a/b");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&d)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let top = resolve_repo(&sub);
+        assert_eq!(
+            top.canonicalize().unwrap(),
+            d.canonicalize().unwrap(),
+            "the config goes where `igris run` and `doctor` look for it"
+        );
+        let plain = std::env::temp_dir().join(format!("igris-top-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(
+            resolve_repo(&plain),
+            plain,
+            "outside a repository nothing changes"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&plain);
     }
 }

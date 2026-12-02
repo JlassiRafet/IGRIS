@@ -137,19 +137,21 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
         "Next steps".to_string(),
         "  igris run --task \"<your task>\"   start a task".to_string(),
         "  igris doctor                     check this machine again".to_string(),
-        "  igris continue <id>              carry on after you answer an agent in Herdr"
-            .to_string(),
+        "  igris continue <id>              carry on after you answer in Herdr".to_string(),
     ];
     match assistant {
-        Some("cli") => v.push(format!(
-            "Chat later: copy {SKILL} to {SKILL_TARGET}, then set up a chat app in Hermes."
-        )),
-        Some("hermes") => v.push(format!(
-            "Chat: copy {SKILL} to {SKILL_TARGET}, then link a chat app in Hermes."
-        )),
-        Some("openclaw") => v.push(format!(
-            "Chat: add the two lines in {OPENCLAW_LINES} to AGENTS.md in your OpenClaw workspace, then link a chat app in OpenClaw."
-        )),
+        Some("cli") => v.extend([
+            format!("Chat later: copy {SKILL}"),
+            format!("  (github.com/JlassiRafet/IGRIS) to {SKILL_TARGET}"),
+        ]),
+        Some("hermes") => v.extend([
+            format!("Chat: copy {SKILL} (github.com/JlassiRafet/IGRIS)"),
+            format!("  to {SKILL_TARGET}, then link a chat app in Hermes."),
+        ]),
+        Some("openclaw") => v.extend([
+            format!("Chat: add the two lines in {OPENCLAW_LINES}"),
+            "  (github.com/JlassiRafet/IGRIS) to AGENTS.md in your OpenClaw workspace.".to_string(),
+        ]),
         _ => {}
     }
     v
@@ -235,7 +237,7 @@ pub fn draw(f: &mut Frame, area: Rect, s: &State, t: &Theme, hits: &mut HitMap, 
     };
     if finished(s) {
         let mut lines = summary_lines(s);
-        lines.push(String::new());
+        // No blank line between them: the shortest panel has room for no more than eight rows.
         lines.extend(next_steps_lines(s));
         for (i, text) in lines.iter().enumerate() {
             let y = 2 + i as u16;
@@ -387,7 +389,11 @@ mod tests {
     }
 
     fn render_h(s: &State, h: u16) -> (String, HitMap) {
-        let mut term = Terminal::new(TestBackend::new(100, h)).unwrap();
+        render_wh(s, 100, h)
+    }
+
+    fn render_wh(s: &State, w: u16, h: u16) -> (String, HitMap) {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut hits = HitMap::default();
         let t = Theme::detect(&Env::default());
         term.draw(|f| draw(f, f.area(), s, &t, &mut hits, true))
@@ -395,7 +401,7 @@ mod tests {
         let buf = term.backend().buffer().clone();
         let text = (0..h)
             .map(|y| {
-                (0..100u16)
+                (0..w)
                     .map(|x| buf[(x, y)].symbol().to_string())
                     .collect::<String>()
             })
@@ -458,6 +464,82 @@ mod tests {
                 .0
                 .contains("Chat: copy examples/hermes/igris/SKILL.md")
         );
+    }
+
+    #[test]
+    fn every_next_step_line_fits_the_smallest_screen() {
+        for a in [None, Some("cli"), Some("hermes"), Some("openclaw")] {
+            for l in next_steps(a) {
+                assert!(
+                    l.chars().count() <= 76, // an 80-column window less its margins
+                    "{} columns: {l}",
+                    l.chars().count()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_next_step_line_is_drawn_on_the_smallest_panel() {
+        use crate::tui::tools_screen::AssistantChoice;
+        for (assistant, id) in [
+            (AssistantChoice::CliOnly, Some("cli")),
+            (AssistantChoice::Tool("hermes"), Some("hermes")),
+            (AssistantChoice::Tool("openclaw"), Some("openclaw")),
+        ] {
+            let mut s = green();
+            s.tools.assistant = assistant;
+            let (text, _) = render_wh(&s, 78, 15);
+            for l in next_steps(id) {
+                assert!(
+                    text.contains(l.trim()),
+                    "`{}` is not drawn:\n{text}",
+                    l.trim()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_source_and_destination_are_whole_on_the_smallest_panel() {
+        use crate::tui::tools_screen::AssistantChoice;
+        let hermes = [
+            "examples/hermes/igris/SKILL.md",
+            "github.com/JlassiRafet/IGRIS",
+            "~/.hermes/skills/igris/SKILL.md",
+        ];
+        let openclaw = [
+            "examples/openclaw/AGENTS.md",
+            "github.com/JlassiRafet/IGRIS",
+            "OpenClaw workspace",
+        ];
+        // 80 columns less the margins, 15 rows: the smallest the app supports.
+        for (assistant, wants) in [
+            (AssistantChoice::CliOnly, hermes),
+            (AssistantChoice::Tool("hermes"), hermes),
+            (AssistantChoice::Tool("openclaw"), openclaw),
+        ] {
+            let mut s = green();
+            s.tools.assistant = assistant;
+            let (text, _) = render_wh(&s, 78, 15);
+            for w in wants {
+                assert!(text.contains(w), "`{w}` is cut:\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_chat_destination_is_visible_on_the_shortest_panel() {
+        use crate::tui::tools_screen::AssistantChoice;
+        for (id, want) in [
+            ("hermes", "~/.hermes/skills/igris/SKILL.md"),
+            ("openclaw", "your OpenClaw workspace"),
+        ] {
+            let mut s = green();
+            s.tools.assistant = AssistantChoice::Tool(id);
+            let (text, _) = render_h(&s, 15);
+            assert!(text.contains(want), "{id} at 15 rows:\n{text}");
+        }
     }
 
     #[test]

@@ -1925,7 +1925,7 @@ mod tests {
             "igris doctor",
             "igris continue <id>",
             "Chat later",
-            "set up a chat app in Hermes.",
+            "~/.hermes/skills/igris/SKILL.md",
         ] {
             assert!(text.contains(want), "{want}:\n{text}");
         }

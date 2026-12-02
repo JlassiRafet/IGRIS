@@ -331,10 +331,15 @@ pub fn load_for_form(repo: &Path, snap: &Snapshot) -> Loaded {
 
 pub fn load_for_form_in(repo: &Path, home: Option<&Path>, snap: &Snapshot) -> Loaded {
     let Ok(path) = Config::find(repo, None, home) else {
-        return Loaded::Fresh(Config {
+        let mut fresh = Config {
             agents: suggest(snap),
             ..Config::default()
-        });
+        };
+        // A repository whose branch is master or trunk must not start from "main".
+        if let Some(base) = igris_core::git::default_branch(repo) {
+            fresh.policy.base = base;
+        }
+        return Loaded::Fresh(fresh);
     };
     let shown = path.display();
     let text = match std::fs::read_to_string(&path) {
@@ -715,5 +720,49 @@ mod tests {
             f, before,
             "a refused answer changes nothing, not even the builder"
         );
+    }
+
+    #[test]
+    fn a_fresh_config_takes_the_base_branch_the_repo_is_on() {
+        let d = std::env::temp_dir().join(format!("igris-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for a in [
+            &["init", "-q", "-b", "master"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "base",
+            ],
+        ] {
+            assert!(
+                std::process::Command::new("git")
+                    .args(a)
+                    .current_dir(&d)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let home = d.join("nohome");
+        let Loaded::Fresh(c) = load_for_form_in(&d, Some(&home), &real()) else {
+            panic!("expected a fresh config");
+        };
+        assert_eq!(c.policy.base, "master");
+        // Outside a repository the default stays.
+        let plain = std::env::temp_dir().join(format!("igris-base-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&plain).unwrap();
+        let Loaded::Fresh(c) = load_for_form_in(&plain, Some(&home), &real()) else {
+            panic!("expected a fresh config");
+        };
+        assert_eq!(c.policy.base, "main");
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&plain);
     }
 }

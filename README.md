@@ -31,7 +31,7 @@ You run it from a terminal, with the keyboard, the mouse, or both. It checks wha
    igris
    ```
 
-`IGRIS_VERSION` picks a tag; without it the scripts install the latest stable release. With Rust installed you can build it instead: `cargo install --git https://github.com/JlassiRafet/IGRIS igris`.
+`IGRIS_VERSION` picks a tag; without it the scripts install the latest stable release. The Linux download is built on Ubuntu 22.04, so it needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later); on an older system, build it. With Rust installed you can build it instead: `cargo install --git https://github.com/JlassiRafet/IGRIS igris`.
 
 ## Setting up
 
