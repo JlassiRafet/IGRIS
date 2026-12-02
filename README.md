@@ -140,7 +140,7 @@ Every check has a command, for scripts and CI. Results are JSON on stdout, and t
 
 **Is it safe to let agents write code?** Each task runs in its own git worktree, review sees the committed diff, and only the reviewed commit can merge. On Linux and macOS, task reports and the decision log are readable by you alone. See [SECURITY.md](SECURITY.md).
 
-**Can an assistant merge by itself?** No. The Hermes skill forbids it, and `igris merge` is a separate command you or your assistant runs only after you say so.
+**Can an assistant merge by itself?** Not if it follows the rules: the Hermes skill and the OpenClaw lines tell it to wait for your own yes before `igris merge`, `continue --yes` or `--approved`. That is an instruction, not a lock. IGRIS enforces your yes in code only for risky tasks (`--approved`); a green task that is not risky merges when anyone runs `igris merge <id>`. Read an assistant's first runs before you trust it.
 
 **Something went wrong.** Run `igris doctor`, then open an issue with its output.
 

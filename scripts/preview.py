@@ -472,6 +472,8 @@ def main():
     ap.add_argument("--only", choices=["wordmark", "screens", "igris", "chain-gif", "pipeline", "chain"])
     a = ap.parse_args()
     chrome = shutil.which("chromium") or shutil.which("google-chrome") or sys.exit("chromium not found")
+    if a.only in (None, "screens", "igris", "chain-gif", "chain") and not shutil.which("herdr"):
+        sys.exit("herdr not found on PATH: the guided setup stays on its Workspace question without it")
     scrub = []
     if a.scrub:
         scrub = [tuple(l.split("=>", 1)) for l in Path(a.scrub).read_text().splitlines() if "=>" in l]
