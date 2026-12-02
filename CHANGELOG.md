@@ -6,7 +6,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [0.1.0] - 2026-12-01
 
-The first release. IGRIS asks nine questions in the terminal, writes `igris.toml` after a yes, and runs one task through a builder agent, a reviewer agent and your check command, with a decision layer that picks the agent and says when a task needs your yes.
+The first release. IGRIS asks nine questions in the terminal, writes `igris.toml` after a yes, and runs one task through a builder agent, a reviewer agent and your check command, with a decision layer that says when a task needs your yes (rules by default; Laya or Jev can only raise the risk).
 
 ### Added
 - Guided setup as the first screen: Workspace, Assistant, Builder, Reviewer, Decision, Checks, Test tools, Save, Try it. One question at a time, answered ones kept as one line, the exact `igris.toml` diff before anything is written. Keys and mouse clicks do the same. `igris --home` opens the dashboard instead.
