@@ -4,7 +4,7 @@ labels: [enhancement]
 body:
   - type: textarea
     id: problem
-    attributes: {label: The problem, description: "What are you trying to do that IGRIS makes hard?"}
+    attributes: {label: The problem, description: "What are you trying to do that IGris makes hard?"}
     validations: {required: true}
   - type: textarea
     id: idea

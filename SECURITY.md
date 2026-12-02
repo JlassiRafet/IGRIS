@@ -2,30 +2,32 @@
 
 ## Reporting a vulnerability
 
-Please report it privately: open a security advisory at
-<https://github.com/JlassiRafet/IGRIS/security/advisories/new>.
-Do not open a public issue for a vulnerability.
+Report it privately: open a security advisory at
+<https://github.com/JlassiRafet/IGris/security/advisories/new>.
+Please do not open a public issue for a vulnerability.
 
-Include what you found, how to reproduce it, and what an attacker could do with it. You will get a reply within 7 days.
+Say what you found, how to reproduce it, and what an attacker could do with it. You will get a reply within 7 days.
 
-## Scope
+## What IGris does and does not do
 
-IGRIS runs on your machine and drives other tools. The parts most worth testing:
+IGris runs on your machine and drives other tools. The parts most worth testing:
 
-- anything that writes or reads credentials (an API key typed into IGRIS goes straight to the tool's own command and is not stored by IGRIS);
-- the commands IGRIS runs on your behalf: install lines run only after a yes, and key presses sent only for a recorded dialog in the task's own worktree;
-- the install scripts and the release assets.
+- Anything that reads or writes credentials. IGris does not store a login or a key. A key you type goes straight to the tool's own command.
+- The commands IGris runs for you. Install commands run only after your yes. Key presses are sent only for a known dialog in the task's own worktree.
+- The install scripts and the release files.
 
-IGRIS has no telemetry and runs no server. It talks to local model servers on 127.0.0.1 only to detect them. The one network call IGRIS makes itself is to the hosted decision model Jev, and only if you select it: it sends the task text to `api.typesafe.ai` through `curl`, with the key read from `TYPESAFE_API_KEY` and passed on stdin. Any code you paste into the task text is sent too.
+IGris has no telemetry and runs no server. It talks to local model servers on 127.0.0.1 only to detect them. The one network call it makes itself is to the hosted decision model Jev, and only if you choose it. That call sends the task text (and any code you pasted into it) to Jev's service through `curl`. The key comes from the `TYPESAFE_API_KEY` environment variable and is passed on stdin.
 
-The task reports and the decision log under `~/.igris` (or `IGRIS_HOME`) hold the task text and a tail of the agents' screens. Folders and files IGRIS creates there are readable by their owner only (0700 and 0600 on Unix). An install made by an earlier build keeps its older modes: run `chmod -R go-rwx ~/.igris` once (or the same on your `IGRIS_HOME` folder, if you set one).
+Task reports and the decision log under `~/.igris` (or `IGRIS_HOME`) hold the task text and the end of the agents' screens. On Linux and macOS, only you can read them. If an earlier version created them, run `chmod -R go-rwx ~/.igris` once.
 
-## Verifying a download
+## Checking a download
 
-`scripts/install.sh` and `install.ps1` check each archive against the release's `SHA256SUMS`. Releases tagged after this change also carry a GitHub build-provenance attestation. To check an archive came from this repository's release workflow (`--signer-workflow` rejects an archive attested by any other workflow):
+The install scripts check each archive against the release's `SHA256SUMS`. Releases also carry a GitHub build-provenance attestation. To check that an archive was built by this repository's release workflow:
 
 ```sh
-gh attestation verify igris-<tag>-<target>.tar.gz --repo JlassiRafet/IGRIS --signer-workflow JlassiRafet/IGRIS/.github/workflows/release.yml
+gh attestation verify igris-<tag>-<target>.tar.gz --repo JlassiRafet/IGris --signer-workflow JlassiRafet/IGris/.github/workflows/release.yml
 ```
 
-Supported versions: only the latest release, until 1.0.
+## Supported versions
+
+Only the latest release, until 1.0.
