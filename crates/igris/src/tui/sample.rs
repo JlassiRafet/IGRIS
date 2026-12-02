@@ -2,6 +2,7 @@
 //! orchestrator, so the user sees the whole pipeline work once.
 use igris_core::config::Config;
 use igris_core::decide::igris_home;
+use igris_core::herdr::Herdr;
 use igris_core::orchestrate::{Orchestrator, Status};
 use std::cell::Cell;
 use std::error::Error;
@@ -139,6 +140,15 @@ fn said_of(r: &igris_core::orchestrate::Report) -> &str {
     }
 }
 
+/// A passed sample has nothing left to inspect: remove its Herdr workspace, so the user's Herdr is
+/// not left with two idle agents and a done task. A failed or blocked one stays open on purpose.
+/// Best effort: a removal that fails must not turn a pass into a failure.
+fn tidy(herdr: &Herdr, workspace: &str, status: Status) {
+    if matches!(status, Status::Done | Status::Merged) && !workspace.is_empty() {
+        let _ = herdr.remove_worktree(workspace);
+    }
+}
+
 /// The real thing: the user's own agents, the user's own config, one tiny task.
 pub fn run_sample_in(repo: &Path) -> Outcome {
     let cfg = match Config::load(repo, None) {
@@ -155,6 +165,7 @@ pub fn run_sample_in(repo: &Path) -> Outcome {
         };
         let r = o.run(scratch, TASK, false)?;
         keep.set(r.status == Status::Blocked);
+        tidy(&o.herdr, &r.workspace, r.status);
         Ok(outcome(r.status, &r.id, said_of(&r)))
     })
     .unwrap_or_else(|e| Outcome::Failed(e.to_string()))
@@ -175,7 +186,10 @@ pub fn resume_in(repo: &Path, id: &str) -> Outcome {
         judge: None,
     };
     let out = match o.resume(id) {
-        Ok(r) => outcome(r.status, &r.id, said_of(&r)),
+        Ok(r) => {
+            tidy(&o.herdr, &r.workspace, r.status);
+            outcome(r.status, &r.id, said_of(&r))
+        }
         Err(e) => Outcome::Failed(e.to_string()),
     };
     if !matches!(out, Outcome::Blocked(..)) {
@@ -240,6 +254,36 @@ mod tests {
         assert_eq!(seen.1.policy.base, "main");
         assert_eq!(seen.1.agents, user_cfg().agents, "the user's agents are");
         assert!(!seen.0.exists(), "removed after a success");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_passed_sample_removes_its_herdr_workspace_and_other_endings_keep_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("tidy");
+        let log = d.join("calls.log");
+        let bin = d.join("herdr");
+        std::fs::write(
+            &bin,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let h = Herdr { bin, machine: None };
+        let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+        for kept in [Status::Failed, Status::Blocked] {
+            tidy(&h, "w9", kept);
+        }
+        assert_eq!(
+            calls(),
+            "",
+            "a failed or blocked sample stays open to inspect"
+        );
+        tidy(&h, "", Status::Done);
+        assert_eq!(calls(), "", "no workspace, nothing to remove");
+        tidy(&h, "w9", Status::Done);
+        assert_eq!(calls().trim(), "worktree remove --workspace w9");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
