@@ -204,6 +204,18 @@ impl Verdict {
     }
 }
 
+/// A line of the agent's own screen, not of its answer: its tip line, the "Worked for 18s" line,
+/// the prompt box (`›`, `❯`) and the footer hints (`←`). The pane capture holds them after the
+/// last reply, and they would reach the builder as "findings".
+fn is_screen_chrome(line: &str) -> bool {
+    let t = line.trim_start();
+    if t.starts_with(['›', '❯', '←']) || t.starts_with("└ Tip:") {
+        return true;
+    }
+    let t = t.trim_start_matches(|c: char| !c.is_alphanumeric());
+    t.split_whitespace().nth(1) == Some("for") && (t.contains('•') || t.contains('·'))
+}
+
 /// Find the reviewer's verdict: the last line that starts with `<tag>:` followed by APPROVE or
 /// CHANGES, ignoring leading terminal bullets. The tag is unique per request, so neither the
 /// echoed instruction (the tag sits mid-sentence there) nor an earlier round's verdict can match.
@@ -234,7 +246,12 @@ pub fn parse_verdict(text: &str, tag: &str) -> (Option<Verdict>, String) {
         None => (None, String::new()),
         Some((i, v, same_line)) => {
             let mut out = vec![same_line];
-            out.extend(lines[i + 1..].iter().map(|l| l.to_string()));
+            out.extend(
+                lines[i + 1..]
+                    .iter()
+                    .take_while(|l| !is_screen_chrome(l))
+                    .map(|l| l.to_string()),
+            );
             (Some(v), out.join("\n").trim().to_string())
         }
     }
