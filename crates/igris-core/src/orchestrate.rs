@@ -227,8 +227,7 @@ fn is_screen_chrome(line: &str) -> bool {
     verb.bytes().all(|b| b.is_ascii_alphabetic())
         && duration(first)
         && words
-            .skip_while(|w| duration(w))
-            .next()
+            .find(|w| !duration(w))
             .is_none_or(|w| w.starts_with(['•', '·']))
 }
 
