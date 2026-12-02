@@ -42,17 +42,19 @@ pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
 /// that differ from HEAD on disk: content, a deletion, a link in place of a file, or the executable
 /// bit. A sparse checkout's excluded files (`--skip-worktree`) are not on disk, so they do not count.
 fn hidden_changes(dir: &Path) -> Result<Vec<String>, String> {
-    let filemode =
-        run(dir, &["config", "--bool", "core.filemode"]).map_or(true, |v| v.trim() != "false");
+    let on = |key: &str| run(dir, &["config", "--bool", key]).map_or(true, |v| v.trim() != "false");
+    let (filemode, symlinks) = (on("core.filemode"), on("core.symlinks"));
     let listed = run(dir, &["ls-files", "-v", "-z"])?;
     let mut changed = Vec::new();
     for e in listed.split('\0').filter(|e| e.len() > 2) {
         let (tag, path) = (e.as_bytes()[0], &e[2..]);
-        if tag != b'S' && !tag.is_ascii_lowercase() {
+        // `S` is skip-worktree, a lowercase tag assume-unchanged (`s`: both).
+        let sparse = tag.eq_ignore_ascii_case(&b'S');
+        if !sparse && !tag.is_ascii_lowercase() {
             continue;
         }
         let Ok(meta) = dir.join(path).symlink_metadata() else {
-            if tag != b'S' {
+            if !sparse {
                 changed.push(format!(" D {path}"));
             }
             continue;
@@ -69,12 +71,13 @@ fn hidden_changes(dir: &Path) -> Result<Vec<String>, String> {
         } else {
             continue; // a folder or a submodule: not a file git hides here
         };
-        let head_mode = if filemode || mode == "120000" {
-            mode.as_str()
-        } else {
-            "100644"
+        // Without symlink support git writes a link as a plain file holding its target.
+        let head_mode = match mode.as_str() {
+            "120000" if !symlinks => "100644",
+            m if filemode || m == "120000" => m,
+            _ => "100644",
         };
-        let same_content = if meta.is_symlink() {
+        let same_content = if meta.is_symlink() && symlinks {
             std::fs::read_link(dir.join(path))
                 .ok()
                 .map(|t| t.to_string_lossy().into_owned())
@@ -91,7 +94,12 @@ fn hidden_changes(dir: &Path) -> Result<Vec<String>, String> {
 
 /// `(mode, blob id)` of a path in HEAD, or `None` when HEAD does not have it or it is a submodule.
 fn head_entry(dir: &Path, path: &str) -> Option<(String, String)> {
-    let out = run(dir, &["ls-tree", "-z", "HEAD", "--", path]).ok()?;
+    // A name like `:(literal)x` must not be read as pathspec magic.
+    let out = run(
+        dir,
+        &["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", path],
+    )
+    .ok()?;
     let mut f = out.split('\t').next()?.split(' ');
     let (mode, kind, blob) = (f.next()?, f.next()?, f.next()?);
     (kind == "blob").then(|| (mode.to_string(), blob.to_string()))
@@ -343,6 +351,57 @@ mod tests {
         fs::remove_file(d.join("data.txt")).unwrap();
         symlink("run.sh", d.join("data.txt")).unwrap();
         assert!(is_dirty(&d).unwrap(), "symlink: {:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_sparse_exclusion_that_is_also_assumed_unchanged_is_not_dirty() {
+        let d = repo("sparse-both");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        fs::write(d.join("b.txt"), "y").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["sparse-checkout", "set", "--no-cone", "/a.txt"]);
+        sh(&d, &["update-index", "--assume-unchanged", "b.txt"]);
+        assert!(!d.join("b.txt").exists());
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_named_like_a_pathspec_is_still_checked() {
+        let d = repo("magic");
+        fs::write(d.join(":(literal)tracked"), "x").unwrap();
+        fs::write(d.join("tracked"), "other").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(
+            &d,
+            &["update-index", "--assume-unchanged", ":(literal)tracked"],
+        );
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        fs::write(d.join(":(literal)tracked"), "changed").unwrap();
+        assert!(is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_without_symlink_support_is_not_dirty() {
+        use std::os::unix::fs::symlink;
+        let d = repo("nosymlinks");
+        symlink("target.txt", d.join("link")).unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        // With core.symlinks=false git writes the link as a plain file holding the target.
+        sh(&d, &["config", "core.symlinks", "false"]);
+        fs::remove_file(d.join("link")).unwrap();
+        fs::write(d.join("link"), "target.txt").unwrap();
+        sh(&d, &["update-index", "--assume-unchanged", "link"]);
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        fs::write(d.join("link"), "elsewhere").unwrap();
+        assert!(is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
         let _ = fs::remove_dir_all(&d);
     }
 

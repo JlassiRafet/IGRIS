@@ -7,7 +7,7 @@
 
 use crate::config::Config;
 use crate::judge::{Judgment, Verdict, combine, verdict};
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -38,10 +38,17 @@ pub fn risky_globs(patterns: &[String]) -> Result<GlobSet, String> {
     let mut b = GlobSetBuilder::new();
     for p in patterns {
         // Case-insensitive: `Migrations/` and `.ENV` are the same folder and file on macOS and Windows.
-        // The glob engine folds ASCII only, so pattern and path are both lowercased (`é` and `É`).
-        b.add(
-            Glob::new(&p.to_lowercase()).map_err(|e| format!("bad pattern '{p}': {}", e.kind()))?,
-        );
+        // The glob engine folds ASCII only, so a lowercased copy of the pattern is added as well and
+        // `risky_files` also matches the lowercased path (`é` and `É`). The original stays, so a
+        // range such as `[A-z]` keeps its members.
+        for pat in [p.clone(), p.to_lowercase()] {
+            b.add(
+                GlobBuilder::new(&pat)
+                    .case_insensitive(true)
+                    .build()
+                    .map_err(|e| format!("bad pattern '{p}': {}", e.kind()))?,
+            );
+        }
     }
     b.build().map_err(|e| e.to_string())
 }
@@ -85,11 +92,13 @@ pub fn risky_files(cfg: &Config, paths: &[String]) -> Vec<String> {
         Ok(set) => paths
             .iter()
             .filter(|p| {
-                let p = p.to_lowercase();
-                set.is_match(&p)
-                    || Path::new(&p)
-                        .file_name()
-                        .is_some_and(|n| set.is_match(Path::new(n)))
+                let low = p.to_lowercase();
+                [p.as_str(), low.as_str()].into_iter().any(|p| {
+                    set.is_match(p)
+                        || Path::new(p)
+                            .file_name()
+                            .is_some_and(|n| set.is_match(Path::new(n)))
+                })
             })
             .cloned()
             .collect(),

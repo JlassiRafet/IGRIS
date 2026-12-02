@@ -192,3 +192,12 @@ fn risky_paths_match_non_ascii_letters_whatever_their_case() {
     .to_vec();
     assert_eq!(risky_files(&c, &paths), paths[..3].to_vec());
 }
+
+#[test]
+fn a_character_range_keeps_matching_after_case_folding() {
+    // `[A-z]` includes `_`; folding the pattern to `[a-z]` alone would lose it.
+    let mut c = cfg();
+    c.policy.risky_paths = vec!["[A-z]*".into()];
+    let paths = vec!["_config".to_string()];
+    assert_eq!(risky_files(&c, &paths), paths);
+}
