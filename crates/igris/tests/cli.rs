@@ -231,12 +231,10 @@ fn doctor_without_a_config_says_where_to_put_one() {
     let v = json_of(&o);
     assert_eq!(v["checks"][0]["id"], "config");
     assert_eq!(v["checks"][0]["ok"], false);
-    assert!(
-        v["checks"][0]["fix"]
-            .as_str()
-            .unwrap()
-            .contains("igris.example.toml")
-    );
+    let fix = v["checks"][0]["fix"].as_str().unwrap();
+    assert!(fix.contains("igris.example.toml"));
+    // The test screen draws a fix in 85 columns of a 100-column area and cuts the rest.
+    assert!(fix.chars().count() <= 85, "{fix}");
 }
 
 #[test]

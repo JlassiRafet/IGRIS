@@ -75,9 +75,11 @@ tar -xzf "$tmp/$asset" -C "$tmp"
 mkdir -p "$DIR"
 # A new file moved over the old one: never rewrite an installed binary in place (a signed binary
 # rewritten in place is killed on Apple Silicon, and a running one reports "text file busy").
-cp "$tmp/igris" "$DIR/.igris.new"
-chmod 755 "$DIR/.igris.new"
-mv -f "$DIR/.igris.new" "$DIR/igris"
+# mktemp: a name nobody can plant as a symlink in a shared folder.
+new=$(mktemp "$DIR/.igris.XXXXXX")
+cp "$tmp/igris" "$new"
+chmod 755 "$new"
+mv -f "$new" "$DIR/igris"
 echo "igris: installed $("$DIR/igris" --version) to $DIR/igris"
 
 case ":$PATH:" in

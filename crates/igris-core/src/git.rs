@@ -90,10 +90,22 @@ pub fn current_branch(dir: &Path) -> Result<String, String> {
 /// develop that exists, else the branch the repository is on. `None` outside a repository (or on a
 /// detached HEAD with none of those).
 pub fn default_branch(dir: &Path) -> Option<String> {
-    if let Ok(r) = run(
+    // `--verify` first: a dangling origin/HEAD still names its branch, which may not exist.
+    if run(
         dir,
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-    ) && let Some(b) = r.trim().strip_prefix("origin/")
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "refs/remotes/origin/HEAD",
+        ],
+    )
+    .is_ok()
+        && let Ok(r) = run(
+            dir,
+            &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        )
+        && let Some(b) = r.trim().strip_prefix("origin/")
         && has_branch(dir, b)
     {
         return Some(b.to_string());
@@ -103,9 +115,11 @@ pub fn default_branch(dir: &Path) -> Option<String> {
         .find(|b| has_branch(dir, b))
         .map(String::from)
         .or_else(|| {
-            current_branch(dir)
+            // symbolic-ref, not rev-parse: it also names the branch of a repository with no commit.
+            run(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
                 .ok()
-                .filter(|b| b != "HEAD" && !b.is_empty())
+                .map(|b| b.trim().to_string())
+                .filter(|b| !b.is_empty())
         })
 }
 
@@ -137,6 +151,35 @@ mod tests {
             .unwrap()
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn a_repository_with_no_commit_yet_takes_the_branch_it_is_on() {
+        let d = repo("unborn");
+        sh(&d, &["symbolic-ref", "HEAD", "refs/heads/trunk2"]);
+        assert_eq!(default_branch(&d).as_deref(), Some("trunk2"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_dangling_remote_head_is_not_followed() {
+        let d = repo("dangling");
+        fs::write(d.join("f"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["branch", "-M", "main"]);
+        sh(&d, &["branch", "master"]);
+        // origin/HEAD names origin/master, which does not exist.
+        sh(
+            &d,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/master",
+            ],
+        );
+        assert_eq!(default_branch(&d).as_deref(), Some("main"));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

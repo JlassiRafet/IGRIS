@@ -40,7 +40,8 @@ IGRIS_BASE_URL="file://$tmp/rel" IGRIS_VERSION=vtest IGRIS_INSTALL_DIR="$tmp/bin
 inode_after=$(ls -i "$tmp/bin/igris" | awk '{ print $1 }')
 [ "$inode_before" != "$inode_after" ] || fail "the reinstall rewrote the installed file in place"
 [ "$("$tmp/bin/igris" --version)" = "igris 9.9.9" ] || fail "the reinstalled binary does not run"
-ls "$tmp/bin" | grep -q "igris.new" && fail "a temporary file was left in the install folder"
+# -A: the staging file is hidden; only the binary may remain.
+[ "$(ls -A "$tmp/bin")" = "igris" ] || fail "a temporary file was left in the install folder: $(ls -A "$tmp/bin")"
 echo "ok  a reinstall replaces the file"
 
 # 3. A wrong checksum is refused and nothing is installed.
