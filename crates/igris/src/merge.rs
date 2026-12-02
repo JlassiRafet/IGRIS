@@ -39,6 +39,16 @@ pub fn run(
         .into());
     }
     // Reviewed and checked is a statement about one commit: land that one or nothing.
+    if let (Some(reviewed), Some(done)) = (r.reviewed_sha.as_deref(), r.head_sha.as_deref())
+        && reviewed != done
+    {
+        return Err(format!(
+            "task {id}: the reviewed commit ({}) is not the final commit ({}): run the task again",
+            &reviewed[..reviewed.len().min(8)],
+            &done[..done.len().min(8)]
+        )
+        .into());
+    }
     let tip = git::run(&r.repo, &["rev-parse", &format!("refs/heads/{}", r.branch)])
         .map(|t| t.trim().to_string())
         .map_err(|e| format!("cannot read branch {}: {e}", r.branch))?;
@@ -60,6 +70,8 @@ pub fn run(
             .into());
         }
     }
+    // Read before the merge: the merged branch may change igris.toml, and `herdr.bin` in it must not run.
+    let herdr = Config::load(&r.repo, config).map_or_else(|_| Herdr::local(), |c| herdr_of(&c));
     let on = git::current_branch(&r.repo)?;
     if on != r.base {
         return Err(format!("the repo is on '{on}': switch to {} before merging", r.base).into());
@@ -68,14 +80,13 @@ pub fn run(
         return Err("the repo has uncommitted changes: commit or stash them before merging".into());
     }
     git::run(&r.repo, &["merge", "--ff-only", &tip]).map_err(|e| {
-        format!("cannot fast-forward {} onto {}: {e}. The base moved: rebase the task branch in its worktree, then merge again", r.branch, r.base)
+        format!("cannot fast-forward {} onto {}: {e}. The base moved: run the task again on the new base (a rebased branch is a different commit and was not reviewed)", r.branch, r.base)
     })?;
     let commit = git::run(&r.repo, &["rev-parse", "--short", "HEAD"])?
         .trim()
         .to_string();
 
     // The work is merged; cleanup problems are reported, not fatal.
-    let herdr = Config::load(&r.repo, config).map_or_else(|_| Herdr::local(), |c| herdr_of(&c));
     let cleanup = match herdr.remove_worktree(&r.workspace) {
         Err(e) => {
             let left = git::run(&r.worktree, &["status", "--porcelain"]).unwrap_or_default();

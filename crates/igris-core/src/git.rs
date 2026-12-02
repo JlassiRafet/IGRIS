@@ -24,7 +24,8 @@ pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// Files that are modified, staged or untracked, as `XY path` (`??` is untracked). Read with
 /// `-z`, so a name with a space or non-ASCII characters comes through as it is on disk.
 pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
-    let out = run(dir, &["status", "--porcelain", "-z"])?;
+    // `-unormal`: a repository's own `status.showUntrackedFiles=no` must not hide new files.
+    let out = run(dir, &["status", "--porcelain", "-z", "-unormal"])?;
     let mut entries = out.split('\0').filter(|e| !e.is_empty());
     let mut files = Vec::new();
     while let Some(e) = entries.next() {
@@ -33,7 +34,32 @@ pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
         }
         files.push(e.to_string());
     }
+    files.extend(hidden_changes(dir)?);
     Ok(files)
+}
+
+/// Files whose changes `git status` is told to ignore (`--skip-worktree`, `--assume-unchanged`) but
+/// whose content on disk differs from HEAD. A sparse checkout's excluded files are not on disk, so
+/// they do not count.
+fn hidden_changes(dir: &Path) -> Result<Vec<String>, String> {
+    let listed = run(dir, &["ls-files", "-v", "-z"])?;
+    let mut changed = Vec::new();
+    for e in listed.split('\0').filter(|e| e.len() > 2) {
+        let (tag, path) = (e.as_bytes()[0], &e[2..]);
+        if tag != b'S' && !tag.is_ascii_lowercase() {
+            continue;
+        }
+        if !dir.join(path).symlink_metadata().is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let on_disk = run(dir, &["hash-object", "--", path]).map(|h| h.trim().to_string());
+        let in_head =
+            run(dir, &["rev-parse", &format!("HEAD:{path}")]).map(|h| h.trim().to_string());
+        if on_disk.is_ok() && on_disk != in_head {
+            changed.push(format!(" M {path}"));
+        }
+    }
+    Ok(changed)
 }
 
 /// The copies the app makes before it rewrites `igris.toml` (`igris.toml.bak`, `igris.toml.bak.N`),
@@ -82,8 +108,15 @@ pub fn toplevel(dir: &Path) -> Result<PathBuf, String> {
     run(dir, &["rev-parse", "--show-toplevel"]).map(|s| PathBuf::from(s.trim()))
 }
 
+/// The branch HEAD is on, by its own name (`rev-parse --abbrev-ref` prints `heads/x` when a tag is
+/// also called `x`); `HEAD` on a detached HEAD.
 pub fn current_branch(dir: &Path) -> Result<String, String> {
-    run(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).map(|s| s.trim().to_string())
+    // Still an error outside a repository, as before.
+    run(dir, &["rev-parse", "--git-dir"])?;
+    Ok(run(dir, &["symbolic-ref", "--quiet", "HEAD"])
+        .ok()
+        .and_then(|b| b.trim().strip_prefix("refs/heads/").map(String::from))
+        .unwrap_or_else(|| "HEAD".to_string()))
 }
 
 /// The branch tasks start from: the remote's default, else the first of main, master, trunk or
@@ -192,6 +225,42 @@ mod tests {
         // With a tag `release`, `--short` prints `heads/release`.
         sh(&d, &["tag", "release"]);
         assert_eq!(default_branch(&d).as_deref(), Some("release"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn work_hidden_from_git_status_still_counts_as_dirty() {
+        let d = repo("hidden");
+        fs::write(d.join("tracked.txt"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        assert!(!is_dirty(&d).unwrap());
+        // An untracked file that `status.showUntrackedFiles=no` would hide.
+        sh(&d, &["config", "status.showUntrackedFiles", "no"]);
+        fs::write(d.join("new.txt"), "y").unwrap();
+        assert!(is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        fs::remove_file(d.join("new.txt")).unwrap();
+        // A change that `--skip-worktree` or `--assume-unchanged` would hide.
+        for flag in ["--skip-worktree", "--assume-unchanged"] {
+            let undo = flag.replace("--", "--no-");
+            sh(&d, &["update-index", flag, "tracked.txt"]);
+            assert!(!is_dirty(&d).unwrap(), "{flag} on an unchanged file");
+            fs::write(d.join("tracked.txt"), "changed").unwrap();
+            assert!(is_dirty(&d).unwrap(), "{flag}: {:?}", dirty_files(&d));
+            fs::write(d.join("tracked.txt"), "x").unwrap();
+            sh(&d, &["update-index", undo.as_str(), "tracked.txt"]);
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_current_branch_is_its_own_name_even_when_a_tag_shares_it() {
+        let d = repo("curtag");
+        fs::write(d.join("f"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["tag", "main"]);
+        assert_eq!(current_branch(&d).unwrap(), "main");
         let _ = fs::remove_dir_all(&d);
     }
 

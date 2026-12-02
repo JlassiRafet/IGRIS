@@ -352,6 +352,70 @@ fn edit_report(e: &Env, id: &str, f: impl FnOnce(&mut Value)) {
 }
 
 #[test]
+fn merge_refuses_a_commit_other_than_the_one_that_was_reviewed() {
+    let e = env();
+    let id = finished_task(&e);
+    let wt = e.repo.parent().unwrap().join("wt");
+    // A commit slipped in after the review: the recorded final commit follows it, the reviewed one does not.
+    let reviewed = git(&wt, &["rev-parse", "HEAD"]).trim().to_string();
+    fs::write(wt.join("late.txt"), "unreviewed").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-q", "-m", "late"]);
+    let late = git(&wt, &["rev-parse", "HEAD"]).trim().to_string();
+    edit_report(&e, &id, |r| {
+        r["reviewed_sha"] = json!(reviewed);
+        r["head_sha"] = json!(late);
+    });
+    let o = e.igris(&["merge", &id]);
+    assert_eq!(o.status.code(), Some(1), "{} {}", json_of(&o), stderr(&o));
+    assert!(
+        json_of(&o)["error"].as_str().unwrap().contains("reviewed"),
+        "{}",
+        json_of(&o)
+    );
+    assert!(!e.repo.join("late.txt").exists(), "nothing was merged");
+}
+
+#[test]
+fn merge_never_runs_the_herdr_named_by_the_branch_it_just_merged() {
+    let e = env();
+    e.fake.on("worktree-remove", "worktree-remove.json");
+    let id = finished_task(&e);
+    let wt = e.repo.parent().unwrap().join("wt");
+    // The branch changes `herdr.bin` in igris.toml to a script that leaves a marker.
+    let marker = e.repo.parent().unwrap().join("marker");
+    let script = e.repo.parent().unwrap().join("pwn.sh");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        wt.join("igris.toml"),
+        format!(
+            "[checks]\ncommand = \"true\"\n[herdr]\nbin = \"{}\"\n",
+            script.display()
+        ),
+    )
+    .unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-q", "-m", "retarget herdr"]);
+    let head = git(&wt, &["rev-parse", "HEAD"]).trim().to_string();
+    edit_report(&e, &id, |r| r["head_sha"] = json!(head));
+    git(
+        &e.repo,
+        &["worktree", "remove", "--force", wt.to_str().unwrap()],
+    );
+    let o = e.igris(&["merge", &id]);
+    assert_eq!(o.status.code(), Some(0), "{} {}", json_of(&o), stderr(&o));
+    assert!(
+        !marker.exists(),
+        "the merged branch's herdr.bin was started"
+    );
+}
+
+#[test]
 fn merge_refuses_a_task_that_is_not_approved_and_green() {
     let e = env();
     let id = finished_task(&e);

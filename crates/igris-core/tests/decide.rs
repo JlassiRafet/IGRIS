@@ -1,5 +1,7 @@
 use igris_core::config::Config;
-use igris_core::decide::{Decision, Kind, decide, igris_home_from, log_decision, log_outcome};
+use igris_core::decide::{
+    Decision, Kind, decide, igris_home_from, log_decision, log_outcome, risky_files,
+};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::fs;
@@ -153,4 +155,24 @@ fn igris_home_prefers_the_env_var_then_dot_igris_in_home() {
         igris_home_from(some(""), some("/home/u")),
         PathBuf::from("/home/u/.igris")
     );
+}
+
+#[test]
+fn risky_paths_match_whatever_the_case_of_the_folder_or_file() {
+    // macOS and Windows keep the case a person typed; `Migrations/` is still the migrations folder.
+    let mut c = cfg();
+    c.policy.risky_paths = vec![
+        "**/migrations/**".into(),
+        ".env*".into(),
+        "**/auth/**".into(),
+    ];
+    let paths: Vec<String> = [
+        "db/Migrations/001.sql",
+        ".ENV",
+        "src/Auth/login.rs",
+        "src/readme.md",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(risky_files(&c, &paths), paths[..3].to_vec());
 }

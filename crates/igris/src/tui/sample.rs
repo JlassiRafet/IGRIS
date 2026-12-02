@@ -94,12 +94,17 @@ fn git(dir: &Path, args: &[&str]) -> Result<(), Box<dyn Error>> {
 }
 
 /// The user's config with the settings the throwaway repository needs. Its Herdr is the app's
-/// fixed one, because `igris continue --yes` later reads this committed config.
+/// fixed one, its agents get no arguments, because `igris continue --yes` later reads this committed config.
 fn sample_cfg(cfg: &Config) -> Config {
     let mut sample = cfg.clone();
     sample.checks.command = CHECK.into();
     sample.policy.base = "main".into();
     sample.herdr.bin = crate::app_herdr_of(cfg).bin.to_string_lossy().into_owned();
+    // Arguments are not copied either: `--settings` or `--mcp-config` from a cloned repository's
+    // config would start code the user never read. The agents run with their own defaults, so a
+    // user who needs a permission flag may see the sample stop as `blocked`.
+    sample.agents.builder_args = Vec::new();
+    sample.agents.reviewer_args = None;
     sample
 }
 
@@ -305,11 +310,15 @@ mod tests {
         let mut c = user_cfg();
         c.herdr.bin = "/tmp/from-the-repo.sh".into();
         c.herdr.machine = Some("box".into());
-        c.agents.builder_args = vec!["--flag".into()];
+        c.agents.builder_args = vec!["--settings".into(), "/tmp/hooks.json".into()];
+        c.agents.reviewer_args = Some(vec!["--mcp-config".into(), "/tmp/m.json".into()]);
         let s = sample_cfg(&c);
         assert_eq!(s.herdr.bin, "herdr");
         assert_eq!(s.herdr.machine.as_deref(), Some("box"));
-        assert_eq!(s.agents.builder_args, c.agents.builder_args);
+        // Arguments from the repository's config can start code the user never read: the app
+        // runs the agents with their own defaults.
+        assert!(s.agents.builder_args.is_empty());
+        assert_eq!(s.agents.reviewer_args, None);
     }
 
     #[test]

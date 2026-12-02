@@ -7,7 +7,7 @@
 
 use crate::config::Config;
 use crate::judge::{Judgment, Verdict, combine, verdict};
-use globset::{Glob, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -37,7 +37,13 @@ pub struct Decision {
 pub fn risky_globs(patterns: &[String]) -> Result<GlobSet, String> {
     let mut b = GlobSetBuilder::new();
     for p in patterns {
-        b.add(Glob::new(p).map_err(|e| format!("bad pattern '{p}': {}", e.kind()))?);
+        // Case-insensitive: `Migrations/` and `.ENV` are the same folder and file on macOS and Windows.
+        b.add(
+            GlobBuilder::new(p)
+                .case_insensitive(true)
+                .build()
+                .map_err(|e| format!("bad pattern '{p}': {}", e.kind()))?,
+        );
     }
     b.build().map_err(|e| e.to_string())
 }
