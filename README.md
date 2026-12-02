@@ -167,6 +167,10 @@ Issues and pull requests are welcome. Run the same checks CI runs: `cargo fmt --
 
 Planned: patch releases (0.1.x) for the open issues. Remote approvals and agent monitoring away from your laptop are under consideration for 0.2.0.
 
+## Support
+
+IGRIS is free and open source. If it saves you time, you can [buy me a coffee](https://www.buymeacoffee.com/JoyBoy). It is never required.
+
 ## Security
 
 Report a vulnerability privately: see [SECURITY.md](SECURITY.md). IGRIS never stores a login or a key, and it runs only fixed commands: a tool's own login, and the documented Herdr installer after you say yes.
