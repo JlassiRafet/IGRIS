@@ -38,6 +38,7 @@ The first release. IGRIS asks nine questions in the terminal, writes `igris.toml
 - OpenClaw was measured once, with one small hosted model and a stand-in `igris`; a larger model and a full run were not tried. IGRIS has no live check for OpenClaw.
 - `continue --yes` presses keys only for Claude Code 2.1.332 and the recorded Codex dialog; the Codex run was never done end to end.
 - The Linux release needs glibc 2.35 or newer.
+- The check for work hidden from `git status` compares a symlink's target as text: two different non-UTF-8 targets on an `--assume-unchanged` link read as equal.
 - A task category (feature, bug fix, read-only) is not decided yet; only risk and the need for your yes are (planned for 0.1.1).
 - A reviewer that cannot review (a usage limit, a missing folder) is read as a request for changes and spends fix rounds (#146). A new worktree makes Claude Code and Codex ask to trust the folder, so a task stops as `blocked` until you answer it in Herdr (#147).
 - A chat assistant decides for itself when to ask. In a real Hermes run without the skill's rules it merged a task into `main` unasked; with them it asked before merging, but it pressed one key in a pane. Read an assistant's first runs before you trust it.
