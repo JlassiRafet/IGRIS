@@ -1,6 +1,6 @@
 ---
 name: igris
-description: "Use when the user asks for a coding task in a git repository: run it through IGRIS (a builder agent, a reviewer agent, then the user's checks)."
+description: "Use when the user asks for a coding task in a git repository: run it through IGris (a builder agent, a reviewer agent, then the user's checks)."
 version: 0.1.0
 license: Apache-2.0
 platforms: [linux, macos, windows]
@@ -9,9 +9,9 @@ metadata:
     tags: [Coding, Orchestration, igris]
 ---
 
-# IGRIS
+# IGris
 
-IGRIS runs one coding task through a builder agent, a reviewer agent and the user's own check command. You start it with the terminal tool. You never write the code yourself.
+IGris runs one coding task through a builder agent, a reviewer agent and the user's own check command. You start it with the terminal tool. You never write the code yourself.
 
 ## Run a task
 

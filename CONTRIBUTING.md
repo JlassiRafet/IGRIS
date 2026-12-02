@@ -1,28 +1,28 @@
-# Contributing to IGRIS
+# Contributing to IGris
 
 Thanks for helping. A few rules keep the project easy to trust.
 
-## Repository layout
+## Where things are
 
 | Path | What |
 |---|---|
 | `crates/igris-core` | The pipeline: orchestrator, decision layer, config, git helpers. |
 | `crates/igris-detect` | What is installed on the machine: agents, logins, Herdr, local models. |
-| `crates/igris` | The binary: the terminal app (`src/tui/`) and the commands (`run`, `status`, `continue`, `merge`, `doctor`). |
-| `examples/` | The example `igris.toml` and the chat-assistant files (Hermes skill, OpenClaw lines). |
-| `scripts/` | The installers, their tests, the end-to-end checks and `preview.py` (README media). |
-| `preview/` | The README's images and GIFs, rebuilt by `scripts/preview.py`. |
+| `crates/igris` | The program: the terminal app (`src/tui/`) and the commands. |
+| `examples/` | The example `igris.toml` and the chat-assistant files. |
+| `scripts/` | The installers, their tests, the end-to-end checks and `preview.py`. |
+| `preview/` | The README images and GIFs, made by `scripts/preview.py`. |
 | `site/` | The website (Astro) and the pipeline page it embeds. |
-| `.github/` | CI, release and Pages workflows, issue and pull request templates. |
+| `.github/` | CI and release workflows, issue and pull request templates. |
 
 ## Set up
 
-- Rust: `rustup` installs the pinned toolchain from `rust-toolchain.toml` (1.99.1) on first build.
-- Website (optional): Node 20+ in `site/`.
+- Rust: `rustup` installs the toolchain pinned in `rust-toolchain.toml` on the first build.
+- Website (optional): Node 20 or newer, in `site/`.
 
 ## Before you open a pull request
 
-Run the same checks CI runs:
+Run what CI runs:
 
 ```sh
 cargo fmt --check
@@ -31,20 +31,17 @@ cargo test
 cargo deny check
 ```
 
-- The terminal app (`crates/igris/src/tui/`) is tested at three levels: pure state and key tests, render tests on ratatui's `TestBackend`, and `scripts/tui-e2e.sh`, which drives the real binary in a detached tmux session (`cargo build && scripts/tui-e2e.sh`; needs `tmux`).
-- The README screenshots and GIFs in `preview/` come from the real app: after a UI change run `cargo build && scripts/preview.py` (needs `tmux`, `chromium` and Pillow; `--scrub FILE` hides facts about your machine) and commit the images.
 - A bug fix starts with a test that fails without the fix.
 - New dependencies are pinned to an exact version (`=x.y.z`) and must pass `cargo deny`.
-- Never commit secrets, `.env` files, or personal paths.
+- Never commit secrets, `.env` files or personal paths.
+- After a change to the terminal app, `cargo build && scripts/tui-e2e.sh` drives the real program in tmux. To refresh the README images, run `scripts/preview.py` (needs `tmux`, `chromium` and Pillow).
 
 ## Branches and commits
 
-- Branch: `<type>/<area>-<task>`, type one of `feat`, `fix`, `docs`, `chore`.
-- Commit subject, one line, past tense: `<Action>: <what changed> (<metrics>). <key details>.`
+- Branch: `<type>/<area>-<task>`, where type is `feat`, `fix`, `docs` or `chore`.
+- Commit subject, one line, past tense: `<Action>: <what changed>`.
 - Pull requests are squash-merged once CI is green.
 
 ## License
 
-By contributing you agree your work is licensed under Apache-2.0 (section 5 of the license). No CLA.
-
-Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+By contributing you agree your work is licensed under Apache-2.0. No CLA. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
