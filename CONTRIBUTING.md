@@ -2,6 +2,20 @@
 
 Thanks for helping. A few rules keep the project easy to trust.
 
+## Repository layout
+
+| Path | What |
+|---|---|
+| `crates/igris-core` | The pipeline: orchestrator, decision layer, config, git helpers. |
+| `crates/igris-detect` | What is installed on the machine: agents, logins, Herdr, local models. |
+| `crates/igris` | The binary: the terminal app (`src/tui/`) and the commands (`run`, `status`, `continue`, `merge`, `doctor`). |
+| `examples/` | The example `igris.toml` and the chat-assistant files (Hermes skill, OpenClaw lines). |
+| `scripts/` | The installers, their tests, the end-to-end checks and `preview.py` (README media). |
+| `preview/` | The README's images and GIFs, rebuilt by `scripts/preview.py`. |
+| `assets/logo/` | The logo source and the few exports in use. |
+| `site/` | The website (Astro) and the pipeline page it embeds. |
+| `.github/` | CI, release and Pages workflows, issue and pull request templates. |
+
 ## Set up
 
 - Rust: `rustup` installs the pinned toolchain from `rust-toolchain.toml` (1.99.1) on first build.

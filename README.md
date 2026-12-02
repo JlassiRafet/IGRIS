@@ -44,11 +44,23 @@ IGRIS runs a small team of AI coding tools and keeps them honest. You give it a 
 
 No Rust and no administrator rights needed. The installer checks the download's SHA-256 before it installs.
 
-| OS | Command |
-|---|---|
-| macOS, Linux | `curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.sh \| sh` |
-| Windows (PowerShell) | `irm https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.ps1 \| iex` |
-| From source | `cargo install --git https://github.com/JlassiRafet/IGRIS igris` |
+**macOS and Linux**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.sh | sh
+```
+
+**Windows (PowerShell)**
+
+```powershell
+irm https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.ps1 | iex
+```
+
+**From source** (needs Rust)
+
+```sh
+cargo install --git https://github.com/JlassiRafet/IGRIS igris
+```
 
 Set `IGRIS_VERSION` (for example `v0.1.0`) to pick a tag. The Linux download is built on Ubuntu 22.04 and needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later); on an older system, build from source.
 
