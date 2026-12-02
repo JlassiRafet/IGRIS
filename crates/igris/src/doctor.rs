@@ -170,7 +170,7 @@ pub fn run(repo: &Path, config: Option<&Path>, detect: bool) -> Out {
     });
     if detect {
         // The snapshot sits beside `ok` and `checks`, and is printed even when a check fails:
-        // the setup app needs to see the machine before there is a config.
+        // a script or an assistant needs to see the machine before there is a config.
         let snapshot = serde_json::to_value(igris_detect::detect(&igris_detect::RealHost::new()))?;
         v.as_object_mut()
             .expect("an object")

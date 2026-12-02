@@ -217,7 +217,7 @@ def walk_through(t, git, repo, record=None):
 def wordmark(out, chrome):
     """The block-pixel wordmark with its plume, on a transparent background: the README's logo."""
     rows = ["▀█▀ █▀▀ █▀█ ▀█▀ █▀▀", "▄█▄ █▄█ █▀▄ ▄█▄ ▄▄█"]
-    glow, acc = (0xbc, 0xfa, 0xf1), (0x08, 0x79, 0xf3)
+    glow, acc = (0xb9, 0xa4, 0xff), (0x6a, 0x3d, 0xf0)  # the app wordmark (tui/wordmark.rs), a shade darker at the top so it reads on a white page too
     cells = []
     for r in range(4):
         for c in range(19):
