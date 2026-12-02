@@ -14,6 +14,7 @@ use crate::laya::LayaJudge;
 use crate::trust;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -330,9 +331,13 @@ fn task_path(home: &Path, id: &str) -> PathBuf {
 /// Write the report atomically (temp file, then rename).
 pub fn save_report(home: &Path, r: &Report) -> Result<(), OrchError> {
     let path = task_path(home, &r.id);
-    std::fs::create_dir_all(path.parent().expect("task path has a parent"))?;
+    crate::private::create_dir_all(path.parent().expect("task path has a parent"))?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(r)?)?;
+    crate::private::file_options()
+        .write(true)
+        .truncate(true)
+        .open(&tmp)?
+        .write_all(serde_json::to_string_pretty(r)?.as_bytes())?;
     Ok(std::fs::rename(tmp, path)?)
 }
 

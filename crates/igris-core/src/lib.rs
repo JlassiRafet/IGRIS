@@ -8,6 +8,7 @@ pub mod judge;
 pub mod laya;
 pub mod orchestrate;
 pub mod platform;
+pub mod private;
 pub mod proc;
 pub mod secret;
 pub mod trust;
