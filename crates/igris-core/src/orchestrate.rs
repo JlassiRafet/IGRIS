@@ -124,6 +124,9 @@ pub struct Report {
     /// approval counts only while the branch is still there; a resumed review keeps this value.
     #[serde(default)]
     pub review_head: Option<String>,
+    /// The run was started with `--approved`: the owner accepted the risk before the work.
+    #[serde(default)]
+    pub approved: bool,
     /// The commit the task ended on when it was done: `igris merge` lands this one or nothing.
     #[serde(default)]
     pub head_sha: Option<String>,
@@ -453,6 +456,7 @@ impl Orchestrator<'_> {
             judged,
             reviewed_sha: None,
             review_head: None,
+            approved,
             head_sha: None,
         };
         if needs_approval == "yes" && !approved {
@@ -482,6 +486,11 @@ impl Orchestrator<'_> {
         let mut r = self.load(id)?;
         match r.status {
             Status::Done | Status::Merged => return Ok(r),
+            Status::NeedsApproval if r.head_sha.is_some() => {
+                return Err(OrchError::Invalid(format!(
+                    "task {id} is finished and waits for your yes: read the diff, then run `igris merge {id} --approved`"
+                )));
+            }
             Status::NeedsApproval => {
                 return Err(OrchError::Invalid(format!(
                     "task {id} has not started: run it again with --approved"
@@ -1032,16 +1041,32 @@ impl Orchestrator<'_> {
             .iter()
             .any(|d| d.question == "risk" && d.answer == "high");
         r.head_sha = Some(git_head(&r.worktree)?);
-        r.status = Status::Done;
-        r.next = format!(
-            "igris merge {}{}",
-            r.id,
-            if high {
-                " (high risk: read the diff before you merge)"
+        if high && !r.approved {
+            // The work is finished and checked, but the owner never said yes to a risky change:
+            // the yes is the merge flag.
+            let files = decide::risky_files(self.cfg, &r.files_changed);
+            r.status = Status::NeedsApproval;
+            r.reason = if files.is_empty() {
+                "risk is high".into()
             } else {
-                ""
-            }
-        );
+                format!("the work touches risky paths: {}", leftovers(&files))
+            };
+            r.next = format!(
+                "read the diff, then run `igris merge {} --approved` to land it ({})",
+                r.id, r.reason
+            );
+        } else {
+            r.status = Status::Done;
+            r.next = format!(
+                "igris merge {}{}",
+                r.id,
+                if high {
+                    " (high risk: read the diff before you merge)"
+                } else {
+                    ""
+                }
+            );
+        }
         self.save(r)?;
         self.outcome(r)
     }

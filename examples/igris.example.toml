@@ -13,8 +13,8 @@ timeout_s = 900
 
 [policy]
 base = "main"
-risky_paths = [".env*", "**/*.sql", "**/migrations/**", "**/auth/**"]
-risky_words = ["migration", "deploy", "secret", "auth", "delete", "drop"]
+risky_paths = [".env*", "**/*.sql", "**/migrations/**", "**/auth/**", "igris.toml", ".github/**"]
+risky_words = ["migrat", "deploy", "secret", "auth", "oauth", "token", "password", "credential", "sql", "schema", "truncate", "release", "delete", "drop"]
 max_review_rounds = 2
 max_fix_rounds = 2
 build_timeout_s = 1800
