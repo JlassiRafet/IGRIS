@@ -23,6 +23,7 @@
 IGris runs a small team of AI coding agents and keeps them honest. You give it a task. One agent builds it in its own git worktree, another reviews the diff, and a command you choose (`cargo test`, `npm test`, anything) decides if the work is done. Risky work waits for your yes.
 
 - **One pipeline:** ask, decide, build, review, check, report.
+- **A decision layer judges risk first:** built-in rules by default, or a small local or hosted model that can only raise the risk, never lower it.
 - **One agent is enough:** it reviews its own work in a fresh session. Two different agents are better.
 - **Your tests decide:** done means an approving review and a passing check command.
 - **Risky work asks first:** only the commit that was reviewed and checked can be merged.
