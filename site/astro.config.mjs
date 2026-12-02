@@ -10,7 +10,7 @@ export default defineConfig({
 		starlight({
 			title: 'IGRIS',
 			customCss: ['./src/styles/docs.css'],
-			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/JlassiRafet/IGRIS' }],
+			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/JlassiRafet/IGris' }],
 			sidebar: [{ label: 'Docs', items: [{ label: 'Overview', slug: 'docs' }] }],
 		}),
 	],

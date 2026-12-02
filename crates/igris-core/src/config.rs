@@ -47,7 +47,7 @@ pub fn executable(kind: &str) -> &str {
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error(
-        "no igris.toml found (looked in: {0}). Run `igris` to set it up, or copy examples/igris.example.toml (github.com/JlassiRafet/IGRIS) and set checks.command"
+        "no igris.toml found (looked in: {0}). Run `igris` to set it up, or copy examples/igris.example.toml (github.com/JlassiRafet/IGris) and set checks.command"
     )]
     NotFound(String),
     #[error("cannot read {path}: {reason}")]
@@ -287,7 +287,7 @@ impl Config {
     pub fn to_toml(&self) -> String {
         let body = toml::to_string(self).unwrap_or_default();
         format!(
-            "# Written by igris. Keys are documented in examples/igris.example.toml (github.com/JlassiRafet/IGRIS).\n{body}"
+            "# Written by igris. Keys are documented in examples/igris.example.toml (github.com/JlassiRafet/IGris).\n{body}"
         )
     }
 

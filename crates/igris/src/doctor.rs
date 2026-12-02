@@ -79,7 +79,7 @@ fn checks_with(repo: &Path, config: Option<&Path>, herdr_for: fn(&Config) -> Her
         Err(e) => fail(
             "config",
             e.to_string(),
-            "run `igris` to set it up, or see igris.example.toml at github.com/JlassiRafet/IGRIS",
+            "run `igris` to set it up, or see igris.example.toml at github.com/JlassiRafet/IGris",
         ),
     });
 

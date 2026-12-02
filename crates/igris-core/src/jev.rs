@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-/// The vendor's decision route (docs.typesafe.ai, read 2026-11-30; not yet called live).
+/// The vendor's decision route (docs.typesafe.ai; called live on 2026-12-01).
 pub const URL: &str = "https://api.typesafe.ai/v1/systemone";
 /// A versioned id, never a floating alias like `jev-latest`: the calibration is for this one.
 pub const MODEL: &str = "jev-1.14.0";

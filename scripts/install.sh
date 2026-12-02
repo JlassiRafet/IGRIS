@@ -2,7 +2,7 @@
 # Install igris on Linux or macOS: download the release archive for this machine, check its
 # SHA-256 against the release's SHA256SUMS, and put `igris` in a folder of your own.
 #
-#   curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGRIS/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/JlassiRafet/IGris/main/scripts/install.sh | sh
 #
 # Environment (all optional):
 #   IGRIS_VERSION      a tag such as v0.1.0 (default: the latest release; a pre-release needs this)
@@ -11,7 +11,7 @@
 #   IGRIS_REPO, IGRIS_BASE_URL, IGRIS_UNAME_S, IGRIS_UNAME_M  for tests
 set -eu
 
-REPO=${IGRIS_REPO:-JlassiRafet/IGRIS}
+REPO=${IGRIS_REPO:-JlassiRafet/IGris}
 DIR=${IGRIS_INSTALL_DIR:-$HOME/.local/bin}
 os=${IGRIS_UNAME_S:-$(uname -s)}
 arch=${IGRIS_UNAME_M:-$(uname -m)}

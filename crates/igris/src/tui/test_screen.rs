@@ -142,15 +142,15 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
     match assistant {
         Some("cli") => v.extend([
             format!("Chat later: copy {SKILL}"),
-            format!("  (github.com/JlassiRafet/IGRIS) to {SKILL_TARGET}"),
+            format!("  (github.com/JlassiRafet/IGris) to {SKILL_TARGET}"),
         ]),
         Some("hermes") => v.extend([
-            format!("Chat: copy {SKILL} (github.com/JlassiRafet/IGRIS)"),
+            format!("Chat: copy {SKILL} (github.com/JlassiRafet/IGris)"),
             format!("  to {SKILL_TARGET}, then link a chat app in Hermes."),
         ]),
         Some("openclaw") => v.extend([
             format!("Chat: add the two lines in {OPENCLAW_LINES}"),
-            "  (github.com/JlassiRafet/IGRIS) to AGENTS.md in your OpenClaw workspace.".to_string(),
+            "  (github.com/JlassiRafet/IGris) to AGENTS.md in your OpenClaw workspace.".to_string(),
         ]),
         _ => {}
     }
@@ -505,12 +505,12 @@ mod tests {
         use crate::tui::tools_screen::AssistantChoice;
         let hermes = [
             "examples/hermes/igris/SKILL.md",
-            "github.com/JlassiRafet/IGRIS",
+            "github.com/JlassiRafet/IGris",
             "~/.hermes/skills/igris/SKILL.md",
         ];
         let openclaw = [
             "examples/openclaw/AGENTS.md",
-            "github.com/JlassiRafet/IGRIS",
+            "github.com/JlassiRafet/IGris",
             "OpenClaw workspace",
         ];
         // 80 columns less the margins, 15 rows: the smallest the app supports.
