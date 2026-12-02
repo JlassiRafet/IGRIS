@@ -39,9 +39,11 @@ pub fn dirty_files(dir: &Path) -> Result<Vec<String>, String> {
 }
 
 /// Files whose changes `git status` is told to ignore (`--skip-worktree`, `--assume-unchanged`) but
-/// whose content on disk differs from HEAD. A sparse checkout's excluded files are not on disk, so
-/// they do not count.
+/// that differ from HEAD on disk: content, a deletion, a link in place of a file, or the executable
+/// bit. A sparse checkout's excluded files (`--skip-worktree`) are not on disk, so they do not count.
 fn hidden_changes(dir: &Path) -> Result<Vec<String>, String> {
+    let filemode =
+        run(dir, &["config", "--bool", "core.filemode"]).map_or(true, |v| v.trim() != "false");
     let listed = run(dir, &["ls-files", "-v", "-z"])?;
     let mut changed = Vec::new();
     for e in listed.split('\0').filter(|e| e.len() > 2) {
@@ -49,17 +51,61 @@ fn hidden_changes(dir: &Path) -> Result<Vec<String>, String> {
         if tag != b'S' && !tag.is_ascii_lowercase() {
             continue;
         }
-        if !dir.join(path).symlink_metadata().is_ok_and(|m| m.is_file()) {
+        let Ok(meta) = dir.join(path).symlink_metadata() else {
+            if tag != b'S' {
+                changed.push(format!(" D {path}"));
+            }
             continue;
-        }
-        let on_disk = run(dir, &["hash-object", "--", path]).map(|h| h.trim().to_string());
-        let in_head =
-            run(dir, &["rev-parse", &format!("HEAD:{path}")]).map(|h| h.trim().to_string());
-        if on_disk.is_ok() && on_disk != in_head {
+        };
+        let Some((mode, blob)) = head_entry(dir, path) else {
+            continue;
+        };
+        let disk_mode = if meta.is_symlink() {
+            "120000"
+        } else if meta.is_file() && filemode && is_executable(&meta) {
+            "100755"
+        } else if meta.is_file() {
+            "100644"
+        } else {
+            continue; // a folder or a submodule: not a file git hides here
+        };
+        let head_mode = if filemode || mode == "120000" {
+            mode.as_str()
+        } else {
+            "100644"
+        };
+        let same_content = if meta.is_symlink() {
+            std::fs::read_link(dir.join(path))
+                .ok()
+                .map(|t| t.to_string_lossy().into_owned())
+                == run(dir, &["cat-file", "blob", &blob]).ok()
+        } else {
+            run(dir, &["hash-object", "--", path]).is_ok_and(|h| h.trim() == blob)
+        };
+        if disk_mode != head_mode || !same_content {
             changed.push(format!(" M {path}"));
         }
     }
     Ok(changed)
+}
+
+/// `(mode, blob id)` of a path in HEAD, or `None` when HEAD does not have it or it is a submodule.
+fn head_entry(dir: &Path, path: &str) -> Option<(String, String)> {
+    let out = run(dir, &["ls-tree", "-z", "HEAD", "--", path]).ok()?;
+    let mut f = out.split('\t').next()?.split(' ');
+    let (mode, kind, blob) = (f.next()?, f.next()?, f.next()?);
+    (kind == "blob").then(|| (mode.to_string(), blob.to_string()))
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o100 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// The copies the app makes before it rewrites `igris.toml` (`igris.toml.bak`, `igris.toml.bak.N`),
@@ -250,6 +296,53 @@ mod tests {
             fs::write(d.join("tracked.txt"), "x").unwrap();
             sh(&d, &["update-index", undo.as_str(), "tracked.txt"]);
         }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_hidden_deletion_counts_as_dirty_but_a_sparse_exclusion_does_not() {
+        let d = repo("hiddendel");
+        fs::write(d.join("a.txt"), "x").unwrap();
+        fs::write(d.join("b.txt"), "y").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        // A file git was told to ignore, then deleted.
+        sh(&d, &["update-index", "--assume-unchanged", "a.txt"]);
+        fs::remove_file(d.join("a.txt")).unwrap();
+        assert!(is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        sh(&d, &["update-index", "--no-assume-unchanged", "a.txt"]);
+        sh(&d, &["checkout", "--", "a.txt"]);
+        assert!(!is_dirty(&d).unwrap());
+        // A sparse checkout leaves a file out on purpose.
+        sh(&d, &["sparse-checkout", "set", "--no-cone", "/a.txt"]);
+        assert!(!d.join("b.txt").exists());
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hidden_mode_or_type_change_counts_as_dirty() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let d = repo("hiddenmode");
+        fs::write(d.join("run.sh"), "echo hi\n").unwrap();
+        fs::write(d.join("data.txt"), "x").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-q", "-m", "base"]);
+        sh(&d, &["config", "core.filemode", "true"]);
+        sh(
+            &d,
+            &["update-index", "--assume-unchanged", "run.sh", "data.txt"],
+        );
+        // Same content, new executable bit.
+        fs::set_permissions(d.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(is_dirty(&d).unwrap(), "exec bit: {:?}", dirty_files(&d));
+        fs::set_permissions(d.join("run.sh"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!is_dirty(&d).unwrap(), "{:?}", dirty_files(&d));
+        // A file replaced by a link.
+        fs::remove_file(d.join("data.txt")).unwrap();
+        symlink("run.sh", d.join("data.txt")).unwrap();
+        assert!(is_dirty(&d).unwrap(), "symlink: {:?}", dirty_files(&d));
         let _ = fs::remove_dir_all(&d);
     }
 

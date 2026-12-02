@@ -176,3 +176,19 @@ fn risky_paths_match_whatever_the_case_of_the_folder_or_file() {
     .to_vec();
     assert_eq!(risky_files(&c, &paths), paths[..3].to_vec());
 }
+
+#[test]
+fn risky_paths_match_non_ascii_letters_whatever_their_case() {
+    // The glob engine folds ASCII only: `é` and `É` must still be the same folder.
+    let mut c = cfg();
+    c.policy.risky_paths = vec!["**/sécurité/**".into(), "ÉPICE.*".into()];
+    let paths: Vec<String> = [
+        "SÉCURITÉ/key.txt",
+        "src/Sécurité/a.rs",
+        "épice.txt",
+        "src/lib.rs",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert_eq!(risky_files(&c, &paths), paths[..3].to_vec());
+}
