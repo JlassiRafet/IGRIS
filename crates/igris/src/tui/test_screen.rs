@@ -142,8 +142,7 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
     match assistant {
         Some("cli") => v.extend([
             format!("Chat later: copy {SKILL}"),
-            format!("  from github.com/JlassiRafet/IGRIS to {SKILL_TARGET},"),
-            "  then set up a chat app in Hermes.".to_string(),
+            format!("  (github.com/JlassiRafet/IGRIS) to {SKILL_TARGET}"),
         ]),
         Some("hermes") => v.extend([
             format!("Chat: copy {SKILL} (github.com/JlassiRafet/IGRIS)"),
@@ -475,6 +474,27 @@ mod tests {
                     l.chars().count() <= 76, // an 80-column window less its margins
                     "{} columns: {l}",
                     l.chars().count()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_next_step_line_is_drawn_on_the_smallest_panel() {
+        use crate::tui::tools_screen::AssistantChoice;
+        for (assistant, id) in [
+            (AssistantChoice::CliOnly, Some("cli")),
+            (AssistantChoice::Tool("hermes"), Some("hermes")),
+            (AssistantChoice::Tool("openclaw"), Some("openclaw")),
+        ] {
+            let mut s = green();
+            s.tools.assistant = assistant;
+            let (text, _) = render_wh(&s, 78, 15);
+            for l in next_steps(id) {
+                assert!(
+                    text.contains(l.trim()),
+                    "`{}` is not drawn:\n{text}",
+                    l.trim()
                 );
             }
         }
