@@ -16,13 +16,15 @@ IGris runs on your machine and drives other tools. The parts most worth testing:
 - The commands IGris runs for you. Install commands run only after your yes. Key presses are sent only for a known dialog in the task's own worktree.
 - The install scripts and the release files.
 
+IGris trusts the `igris.toml` of the repository where you run it. Its `herdr.bin`, `checks.command` and agent arguments run as you, so run `igris` only in repositories you trust.
+
 IGris has no telemetry and runs no server. It talks to local model servers on 127.0.0.1 only to detect them. The one network call it makes itself is to the hosted decision model Jev, and only if you choose it. That call sends the task text (and any code you pasted into it) to Jev's service through `curl`. The key comes from the `TYPESAFE_API_KEY` environment variable and is passed on stdin.
 
 Task reports and the decision log under `~/.igris` (or `IGRIS_HOME`) hold the task text and the end of the agents' screens. On Linux and macOS, only you can read them. If an earlier version created them, run `chmod -R go-rwx ~/.igris` once.
 
 ## Checking a download
 
-The install scripts check each archive against the release's `SHA256SUMS`. Starting with v0.1.0, releases also carry a GitHub build-provenance attestation; the earlier pre-releases (v0.1.0-rc1 to rc3) do not. To check that an archive was built by this repository's release workflow:
+The install scripts check each archive against the `SHA256SUMS` file of the same release. That catches a damaged download, not a replaced release. Starting with v0.1.0, releases also carry a GitHub build-provenance attestation; the earlier pre-releases (v0.1.0-rc1 to rc3) do not. To check that an archive was built by this repository's release workflow:
 
 ```sh
 gh attestation verify igris-<tag>-<target>.tar.gz --repo JlassiRafet/IGris --signer-workflow JlassiRafet/IGris/.github/workflows/release.yml
