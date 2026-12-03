@@ -15,6 +15,17 @@ Thanks for helping. A few rules keep the project easy to trust.
 | `site/` | The website (Astro) and the pipeline page it embeds. |
 | `.github/` | CI and release workflows, issue and pull request templates. |
 
+## Where you can help
+
+IGris works as described, but it needs more people to try it. The most useful help:
+
+- **Try an install on macOS or Windows** and tell us what happened. These installs are not proven yet ([#96](https://github.com/JlassiRafet/IGris/issues/96)).
+- **Try other agents and chat assistants** with a small task, and tell us where it stopped or confused you.
+- **Read what IGris tells you** (errors, `blocked`, `needs_approval`). If a message is unclear, open an issue with the text.
+- **Pick an issue** labelled [`good first issue`](https://github.com/JlassiRafet/IGris/labels/good%20first%20issue) or [`help wanted`](https://github.com/JlassiRafet/IGris/labels/help%20wanted).
+
+What is checked and what is still open is listed in the [CHANGELOG](CHANGELOG.md) under "Known limits".
+
 ## Set up
 
 - Rust: `rustup` installs the toolchain pinned in `rust-toolchain.toml` on the first build.
