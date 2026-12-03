@@ -4,7 +4,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-01
+## [0.1.0] - 2026-12-03
 
 The first release. IGris asks nine questions in the terminal, writes `igris.toml` after your yes, and runs a task through a builder agent, a reviewer agent and your check command. Risk is judged by Rules by default; Laya or Jev can only raise it.
 
@@ -31,11 +31,11 @@ The first release. IGris asks nine questions in the terminal, writes `igris.toml
 ### Known limits
 - Live-proven on Linux x86_64 only. macOS and Windows build and pass the tests in CI; their installs and key presses are not proven.
 - The Linux download needs glibc 2.35 or newer.
-- An agent in auto mode can run commands without asking; IGris sets no permission mode. An agent in its default mode asks before its first command, and the task is reported as `blocked`. A new worktree also asks to trust the folder (#147).
-- A reviewer that cannot review (a usage limit, a missing folder) is read as a request for changes and spends fix rounds (#146).
-- `continue --yes` knows two folder-trust dialogs. The Codex one was not run end to end.
-- A chat assistant decides for itself when to ask. Read an assistant's first runs before you trust it.
-- Jev was tried on a small sample. It raised the risk of every risky task and, once, of a harmless one (a model can only raise risk, so it fails closed). Laya takes about 20 seconds on its first call on a CPU.
+- An agent in auto mode can run commands without asking; IGris sets no permission mode. An agent in its default mode asks before commands (Codex asked before its commit), and the task is reported as `blocked`. A new worktree also asks to trust the folder (#147).
+- A reviewer stopped by a usage limit ends the task as `failed` with "the reviewer gave no verdict"; the report does not say why (#75). Other reviewers that cannot review may still be read as a request for changes (#146).
+- `continue --yes` knows two folder-trust dialogs. The Codex one was run end to end once (Codex 0.173.0, through a chat assistant).
+- A chat assistant decides for itself when to ask, and it may edit its own copy of the IGris skill. Read an assistant's first runs before you trust it.
+- Jev was tried on a small sample. It raised the risk of every risky task. On small harmless tasks it was sometimes unsure (about 0.5) and IGris asked for approval (a model can only raise risk, so it fails closed). Laya takes about 20 seconds on its first call on a CPU.
 - The task category (feature, bug fix, read-only) is not decided yet; only risk and your yes are (#97).
 - Two different non-UTF-8 symlink targets on an `--assume-unchanged` link compare as equal.
 
