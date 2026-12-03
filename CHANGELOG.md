@@ -31,7 +31,7 @@ The first release. IGris asks nine questions in the terminal, writes `igris.toml
 ### Known limits
 - Live-proven on Linux x86_64 only. macOS and Windows build and pass the tests in CI; their installs and key presses are not proven.
 - The Linux download needs glibc 2.35 or newer.
-- An agent in auto mode can run commands without asking; IGris sets no permission mode. An agent in its default mode asks before commands (Codex asked before its commit), and the task is reported as `blocked`. A new worktree also asks to trust the folder (#147).
+- An agent in auto mode can run commands without asking; IGris sets no permission mode. An agent in its default mode may ask before running a command, depending on the agent and the command (Codex asked before its commit); the task is then reported as `blocked`. A new worktree also asks to trust the folder (#147).
 - A reviewer stopped by a usage limit ends the task as `failed` with "the reviewer gave no verdict"; the report does not say why (#75). Other reviewers that cannot review may still be read as a request for changes (#146).
 - `continue --yes` knows two folder-trust dialogs. The Codex one was run end to end once (Codex 0.173.0, through a chat assistant).
 - A chat assistant decides for itself when to ask, and it may edit its own copy of the IGris skill. Read an assistant's first runs before you trust it.
