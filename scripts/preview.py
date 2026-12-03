@@ -16,6 +16,7 @@ Nothing outside /tmp/igris-demo, a temporary HOME and preview/ is written.
 
 --scrub FILE  lines `old=>new` applied to the captured text (the replacement is padded or cut to the same
               width). Use it to hide facts about your own machine, such as the hardware on the Check screen.
+--only chain  writes chain-*.png, one per setup question (the README's preview/setup-N-*.png are those, cropped to the text)
 --only NAME   build one of: wordmark, screens, igris, pipeline, chain (chain is never part of a full rebuild).
 """
 import argparse, atexit, html, os, re, shutil, subprocess, sys, tempfile, threading, time
@@ -363,8 +364,9 @@ def chain_install_screens(binary, out, scrub, chrome):
         print("wrote", out / f"{name}.png")
 
 
-def record_gif(binary, home, repo, path, walk, out_gif, scrub, chrome, chain=False):
-    """Record `walk(t)` live with the wordmark's sheen moving, then render each distinct frame."""
+def record_gif(binary, home, repo, path, walk, out_gif, scrub, chrome, chain=False, begin=None):
+    """Record `walk(t)` live with the wordmark's sheen moving, then render each distinct frame.
+    `begin`: text of the first screen to show; the startup frames before it (the scan splash) are dropped."""
     t = Term(binary, home, repo, path, motion=True, chain=chain)
     frames, stop = [], threading.Event()
 
@@ -381,9 +383,12 @@ def record_gif(binary, home, repo, path, walk, out_gif, scrub, chrome, chain=Fal
     finally:
         stop.set(); thread.join(); t.kill(); shutil.rmtree(home, ignore_errors=True)
     # Merge frames that look the same; each distinct frame lasts until the next one appears.
-    uniq = []
+    uniq, seen = [], begin is None
     for at, ansi in frames:
         if not re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\s", "", ansi):  # nothing drawn yet
+            continue
+        seen = seen or begin in re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", ansi)
+        if not seen:
             continue
         if not uniq or uniq[-1][1] != ansi:
             uniq.append((at, ansi))
@@ -430,7 +435,8 @@ def chain_gif(binary, out, scrub, chrome):
         t.keys("Down", "Enter"); t.wait("Setup is done"); time.sleep(2.5)
 
     try:
-        record_gif(binary, tempfile.mkdtemp(), repo, f"{logged_in}:{shim}:{os.environ['PATH']}", walk, out / "igris.gif", scrub, chrome, chain=True)
+        record_gif(binary, tempfile.mkdtemp(), repo, f"{logged_in}:{shim}:{os.environ['PATH']}", walk, out / "igris.gif", scrub, chrome, chain=True,
+               begin="Assistant: how do you send tasks")
     finally:
         shutil.rmtree(private, ignore_errors=True)
 

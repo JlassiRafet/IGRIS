@@ -65,7 +65,7 @@ igris
 
 `igris` asks one question at a time. `Enter` answers, the arrow keys choose, `←` goes back, `q` quits. A click works too.
 
-<p align="center"><img src="preview/setup-agents.png" alt="Builder question: the agents found on this machine, ready ones first" width="780"></p>
+<p align="center"><img src="preview/setup-1-workspace.png" alt="Workspace question: Herdr runs your agents side by side" width="780"></p>
 
 1. **Workspace:** [Herdr](https://herdr.dev) runs each agent in its own pane.
 2. **Assistant:** a chat assistant for remote requests, or Terminal only.
@@ -77,7 +77,46 @@ igris
 8. **Save:** the change to `igris.toml`, shown as a diff. Nothing is written before your yes.
 9. **Try it:** a small sample task. You can skip it.
 
-<p align="center"><img src="preview/setup-decision.png" alt="Decision question: Rules, Laya or Jev" width="49%"> <img src="preview/setup-save.png" alt="Save question: the new igris.toml as a diff" width="49%"></p>
+<details>
+<summary>A screenshot of every step</summary>
+
+**2. Assistant: Terminal only, Hermes Agent or OpenClaw**
+
+<img src="preview/setup-2-assistant.png" alt="2. Assistant: Terminal only, Hermes Agent or OpenClaw" width="780">
+
+**3. Builder: the agents found on this machine, ready ones first**
+
+<img src="preview/setup-3-builder.png" alt="3. Builder: the agents found on this machine, ready ones first" width="780">
+
+**4. Reviewer: a different agent, or the same one in a new session**
+
+<img src="preview/setup-4-reviewer.png" alt="4. Reviewer: a different agent, or the same one in a new session" width="780">
+
+**5. Decision: Rules, Laya or Jev**
+
+<img src="preview/setup-5-decision.png" alt="5. Decision: Rules, Laya or Jev" width="780">
+
+**6. Checks: the command that proves a task is done**
+
+<img src="preview/setup-6-checks.png" alt="6. Checks: the command that proves a task is done" width="780">
+
+**7. Test tools: a live check of each tool**
+
+<img src="preview/setup-7-test-tools.png" alt="7. Test tools: a live check of each tool" width="780">
+
+**8. Save: the new igris.toml as a diff**
+
+<img src="preview/setup-8-save.png" alt="8. Save: the new igris.toml as a diff" width="780">
+
+**9. Try it: the sample task**
+
+<img src="preview/setup-9-try-it.png" alt="9. Try it: the sample task" width="780">
+
+**Done: the next steps**
+
+<img src="preview/setup-done.png" alt="Done: the next steps" width="780">
+
+</details>
 
 Later, `igris --home` opens a dashboard to change one tool without going through every question again.
 
