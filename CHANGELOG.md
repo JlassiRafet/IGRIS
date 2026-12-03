@@ -20,6 +20,7 @@ The first release. IGris asks nine questions in the terminal, writes `igris.toml
 - A task is done for one commit: the reviewer approves it, the checks pass on it, and `igris merge` lands that commit or nothing. Uncommitted work after a fix round fails the task, and a branch that moved after done is refused. Tasks from earlier builds record no commit and must be run again.
 - The terminal app starts only the `herdr` found on PATH, so opening a repository never runs a program its `igris.toml` names (`run`, `doctor` and `merge` still read it).
 - The README is rebuilt, and its images are recorded from the real app (#152, #154).
+- The unpublished website sources and the Pages workflow are removed. The pipeline page and the font that build the README animation moved to `preview/`.
 
 ### Fixed
 - Setup finds the repository root from a subfolder, a fresh config takes the branch the repository is on, and the app's own `igris.toml.bak` no longer makes the repository look dirty (#142).
