@@ -5,7 +5,7 @@
 
 Needs tmux, chromium (or google-chrome) and Pillow. It runs `igris` in a detached tmux terminal against a
 throwaway git repo in /tmp/igris-demo, captures the screens with their colours and renders them with the
-font in site/src/assets/fonts:
+font in preview/fonts:
 
     wordmark.png                                                 the IGRIS wordmark (README header)
     check.png, tools.png, pipeline.png, verify.png, review.png, test.png   one screenshot per screen
@@ -126,7 +126,7 @@ def render(ansi, png, scrub, chrome, scale=2):
         ansi = ansi.replace(old, new.ljust(len(old))[:len(old)])
     lines = [line_html(l) for l in ansi.rstrip("\n").split("\n")]
     lines += [" "] * (ROWS - len(lines))
-    font = (ROOT / "site/src/assets/fonts/JetBrainsMono-Regular.woff2").as_uri()
+    font = (ROOT / "preview/fonts/JetBrainsMono-Regular.woff2").as_uri()
     page = f"""<!doctype html><meta charset=utf-8><style>
 @font-face{{font-family:JB;src:url({font})}}
 html,body{{margin:0;background:transparent}}
@@ -437,7 +437,7 @@ def chain_gif(binary, out, scrub, chrome):
 
 def pipeline_gif(out, chrome, task=1, frame_ms=200):
     """Record the pipeline page. Its clock is virtual: ?at=MS draws exactly that moment, so every frame is exact."""
-    base = (ROOT / "site/pipeline-src/index.html").as_uri() + f"?task={task}&at="
+    base = (ROOT / "preview/pipeline/index.html").as_uri() + f"?task={task}&at="
     args = [chrome, *CHROME]
     dom = sh(*args, "--virtual-time-budget=5000", "--dump-dom", base + "99999999")
     end = int(re.search(r'data-end="(\d+)"', dom).group(1))

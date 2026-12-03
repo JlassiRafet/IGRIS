@@ -11,8 +11,7 @@ Thanks for helping. A few rules keep the project easy to trust.
 | `crates/igris` | The program: the terminal app (`src/tui/`) and the commands. |
 | `examples/` | The example `igris.toml` and the chat-assistant files. |
 | `scripts/` | The installers, their tests, the end-to-end checks and `preview.py`. |
-| `preview/` | The README images and GIFs, made by `scripts/preview.py`. |
-| `site/` | The website (Astro) and the pipeline page it embeds. |
+| `preview/` | The README images and GIFs, made by `scripts/preview.py`, with the pipeline page (`pipeline/`) and the font (`fonts/`) it uses. |
 | `.github/` | CI and release workflows, issue and pull request templates. |
 
 ## Where you can help
@@ -29,7 +28,6 @@ What is checked and what is still open is listed in the [CHANGELOG](CHANGELOG.md
 ## Set up
 
 - Rust: `rustup` installs the toolchain pinned in `rust-toolchain.toml` on the first build.
-- Website (optional): Node 20 or newer, in `site/`.
 
 ## Before you open a pull request
 
