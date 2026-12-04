@@ -92,6 +92,18 @@ fn status_event(before: Option<&Report>, after: &Report) -> Option<(&'static str
     }
 }
 
+/// The file is not empty and its last byte is not a newline. Reads that one byte, not the file.
+fn ends_mid_line(file: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut b = [0u8; 1];
+    std::fs::File::open(file)
+        .and_then(|mut f| {
+            f.seek(SeekFrom::End(-1))?;
+            f.read_exact(&mut b)
+        })
+        .is_ok_and(|()| b[0] != b'\n')
+}
+
 /// Append the events between two saved states. An event that cannot be written never stops the
 /// task: the report is the record that matters, and the caller already has it.
 pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
@@ -108,7 +120,7 @@ pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
         let mut f = crate::private::file_options().append(true).open(&file)?;
         // An earlier append that failed half-way leaves a line without its newline: end it, so the
         // first new record does not glue onto it.
-        if std::fs::read(&file).is_ok_and(|t| t.last().is_some_and(|b| *b != b'\n')) {
+        if ends_mid_line(&file) {
             f.write_all(b"\n")?;
         }
         for (name, mut fields) in events {

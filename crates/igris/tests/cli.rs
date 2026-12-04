@@ -1095,20 +1095,25 @@ fn log_follow_ends_when_the_reader_of_its_output_goes_away() {
     let file = e.home.join("runs").join(&id).join("events.jsonl");
     fs::write(
         &file,
-        "{\"event\":\"decided\"}\n{\"event\":\"build_started\"}\n{\"event\":\"files_changed\"}\n",
+        "{\"event\":\"decided\"}\n{\"event\":\"build_started\"}\n",
     )
     .unwrap();
-    let script = format!(
-        "{} log {id} --follow | head -n 1",
-        env!("CARGO_BIN_EXE_igris")
-    );
-    let mut child = Command::new("sh")
-        .args(["-c", &script])
+    // The binary runs directly: a path with a space would break a shell pipeline.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .args(["log", &id, "--follow"])
         .env("IGRIS_HOME", &e.home)
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    // `head` leaves after the first line; the next event is the write that finds the pipe closed.
+    // The reader takes one line and goes away; the next event is the write that finds the pipe
+    // closed.
+    let mut first = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(child.stdout.take().unwrap()),
+        &mut first,
+    )
+    .unwrap();
+    assert!(first.contains("decided"), "{first}");
     std::thread::sleep(std::time::Duration::from_millis(900));
     {
         use std::io::Write;
@@ -1119,7 +1124,7 @@ fn log_follow_ends_when_the_reader_of_its_output_goes_away() {
     while child.try_wait().unwrap().is_none() {
         if t.elapsed() > std::time::Duration::from_secs(8) {
             let _ = child.kill();
-            panic!("the follow kept polling after `head` closed the pipe");
+            panic!("the follow kept polling after its reader closed the pipe");
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
