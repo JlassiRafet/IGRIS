@@ -142,11 +142,15 @@ pub fn draw_with(
     }
     // A note wraps rather than being cut: the last words can be an instruction.
     let note_room = usize::from(body.width).saturating_sub(4);
-    let notes: Vec<String> = ui
-        .note()
+    let raw = ui.note();
+    let mut notes: Vec<String> = raw
         .iter()
         .flat_map(|n| wrap(&ascii_safe(n, t), note_room))
         .collect();
+    // Wrapping never pushes the question, an option and the action row off the screen; the notes
+    // themselves (one row each, as before) always stay.
+    let room_for = (body.height as usize).saturating_sub(lines.len() + FIXED_ROWS + 3);
+    notes.truncate(room_for.max(raw.len()));
     let fixed = FIXED_ROWS + notes.len();
     // The box is as tall as its wrapped text, but leaves the question and two options on screen.
     let box_rows = blocker.as_deref().map_or(0, |text| {
@@ -2010,14 +2014,35 @@ mod tests {
         let (s, mut u) = at_done("cli");
         u.test = crate::tui::chain::model::TestView {
             checked: true,
-            sample: Some(Ok("done: ok. could not remove the throwaway folder /tmp/igris-sample-1/x (permission denied): delete it by hand".into())),
+            sample: Some(Ok("done: ok. run `igris merge abc123` to merge. could not remove the throwaway folder /tmp/igris-sample-1/x (permission denied): delete it by hand".into())),
             ..Default::default()
         };
         let text = render(&u, &s, Glyphs::Unicode, 80, 30).join("\n");
         assert!(text.contains("Setup is done."), "{text}");
         assert!(
+            !text.contains("igris merge abc123"),
+            "the sample's merge line is not guidance here:\n{text}"
+        );
+        assert!(
             text.contains("it by hand"),
             "the Done screen drops the note:\n{text}"
+        );
+    }
+
+    #[test]
+    fn a_note_taller_than_the_screen_never_hides_the_action_row() {
+        let (s, mut u) = at_done("cli");
+        u.tested = false;
+        u.step = Step::Test;
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            sample: Some(Ok(format!("done: ok. {}", "word ".repeat(400)))),
+            ..Default::default()
+        };
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(
+            text.contains("Enter  Continue"),
+            "the action row is pushed off:\n{text}"
         );
     }
 

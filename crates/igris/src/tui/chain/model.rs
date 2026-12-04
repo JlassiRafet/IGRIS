@@ -654,9 +654,10 @@ impl ChainUi {
         ));
         // The folder to delete by hand is named on the Test step; Done must keep it too.
         if let Some(Ok(text)) = &self.test.sample {
+            // Only the note: the rest of the sample's message is about the throwaway task.
             v.extend(
-                text.contains(crate::tui::sample::LEFT_BEHIND)
-                    .then(|| text.clone()),
+                text.find(crate::tui::sample::LEFT_BEHIND)
+                    .map(|at| text[at..].to_string()),
             );
         }
         v
