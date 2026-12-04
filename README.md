@@ -74,7 +74,7 @@ igris
 3. **Builder:** the agent that writes the code.
 4. **Reviewer:** the agent that reads the diff. It can be the same agent, in a new session.
 5. **Decision:** how risk is judged. Rules (built in), Laya (a small model on your machine) or Jev (hosted: the task text leaves your machine).
-6. **Checks:** the command that proves a task is done. IGris proposes one.
+6. **Checks:** the command that proves a task is done. IGris proposes one from the files in your repository (see below).
 7. **Test tools:** a quick live check of each tool you picked.
 8. **Save:** the change to `igris.toml`, shown as a diff. Nothing is written before your yes.
 9. **Try it:** a small sample task. You can skip it.
@@ -120,6 +120,8 @@ igris
 
 </details>
 
+**Which check command is proposed.** IGris only reads files; it runs nothing during setup. `Cargo.toml` proposes `cargo test`, a `package.json` with a real `test` script proposes `npm test`, `pyproject.toml` proposes `pytest`, and `go.mod` proposes `go test ./...`. A repository with none of these gets no proposal and you type your own. It is one command per language, with no monorepo awareness. The command is saved to `igris.toml` only after your yes on the diff, and it runs only inside a task, in its own pane.
+
 Later, `igris --home` opens a dashboard to change one tool without going through every question again.
 
 ## How a task runs
@@ -141,7 +143,7 @@ IGris decides how risky the task is, starts the builder in its own worktree, has
 
 **Risky work asks first.** Words like migration, auth, token, SQL or release stop a task before any work and ask. A finished task that touches risky files (`.env`, SQL, migrations, auth, `igris.toml`, `.github`) ends as `needs_approval`, and `igris merge <id> --approved` is your yes. The lists live in `igris.toml`, so you can change them for your project. A config that sets its own lists keeps them, so add the newer words and paths to an existing config.
 
-**Blocked.** An agent sometimes asks a question in its pane, for example whether to trust a folder. IGris reports `blocked`. Answer in Herdr, then run `igris continue <id>`. With `--yes`, IGris answers the known folder-trust dialogs for you; any other question is always yours. IGris never changes an agent's permission mode.
+**Blocked.** An agent sometimes asks a question in its pane, for example whether to trust a folder. IGris reports `blocked`. Answer in Herdr, then run `igris continue <id>`. With `--yes`, IGris answers the known folder-trust dialogs for you; any other question is always yours. Codex in its default mode can ask before it runs its own commit, which ends the task as `blocked` near the end: answer in its pane and run `igris continue <id>`. `--yes` does not answer that question. IGris never changes an agent's permission mode.
 
 **A reviewer that cannot review.** If the reviewer cannot read the work at all (a usage limit, a folder that does not exist, commands it is not allowed to run), it answers `CANNOT` with its reason. That is not a request for changes: no fix round is spent, the builder is not asked to fix anything, and the task is `blocked` with the reviewer's reason in `reason`. Fix the cause, then run `igris continue <id>` to ask the reviewer again.
 
