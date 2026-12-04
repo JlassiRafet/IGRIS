@@ -12,6 +12,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 - `igris merge <id> | head -1` (and any command whose output pipe closes early) no longer ends with exit 101 and a panic; the command's own exit code stands (#160).
 
 ### Changed
+- `igris --help` and the package description say what the README says: a decision layer judges risk, one agent builds, another reviews, your own tests decide. They named Hermes and said the decision layer "picks".
 - A repository's `herdr.bin` is no longer started without your yes (#174). When `igris.toml` names anything other than plain `herdr`, `run`, `continue`, `merge` and `doctor` ask in a terminal, and refuse when nobody can answer (a script or an assistant). `--trust-herdr-bin` after the command is the yes. `doctor` shows the refusal as a failing `herdr` row. Plain `herdr` is unchanged.
 
 ## [0.1.0] - 2026-12-03

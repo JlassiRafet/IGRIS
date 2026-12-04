@@ -1,6 +1,6 @@
 [package]
 name = "igris"
-description = "Agent orchestration: a chat assistant hands coding work to agents in Herdr, a decision model picks, the shell verifies."
+description = "The multi-agent orchestrator for your terminal: a decision layer judges risk, one agent builds, another reviews, your own tests decide."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

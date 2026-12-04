@@ -40,8 +40,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Agent orchestration: Hermes takes your request, a decision layer picks, agents build and review
-/// in Herdr, and the shell decides when it is done.
+/// The multi-agent orchestrator for your terminal: a decision layer judges risk, one agent builds,
+/// another reviews in Herdr, and your own tests decide when the work is done.
 #[derive(Parser)]
 #[command(name = "igris", version)]
 #[command(args_conflicts_with_subcommands = true)]
