@@ -140,7 +140,13 @@ pub fn draw_with(
     for i in (0..answered).filter(|i| on_screen(*i)) {
         hits.add(row_at(i), Action::ChainTo(i));
     }
-    let notes = ui.note();
+    // A note wraps rather than being cut: the last words can be an instruction.
+    let note_room = usize::from(body.width).saturating_sub(4);
+    let notes: Vec<String> = ui
+        .note()
+        .iter()
+        .flat_map(|n| wrap(&ascii_safe(n, t), note_room))
+        .collect();
     let fixed = FIXED_ROWS + notes.len();
     // The box is as tall as its wrapped text, but leaves the question and two options on screen.
     let box_rows = blocker.as_deref().map_or(0, |text| {
@@ -218,13 +224,9 @@ pub fn draw_with(
             }
             lines.extend(rows.into_iter().skip(start).take(room).map(|(l, _)| l));
             for note in &notes {
-                let room = usize::from(body.width).saturating_sub(4);
                 lines.push(Line::from(vec![
                     Span::styled(format!("{}   ", m.rail), t.style(Role::Dim)),
-                    Span::styled(
-                        widgets::fit(t, &ascii_safe(note, t), room),
-                        t.style(Role::Dim),
-                    ),
+                    Span::styled(note.clone(), t.style(Role::Dim)),
                 ]));
             }
             if on_screen(lines.len()) {
@@ -1984,6 +1986,23 @@ mod tests {
         assert!(text.contains("Needs a step"), "{text}");
         assert!(text.contains("did not pass: blocked"), "{text}");
         assert!(text.contains("Try the sample again"), "{text}");
+    }
+
+    #[test]
+    fn a_long_note_under_the_options_wraps_and_keeps_its_last_words() {
+        let (s, mut u) = at_done("cli");
+        u.tested = false;
+        u.step = Step::Test;
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            sample: Some(Ok("done: ok. could not remove the throwaway folder /tmp/igris-sample-12345/deeply/nested/path (permission denied): delete it by hand".into())),
+            ..Default::default()
+        };
+        let text = render(&u, &s, Glyphs::Unicode, 80, 30).join("\n");
+        assert!(
+            text.contains("it by hand"),
+            "the end of the note is cut:\n{text}"
+        );
     }
 
     #[test]
