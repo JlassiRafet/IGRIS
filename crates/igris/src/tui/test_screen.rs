@@ -24,6 +24,9 @@ pub struct TestUi {
     pub sample: Option<Result<String, String>>,
     /// The sample task is blocked on an agent's question: its task id.
     pub blocked: Option<String>,
+    /// The sample's throwaway folder that could not be removed: the note to delete it by hand.
+    /// Kept apart from `sample`, which the chain clears once it leaves the Test step.
+    pub left_behind: Option<String>,
 }
 
 pub fn update(s: &mut State, a: Action) -> Effect {

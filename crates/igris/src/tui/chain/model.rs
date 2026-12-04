@@ -111,20 +111,8 @@ pub struct TestView {
     pub sample: Option<Result<String, String>>,
     /// The sample task waits for an answer in an agent's pane (its task is kept).
     pub waiting: bool,
-}
-
-impl TestView {
-    /// The throwaway folder could not be removed when the user finished: say so with the sample's
-    /// own result, which Done reads.
-    pub fn left_behind(&mut self, note: String) {
-        match &mut self.sample {
-            Some(Ok(t) | Err(t)) => {
-                t.push_str(". ");
-                t.push_str(&note);
-            }
-            None => self.sample = Some(Err(note)),
-        }
-    }
+    /// The throwaway folder the sample could not remove: the note to delete it by hand.
+    pub left_behind: Option<String>,
 }
 
 /// The change the Link question shows, planned by the app from the chain's answers (a read
@@ -656,12 +644,7 @@ impl ChainUi {
         let mut v = vec![];
         // The folder to delete by hand comes first: the last lines are the first cut off. Only the
         // note, not the rest of the sample's message, which is about the throwaway task.
-        if let Some(Ok(t) | Err(t)) = &self.test.sample {
-            v.extend(
-                t.find(crate::tui::sample::LEFT_BEHIND)
-                    .map(|at| t[at..].to_string()),
-            );
-        }
+        v.extend(self.test.left_behind.clone());
         if self.wrote_into_repo() {
             v.push(
                 "Commit igris.toml before your first task: IGRIS runs from the committed base."

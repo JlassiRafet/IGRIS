@@ -43,6 +43,11 @@ impl Drop for Scratch {
 /// The start of the note that names a throwaway folder the sample could not remove.
 pub(crate) const LEFT_BEHIND: &str = "could not remove the throwaway folder";
 
+/// The cleanup note in a sample result: from `LEFT_BEHIND` to the end, nothing of the rest.
+pub(crate) fn leftover_note(text: &str) -> Option<String> {
+    text.find(LEFT_BEHIND).map(|at| text[at..].to_string())
+}
+
 fn left_behind(dir: &Path) -> Option<String> {
     match std::fs::remove_dir_all(dir) {
         Ok(()) => None,

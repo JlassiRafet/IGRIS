@@ -2053,7 +2053,8 @@ mod tests {
         let (s, mut u) = at_done("cli");
         u.test = crate::tui::chain::model::TestView {
             checked: true,
-            sample: Some(Ok("done: ok. run `igris merge abc123` to merge. could not remove the throwaway folder /tmp/igris-sample-1/x (permission denied): delete it by hand".into())),
+            sample: Some(Ok("done: ok. run `igris merge abc123` to merge.".into())),
+            left_behind: Some("could not remove the throwaway folder /tmp/igris-sample-1/x (permission denied): delete it by hand".into()),
             ..Default::default()
         };
         let text = render(&u, &s, Glyphs::Unicode, 80, 30).join("\n");
@@ -2122,10 +2123,10 @@ mod tests {
         u.wrote_repo = true;
         u.test = crate::tui::chain::model::TestView {
             checked: true,
-            sample: Some(Ok(format!(
-                "done: ok. could not remove the throwaway folder /tmp/{} (permission denied): delete it by hand",
+            left_behind: Some(format!(
+                "could not remove the throwaway folder /tmp/{} (permission denied): delete it by hand",
                 "d".repeat(150)
-            ))),
+            )),
             ..Default::default()
         };
         let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
@@ -2141,7 +2142,7 @@ mod tests {
             sample: Some(Err("blocked: Claude Code asks to trust the folder".into())),
             ..Default::default()
         };
-        u.test.left_behind(
+        u.test.left_behind = Some(
             "could not remove the throwaway folder /tmp/igris-sample-1 (busy): delete it by hand"
                 .into(),
         );

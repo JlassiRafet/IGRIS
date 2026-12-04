@@ -151,6 +151,8 @@ impl State {
                 self.test.sample_running = false;
                 self.test.blocked = None;
                 self.tested = r.is_ok();
+                let (Ok(text) | Err(text)) = &r;
+                self.test.left_behind = super::sample::leftover_note(text);
                 self.test.sample = Some(r);
                 return;
             }
@@ -158,6 +160,7 @@ impl State {
                 self.test.sample_running = false;
                 self.test.blocked = Some(id);
                 self.tested = false;
+                self.test.left_behind = super::sample::leftover_note(&words);
                 self.test.sample = Some(Err(words));
                 return;
             }
