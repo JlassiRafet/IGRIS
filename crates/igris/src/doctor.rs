@@ -165,9 +165,9 @@ pub fn run(repo: &Path, config: Option<&Path>, detect: bool) -> Out {
     let list = checks(repo, config);
     for c in &list {
         if c.ok {
-            eprintln!("ok    {:<9} {}", c.id, c.detail);
+            say!("ok    {:<9} {}", c.id, c.detail);
         } else {
-            eprintln!("fail  {:<9} {} -> {}", c.id, c.detail, c.fix);
+            say!("fail  {:<9} {} -> {}", c.id, c.detail, c.fix);
         }
     }
     let all = list.iter().all(|c| c.ok);

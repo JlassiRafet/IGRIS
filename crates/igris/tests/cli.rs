@@ -806,3 +806,69 @@ fn a_plain_herdr_on_the_path_needs_no_yes() {
         .unwrap();
     assert_eq!(herdr["ok"], true, "{rows}");
 }
+
+/// Run `igris args` with stdout (and stderr when `both`) joined to a pipe nobody reads: the first
+/// write fails with a broken pipe, as in `igris merge <id> | head -1`.
+fn code_with_closed_output(e: &Env, args: &[&str], both: bool) -> Option<i32> {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_igris"));
+    c.args(args)
+        .env("IGRIS_HOME", &e.home)
+        .stdin(std::process::Stdio::null())
+        .stdout(writer.try_clone().unwrap());
+    if both {
+        c.stderr(writer);
+    } else {
+        c.stderr(std::process::Stdio::null());
+    }
+    c.status().unwrap().code()
+}
+
+#[test]
+fn a_closed_stdout_is_not_a_panic_and_the_exit_code_stands() {
+    let e = env();
+    // Exit 101 is a Rust panic: println! fails on a broken pipe.
+    assert_eq!(code_with_closed_output(&e, &["status"], false), Some(0));
+    assert_eq!(
+        code_with_closed_output(&e, &["status", "nope"], false),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_closed_stdout_and_stderr_keep_the_exit_code_too() {
+    let e = env();
+    let id = finished_task(&e);
+    assert_eq!(code_with_closed_output(&e, &["status", &id], true), Some(0));
+    assert_eq!(
+        code_with_closed_output(&e, &["status", "nope"], true),
+        Some(1)
+    );
+    // `igris run` with no task prints its usage error to stderr and exits 2: also not 101.
+    assert_eq!(code_with_closed_output(&e, &["run"], true), Some(2));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_result_that_cannot_be_written_is_an_error_unlike_a_closed_pipe() {
+    // /dev/full fails every write with "no space left": the JSON is the result, so losing it is exit 1.
+    let e = env();
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .args(["status"])
+        .env("IGRIS_HOME", &e.home)
+        .stdin(std::process::Stdio::null())
+        .stdout(full)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("could not write the result"),
+        "{}",
+        stderr(&o)
+    );
+}
