@@ -24,6 +24,17 @@ fn a_hung_command_is_killed_at_the_timeout() {
     assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
 }
 
+/// A launcher such as npm's `claude.cmd` runs the real program as a child. Killing the launcher at
+/// the timeout must not leave the caller waiting for that child to close the output pipe.
+#[cfg(unix)]
+#[test]
+fn a_child_that_keeps_the_pipe_open_does_not_hold_the_call_past_the_timeout() {
+    let h = RealHost::with_timeout(Duration::from_millis(300));
+    let t = Instant::now();
+    assert_eq!(h.run("sh", &["-c", "sleep 6 & wait"]), None);
+    assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+}
+
 #[test]
 fn large_output_does_not_deadlock() {
     let out = RealHost::new().run("head", &["-c", "300000", "/dev/zero"]);

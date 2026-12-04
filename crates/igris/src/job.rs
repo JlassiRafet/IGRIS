@@ -100,21 +100,11 @@ fn failed_to_start(what: String) -> JobEnd {
     }
 }
 
-/// The program to start for `name`. On Windows npm is a `.cmd` file, which `Command` does not find
-/// without its extension.
-fn launcher(name: &str, windows: bool) -> &str {
-    if windows && name == "npm" {
-        "npm.cmd"
-    } else {
-        name
-    }
-}
-
 fn run(argv: &'static [&'static str], timeout: Duration, slot: &Slot) -> JobEnd {
     let Some((program, args)) = argv.split_first() else {
         return failed_to_start("could not start: no command".to_string());
     };
-    let mut cmd = Command::new(launcher(program, cfg!(windows)));
+    let mut cmd = Command::new(igris_core::platform::program_here(program));
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -231,14 +221,6 @@ fn kill_tree(child: &mut Child) {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn npm_is_started_as_npm_cmd_on_windows_only() {
-        assert_eq!(launcher("npm", true), "npm.cmd");
-        assert_eq!(launcher("npm", false), "npm");
-        assert_eq!(launcher("herdr", true), "herdr", "only npm is a .cmd file");
-        assert_eq!(launcher("sh", true), "sh");
-    }
-
     use super::*;
     use std::sync::mpsc;
 

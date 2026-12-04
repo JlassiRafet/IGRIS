@@ -39,7 +39,7 @@ pub fn run_with_stdin(
 }
 
 fn run(program: &str, args: &[&str], secret: &Secret) -> (Option<i32>, String) {
-    let mut child = match Command::new(program)
+    let mut child = match Command::new(igris_core::platform::program_here(program))
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
