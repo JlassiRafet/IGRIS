@@ -213,12 +213,15 @@ fn output_that_is_not_the_expected_json_is_an_error_never_a_no() {
 fn a_call_that_runs_too_long_is_killed_and_a_missing_curl_says_so() {
     let d = tmp("slow");
     let mut j = JevJudge::with_key(Some(KEY.into())).unwrap();
-    j.curl = fake(&d, "{}", 200, "sleep 30");
+    // `exec`, so the kill ends the sleeper itself, not just its shell (an orphan can hold another
+    // test's pipes open, #169).
+    j.curl = fake(&d, "{}", 200, "exec sleep 3002");
     j.timeout = Duration::from_millis(400);
     let started = std::time::Instant::now();
     let e = j.judge("x").unwrap_err();
     assert!(started.elapsed() < Duration::from_secs(10));
     assert!(e.what.contains("did not answer"), "{e}");
+    igris_core::testdir::no_process_runs("sleep 3002");
     let mut j = JevJudge::with_key(Some(KEY.into())).unwrap();
     j.curl = PathBuf::from("/nonexistent/curl");
     let e = j.judge("x").unwrap_err();

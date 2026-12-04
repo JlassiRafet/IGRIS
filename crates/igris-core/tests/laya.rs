@@ -183,7 +183,9 @@ fn output_that_is_not_the_expected_json_is_an_error_never_a_no() {
 #[test]
 fn a_call_that_runs_too_long_is_killed_and_reported() {
     let d = tmp("slow");
-    let mut j = LayaJudge::new(fake(&d, "sleep 30"));
+    // `exec`, so the kill ends the sleeper itself, not just its shell. A unique duration lets
+    // `no_process_runs` find this sleeper and no other.
+    let mut j = LayaJudge::new(fake(&d, "exec sleep 3001"));
     j.timeout = Duration::from_millis(400);
     let started = std::time::Instant::now();
     let e = j.judge("x").unwrap_err();
@@ -192,6 +194,9 @@ fn a_call_that_runs_too_long_is_killed_and_reported() {
         "killed, not awaited"
     );
     assert!(e.what.contains("did not answer"), "{e}");
+    // An orphaned sleeper keeps the pipes it inherited open, which can stall another test's call
+    // for the whole 2 s drain on macOS (#169).
+    igris_core::testdir::no_process_runs("sleep 3001");
 }
 
 #[test]

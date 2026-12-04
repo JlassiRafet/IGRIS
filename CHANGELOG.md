@@ -6,6 +6,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ### Fixed
 - When the sample task cannot remove its throwaway folder, the result now names the folder so you can delete it, instead of saying nothing. The sample still passes (#173).
+- Setup no longer replaces a symlinked `igris.toml` with a plain file and no longer writes a backup of the target beside the link; it says the config is a symbolic link and leaves it alone (#172).
 - A reviewer that cannot review (a usage limit, a missing folder, denied commands) answers `CANNOT` and the task is `blocked` with its reason, instead of being read as a request for changes that spends fix rounds and ends `failed` (#146). `igris continue <id>` asks the reviewer again.
 - `igris merge <id> | head -1` (and any command whose output pipe closes early) no longer ends with exit 101 and a panic; the command's own exit code stands (#160).
 
