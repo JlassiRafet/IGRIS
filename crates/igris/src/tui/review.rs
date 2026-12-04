@@ -362,13 +362,7 @@ mod tests {
     use std::fs;
 
     fn tmp(name: &str) -> PathBuf {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let d =
-            std::env::temp_dir().join(format!("igris-review-{}-{n}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+        igris_core::testdir::make(&format!("review-{name}"))
     }
 
     /// The app on the Review screen, for a repo holding this `igris.toml` (or none).

@@ -18,11 +18,7 @@ fn answer<'a>(d: &'a [Decision], q: &str) -> &'a str {
 }
 
 fn tmp(name: &str) -> PathBuf {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let d = std::env::temp_dir().join(format!("igris-dec-{}-{n}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
-    d
+    igris_core::testdir::make(&format!("dec-{name}"))
 }
 
 fn lines(p: &Path) -> Vec<Value> {
