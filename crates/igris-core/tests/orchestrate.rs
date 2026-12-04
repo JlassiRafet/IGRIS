@@ -1253,3 +1253,94 @@ fn a_task_started_with_approved_is_done_even_when_it_touches_a_risky_path() {
         .unwrap();
     assert_eq!(r.status, Status::Done, "{}", r.reason);
 }
+
+#[test]
+fn parse_verdict_reads_cannot_and_the_reason_after_it() {
+    let (v, why) = parse_verdict("VERDICT-ab12: CANNOT usage limit reached\n", "VERDICT-ab12");
+    assert_eq!(v.map(|v| v.as_str()), Some("cannot"));
+    assert_eq!(why, "usage limit reached");
+    // the instruction that offers the words must not count as an answer
+    let echoed = "reply with VERDICT-ab12: and then APPROVE, CHANGES or CANNOT\n";
+    assert!(parse_verdict(echoed, "VERDICT-ab12").0.is_none());
+}
+
+#[test]
+fn a_reviewer_that_cannot_review_blocks_the_task_and_never_reaches_the_builder() {
+    let w = world(true);
+    w.fake.queue_raw_ok(
+        "agent-read",
+        "@TAG@: CANNOT the usage limit is reached, resets at 9:00\n",
+    );
+    let c = cfg();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (r.status, r.stage),
+        (Status::Blocked, Stage::Review),
+        "{}",
+        r.reason
+    );
+    assert_eq!(r.rounds.review, 0, "an unusable review spends no fix round");
+    assert!(r.verdict.is_none(), "it is not a verdict on the code");
+    assert!(r.findings.is_empty());
+    assert!(
+        r.reason.contains("reviewer") && r.reason.contains("usage limit is reached"),
+        "{}",
+        r.reason
+    );
+    assert!(r.next.contains("continue"), "{}", r.next);
+    let builder_fix = w
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|c| {
+            c[1] == "prompt" && c[2].starts_with("ib-") && c[3].contains("Fix these findings")
+        })
+        .count();
+    assert_eq!(
+        builder_fix, 0,
+        "the builder is never asked to fix the reviewer's problem"
+    );
+}
+
+#[test]
+fn continue_asks_the_reviewer_again_after_the_cause_is_fixed() {
+    let w = world(true);
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CANNOT the folder does not exist\n");
+    let c = cfg();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(r.status, Status::Blocked);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let r = w.orch(&c).resume(&r.id).unwrap();
+    assert_eq!(
+        (r.status, r.verdict.as_deref()),
+        (Status::Done, Some("approve")),
+        "{}",
+        r.reason
+    );
+    let reviewer_prompts = w
+        .fake
+        .calls()
+        .iter()
+        .filter(|c| c[1] == "prompt" && c[2].starts_with("ir-"))
+        .count();
+    assert_eq!(
+        reviewer_prompts, 2,
+        "one review before, one after `continue`"
+    );
+}
+
+#[test]
+fn the_reviewer_prompt_offers_cannot() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let c = cfg();
+    w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    let asked = w
+        .fake
+        .calls()
+        .into_iter()
+        .find(|c| c[1] == "prompt" && c[2].starts_with("ir-"))
+        .unwrap();
+    assert!(asked[3].contains("CANNOT"), "{}", asked[3]);
+}

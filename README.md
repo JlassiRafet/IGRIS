@@ -141,6 +141,8 @@ IGris decides how risky the task is, starts the builder in its own worktree, has
 
 **Blocked.** An agent sometimes asks a question in its pane, for example whether to trust a folder. IGris reports `blocked`. Answer in Herdr, then run `igris continue <id>`. With `--yes`, IGris answers the known folder-trust dialogs for you; any other question is always yours. IGris never changes an agent's permission mode.
 
+**A reviewer that cannot review.** If the reviewer cannot read the work at all (a usage limit, a folder that does not exist, commands it is not allowed to run), it answers `CANNOT` with its reason. That is not a request for changes: no fix round is spent, the builder is not asked to fix anything, and the task is `blocked` with the reviewer's reason in `reason`. Fix the cause, then run `igris continue <id>` to ask the reviewer again.
+
 ## Chat assistants
 
 A chat assistant can take your request from a chat app and run it through IGris. [Hermes Agent](https://hermes-agent.nousresearch.com) and [OpenClaw](https://docs.openclaw.ai) are supported out of the box; setup shows what to add.

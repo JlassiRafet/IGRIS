@@ -194,6 +194,9 @@ fn continue_command(r: &Report) -> String {
 pub enum Verdict {
     Approve,
     Changes,
+    /// The reviewer could not read the work at all (a limit, a missing folder, a denied command).
+    /// It says nothing about the code, so it is never stored as the task's verdict.
+    Cannot,
 }
 
 impl Verdict {
@@ -201,6 +204,7 @@ impl Verdict {
         match self {
             Self::Approve => "approve",
             Self::Changes => "changes",
+            Self::Cannot => "cannot",
         }
     }
 }
@@ -232,8 +236,8 @@ fn is_screen_chrome(line: &str) -> bool {
             .is_none_or(|w| w.starts_with(['•', '·']))
 }
 
-/// Find the reviewer's verdict: the last line that starts with `<tag>:` followed by APPROVE or
-/// CHANGES, ignoring leading terminal bullets. The tag is unique per request, so neither the
+/// Find the reviewer's verdict: the last line that starts with `<tag>:` followed by APPROVE,
+/// CHANGES or CANNOT, ignoring leading terminal bullets. The tag is unique per request, so neither the
 /// echoed instruction (the tag sits mid-sentence there) nor an earlier round's verdict can match.
 /// Returns the verdict and everything after it (the findings).
 pub fn parse_verdict(text: &str, tag: &str) -> (Option<Verdict>, String) {
@@ -249,6 +253,8 @@ pub fn parse_verdict(text: &str, tag: &str) -> (Option<Verdict>, String) {
             Verdict::Approve
         } else if rest.starts_with("CHANGES") {
             Verdict::Changes
+        } else if rest.starts_with("CANNOT") {
+            Verdict::Cannot
         } else {
             continue;
         };
@@ -930,7 +936,7 @@ impl Orchestrator<'_> {
                 }
             };
             let prompt = format!(
-                "Review the changes on this branch: run `git diff {} --` and read the changed files. This is a read-only review: do not edit, create or delete anything.\n\nFinish your reply with one line that starts with {tag}: and then the word APPROVE or the word CHANGES. If you ask for changes, list each finding on the lines after it.",
+                "Review the changes on this branch: run `git diff {} --` and read the changed files. This is a read-only review: do not edit, create or delete anything.\n\nFinish your reply with one line that starts with {tag}: and then the word APPROVE or the word CHANGES. If you ask for changes, list each finding on the lines after it. If you cannot read or review the work at all (a usage limit, a folder that does not exist, commands that are denied), use the word CANNOT instead and say why after it.",
                 r.base
             );
             if !self.ask(r, "reviewer", &prompt, timeout)? {
@@ -939,7 +945,7 @@ impl Orchestrator<'_> {
             let (mut verdict, mut findings) = self.verdict(r, &tag)?;
             if verdict.is_none() {
                 let again = format!(
-                    "Reply with only your verdict: one line that starts with {tag}: and then the word APPROVE or the word CHANGES, followed by your findings."
+                    "Reply with only your verdict: one line that starts with {tag}: and then the word APPROVE, the word CHANGES or the word CANNOT, followed by your findings or your reason."
                 );
                 if !self.ask(r, "reviewer", &again, timeout)? {
                     return Ok(false);
@@ -949,6 +955,9 @@ impl Orchestrator<'_> {
             let Some(verdict) = verdict else {
                 return self.fail(r, "the reviewer gave no verdict".into());
             };
+            if verdict == Verdict::Cannot {
+                return self.reviewer_cannot(r, &findings);
+            }
             r.verdict = Some(verdict.as_str().into());
             // Normally set when the reviewer started; a task started before this field existed gets
             // it here.
@@ -994,6 +1003,27 @@ impl Orchestrator<'_> {
             r.files_changed = changed_files(&r.worktree, &r.base)?;
             self.save(r)?;
         }
+    }
+
+    /// The reviewer said it cannot review. That is not a request for changes: it spends no fix
+    /// round and never reaches the builder. The task waits, and `continue` asks the reviewer again.
+    fn reviewer_cannot(&self, r: &mut Report, why: &str) -> Result<bool, OrchError> {
+        let seen = sanitize(why);
+        r.status = Status::Blocked;
+        r.waiting = Some("reviewer".into());
+        r.verdict = None;
+        r.findings = String::new();
+        r.reason = if seen.is_empty() {
+            "the reviewer said it cannot review, and gave no reason".into()
+        } else {
+            format!("the reviewer cannot review: {seen}")
+        };
+        r.next = format!(
+            "fix what the reviewer names (a limit, a folder, a denied command), then run `{}`: it asks the reviewer again",
+            continue_command(r)
+        );
+        self.save(r)?;
+        Ok(false)
     }
 
     fn checks(&self, r: &mut Report) -> Result<bool, OrchError> {
