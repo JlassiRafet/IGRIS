@@ -6,7 +6,7 @@
   <a href="https://github.com/JlassiRafet/IGris/releases"><img alt="Release" src="https://img.shields.io/github/v/release/JlassiRafet/IGris?include_prereleases&color=7c5cff"></a>
   <a href="https://github.com/JlassiRafet/IGris/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/JlassiRafet/IGris/ci.yml?branch=main&label=CI"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
-  <img alt="Platforms: Linux, macOS, Windows" src="https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-lightgrey">
+  <img alt="Tested in CI on Linux, macOS and Windows" src="https://img.shields.io/badge/CI-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-lightgrey">
 </p>
 
 <p align="center">
@@ -54,6 +54,8 @@ cargo install --git https://github.com/JlassiRafet/IGris igris
 ```
 
 Set `IGRIS_VERSION` (for example `v0.1.0`) to pick a version. On Linux the download needs glibc 2.35 or newer; on an older system, build from source.
+
+Only Linux x86_64 is proven end to end. macOS and Windows build and pass the tests in CI, but their installs and key presses are not proven yet: if you try one, [open an issue](https://github.com/JlassiRafet/IGris/issues) with what happened.
 
 Then open a terminal in a git repository and run:
 
