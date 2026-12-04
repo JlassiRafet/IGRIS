@@ -717,6 +717,19 @@ fn the_guided_setup_is_the_default_and_home_opens_the_dashboard() {
     }
 }
 
+#[test]
+fn the_help_says_what_igris_does_the_way_the_readme_does() {
+    let help = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&help.stdout).to_string();
+    // The decision layer judges risk; it does not pick, and Hermes is one optional assistant.
+    assert!(text.contains("judges risk"), "{text}");
+    assert!(text.contains("your own tests decide"), "{text}");
+    assert!(!text.contains("Hermes takes your request"), "{text}");
+}
+
 /// Commit an `igris.toml` whose `herdr.bin` is a script that leaves a marker when it is started.
 fn repo_names_its_own_herdr(e: &Env) -> PathBuf {
     let marker = e.repo.parent().unwrap().join("herdr-marker");
