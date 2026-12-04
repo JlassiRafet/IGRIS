@@ -102,6 +102,9 @@ pub struct Report {
     pub reviewer_started: bool,
     /// The agent (`builder` or `reviewer`) we sent a prompt to and have not seen settle yet.
     pub pending: Option<String>,
+    /// Herdr took the prompt for the agent in `waiting` but reported it as stalled.
+    #[serde(default)]
+    pub prompt_stalled: bool,
     pub review_tag: Option<String>,
     /// The `--config` file the run was started with, so the printed next step can repeat it.
     #[serde(default)]
@@ -321,6 +324,10 @@ const KEY_GAP: Duration = Duration::from_millis(300);
 /// (Claude Code 2.1.332): a task prompt sent right after the keys was typed but not submitted.
 const TRUST_SETTLE: Duration = Duration::from_secs(3);
 
+fn stalled_reason(who: &str) -> String {
+    format!("the {who} did not start working within 5 s of the task prompt")
+}
+
 fn same_dir(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
@@ -528,6 +535,7 @@ impl Orchestrator<'_> {
             builder_started: false,
             reviewer_started: false,
             pending: None,
+            prompt_stalled: false,
             review_tag: None,
             config: self.config_path.clone(),
             waiting: None,
@@ -582,6 +590,14 @@ impl Orchestrator<'_> {
                 )));
             }
             _ => {}
+        }
+        // Earlier reports only recorded the stall in the reason.
+        if r.status == Status::Blocked
+            && !r.prompt_stalled
+            && let Some(who) = &r.waiting
+            && r.reason.starts_with(&stalled_reason(who))
+        {
+            r.prompt_stalled = true;
         }
         self.drive(&mut r)?;
         Ok(r)
@@ -714,9 +730,31 @@ impl Orchestrator<'_> {
         let name = Self::agent_name(r, who);
         let ms = timeout_s * 1000;
         let resuming = r.pending.as_deref() == Some(who);
+        // Review checks startup before choosing a tag or checking for a late verdict.
+        if !resuming && who == "builder" && !self.ready_to_prompt(r, who)? {
+            return Ok(false);
+        }
+        let stalled = r.prompt_stalled && r.waiting.as_deref() == Some(who);
+        if stalled
+            && who == "builder"
+            && r.stage == Stage::Build
+            && self
+                .herdr
+                .read(&name, 300)
+                .unwrap_or_default()
+                .lines()
+                .any(|line| line.trim_start().trim_start_matches(['●', '•', '⏺']).trim() == "DONE")
+        {
+            r.prompt_stalled = false;
+            self.save(r)?;
+            return Ok(true);
+        }
         let res = if resuming {
             self.herdr.wait(&name, ms)
         } else {
+            if stalled {
+                r.prompt_stalled = false;
+            }
             r.pending = Some(who.into());
             self.save(r)?;
             self.herdr.prompt(&name, text, ms)
@@ -739,21 +777,18 @@ impl Orchestrator<'_> {
                 self.blocked(r, who)?;
                 Ok(false)
             }
-            // Herdr took the prompt but saw no work within 5 s (a usage limit, a lost prompt). The
-            // prompt is not pending: `continue` sends it again, after the user looked at the pane.
+            // Herdr took the prompt but saw no work within 5 s. It may still produce an answer.
             Err(e) if !resuming && e.code == "agent_prompt_stalled" => {
                 r.pending = None;
                 self.blocked(r, who)?;
+                r.prompt_stalled = true;
                 let seen = sanitize(&r.checks.tail);
-                r.reason = if seen.is_empty() {
-                    format!("the {who} did not start working within 5 s of the task prompt")
-                } else {
-                    format!(
-                        "the {who} did not start working within 5 s of the task prompt; on screen: {seen}"
-                    )
-                };
+                r.reason = stalled_reason(who);
+                if !seen.is_empty() {
+                    r.reason.push_str(&format!("; on screen: {seen}"));
+                }
                 r.next = format!(
-                    "look at the pane in Herdr, then run `{}`: it sends the task again",
+                    "look at the pane in Herdr, then run `{}`: it checks for a reply before sending the task again",
                     continue_command(r)
                 );
                 self.save(r)?;
@@ -769,6 +804,47 @@ impl Orchestrator<'_> {
             }
             Err(e) => Err(e.into()),
         }
+    }
+
+    fn ready_to_prompt(&self, r: &mut Report, who: &str) -> Result<bool, OrchError> {
+        let kind = if who == "builder" {
+            &self.cfg.agents.builder
+        } else {
+            &self.cfg.agents.reviewer
+        };
+        if kind != "codex" {
+            return Ok(true);
+        }
+        let name = Self::agent_name(r, who);
+        let starting = |screen: &str| {
+            screen.lines().any(|line| {
+                line.trim_start_matches(|c: char| !c.is_alphanumeric())
+                    .strip_prefix("Waiting for startup")
+                    .is_some_and(|tail| {
+                        tail.trim().is_empty() || tail.trim_start().starts_with("· esc cancel")
+                    })
+            })
+        };
+        if !self
+            .herdr
+            .read_visible(&name, 40)
+            .is_ok_and(|s| starting(&s))
+        {
+            return Ok(true);
+        }
+        std::thread::sleep(TRUST_SETTLE);
+        if self
+            .herdr
+            .read_visible(&name, 40)
+            .is_ok_and(|s| !starting(&s))
+        {
+            return Ok(true);
+        }
+        self.blocked(r, who)?;
+        r.reason = format!("the {who} (Codex) showed Waiting for startup");
+        r.next = format!("wait for the input box, then run `{}`", continue_command(r));
+        self.save(r)?;
+        Ok(false)
     }
 
     fn blocked(&self, r: &mut Report, who: &str) -> Result<bool, OrchError> {
@@ -791,6 +867,9 @@ impl Orchestrator<'_> {
         let visible = self.herdr.read_visible(&name, 40).unwrap_or_default();
         r.checks.tail = screen;
         r.status = Status::Blocked;
+        if r.waiting.as_deref() != Some(who) {
+            r.prompt_stalled = false;
+        }
         r.waiting = Some(who.into());
         r.reason = if seen.is_empty() {
             format!("the {who} ({kind}) is waiting for input")
@@ -962,31 +1041,47 @@ impl Orchestrator<'_> {
             {
                 return Ok(stop);
             }
-            let tag = match (r.pending.as_deref(), &r.review_tag) {
-                (Some("reviewer"), Some(t)) => t.clone(),
-                _ => {
-                    let t = format!("VERDICT-{}", hex4());
-                    r.review_tag = Some(t.clone());
-                    r.review_head = Some(git_head(&r.worktree)?);
-                    t
-                }
-            };
-            let prompt = format!(
-                "Review the changes on this branch: run `git diff {} --` and read the changed files. This is a read-only review: do not edit, create or delete anything.\n\nFinish your reply with one line that starts with {tag}: and then the word APPROVE or the word CHANGES. If you ask for changes, list each finding on the lines after it. If you cannot read or review the work at all (a usage limit, a folder that does not exist, commands that are denied), use the word CANNOT instead and say why after it.",
-                r.base
-            );
-            if !self.ask(r, "reviewer", &prompt, timeout)? {
+            if r.pending.as_deref() != Some("reviewer") && !self.ready_to_prompt(r, "reviewer")? {
                 return Ok(false);
             }
-            let (mut verdict, mut findings) = self.verdict(r, &tag)?;
+            // Keep the tag and commit from the stalled request when that review arrived late.
+            let (mut verdict, mut findings) = (None, String::new());
+            if r.prompt_stalled
+                && r.waiting.as_deref() == Some("reviewer")
+                && let (Some(tag), Some(head)) = (&r.review_tag, &r.review_head)
+                && *head == git_head(&r.worktree)?
+            {
+                (verdict, findings) = self.verdict(r, tag)?;
+            }
             if verdict.is_none() {
-                let again = format!(
-                    "Reply with only your verdict: one line that starts with {tag}: and then the word APPROVE, the word CHANGES or the word CANNOT, followed by your findings or your reason."
+                let tag = match (r.pending.as_deref(), &r.review_tag) {
+                    (Some("reviewer"), Some(t)) => t.clone(),
+                    _ => {
+                        let t = format!("VERDICT-{}", hex4());
+                        r.review_tag = Some(t.clone());
+                        r.review_head = Some(git_head(&r.worktree)?);
+                        t
+                    }
+                };
+                let prompt = format!(
+                    "Review the changes on this branch: run `git diff {} --` and read the changed files. This is a read-only review: do not edit, create or delete anything.\n\nFinish your reply with one line that starts with {tag}: and then the word APPROVE or the word CHANGES. If you ask for changes, list each finding on the lines after it. If you cannot read or review the work at all (a usage limit, a folder that does not exist, commands that are denied), use the word CANNOT instead and say why after it.",
+                    r.base
                 );
-                if !self.ask(r, "reviewer", &again, timeout)? {
+                if !self.ask(r, "reviewer", &prompt, timeout)? {
                     return Ok(false);
                 }
                 (verdict, findings) = self.verdict(r, &tag)?;
+                if verdict.is_none() {
+                    let again = format!(
+                        "Reply with only your verdict: one line that starts with {tag}: and then the word APPROVE, the word CHANGES or the word CANNOT, followed by your findings or your reason."
+                    );
+                    if !self.ask(r, "reviewer", &again, timeout)? {
+                        return Ok(false);
+                    }
+                    (verdict, findings) = self.verdict(r, &tag)?;
+                }
+            } else {
+                r.prompt_stalled = false;
             }
             let Some(verdict) = verdict else {
                 // Say what the pane shows (a usage limit, an update prompt) without guessing which.
@@ -1059,6 +1154,7 @@ impl Orchestrator<'_> {
         let seen = sanitize(why);
         r.status = Status::Blocked;
         r.waiting = Some("reviewer".into());
+        r.prompt_stalled = false;
         r.verdict = None;
         r.findings = String::new();
         r.reason = if seen.is_empty() {

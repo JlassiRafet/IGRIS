@@ -5,6 +5,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 ## [Unreleased]
 
 ### Fixed
+- After Herdr reports a stalled prompt, `igris continue` uses the builder's DONE reply or the reviewer's matching verdict if it has appeared in the pane. IGris also waits for Codex to leave its startup screen before sending a prompt (#216).
 - On Windows, Log in, the login check, the API-key store and live checks start `claude` and `codex` by their `.cmd` files, which npm installs. Before, they reported "program not found" (#206).
 - A reviewer that never answers (for example one stopped by a usage limit) ends the task as `failed` with what its pane shows, not only "the reviewer gave no verdict". IGris quotes the screen and does not guess the cause (#75).
 - On Windows the app shows the violet truecolor theme of the README instead of 16 colours: Windows Terminal and the Windows console draw 24-bit colour but never set `COLORTERM`. `NO_COLOR` still turns colour off (#205).

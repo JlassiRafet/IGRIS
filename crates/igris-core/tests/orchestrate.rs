@@ -72,6 +72,7 @@ fn world(commit_change: bool) -> World {
     fake.on("agent-start", "agent-start-ok.json");
     fake.on("agent-prompt", "agent-prompt-ok.json");
     fake.on("agent-wait", "agent-wait-ok.json");
+    fake.on_raw("agent-read-visible", "");
     fake.on("pane-run", "pane-run.json");
     fake.on("pane-wait-output", "pane-wait-output.json"); // exit 0
     fake.on("pane-read", "pane-read.txt");
@@ -208,6 +209,7 @@ fn a_folder_trust_prompt_at_startup_is_reported_not_crashed() {
     let w = world(true);
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let c = cfg();
     let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
     assert_eq!((r.status, r.stage), (Status::Blocked, Stage::Build));
@@ -234,11 +236,8 @@ fn a_prompt_herdr_reports_as_stalled_blocks_the_task_instead_of_leaving_it_runni
     assert_eq!((r.status, r.stage), (Status::Blocked, Stage::Build));
     assert!(r.reason.contains("did not start working"), "{}", r.reason);
     assert!(r.reason.contains("usage limit"), "{}", r.reason);
-    assert_eq!(
-        r.pending, None,
-        "the prompt is not pending: it is sent again"
-    );
-    assert!(r.next.contains("sends the task again"), "{}", r.next);
+    assert_eq!(r.pending, None, "a stall needs a pane check before a retry");
+    assert!(r.next.contains("checks for a reply"), "{}", r.next);
     assert!(
         r.next.contains(&format!("igris continue {}", r.id)),
         "{}",
@@ -257,6 +256,8 @@ fn continue_after_a_stalled_prompt_sends_the_task_again() {
     let c = cfg();
     let first = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
     assert_eq!(first.status, Status::Blocked);
+    w.fake
+        .queue_raw_ok("agent-read", "You said to reply DONE.\n❯ DONE\n");
     w.fake.queue_raw_ok("agent-read", APPROVE);
     let r = w.orch(&c).resume(&first.id).unwrap();
     assert_eq!(r.status, Status::Done);
@@ -267,6 +268,148 @@ fn continue_after_a_stalled_prompt_sends_the_task_again() {
         .filter(|c| c[1] == "prompt" && c.iter().any(|a| a.contains("Task: add a login page")))
         .count();
     assert_eq!(cards, 2, "the task card goes out again after the stall");
+}
+
+#[test]
+fn continue_after_a_stalled_builder_prompt_uses_the_done_reply() {
+    let w = world(true);
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!((first.status, first.stage), (Status::Blocked, Stage::Build));
+
+    w.fake.queue_raw_ok("agent-read", "● DONE\n");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(
+        w.count("agent", "prompt"),
+        2,
+        "one builder and one reviewer prompt"
+    );
+}
+
+#[test]
+fn continue_after_a_stalled_reviewer_prompt_uses_the_original_verdict() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+
+    let tag = first.review_tag.as_deref().unwrap();
+    w.fake
+        .on_raw("agent-read", &format!("{tag}: APPROVE the saved review\n"));
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(reviewer_prompts(&w), 1);
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(r.findings, "the saved review");
+    assert_eq!(r.reviewed_sha, first.review_head);
+    assert_eq!(r.checks.exit, Some(0));
+}
+
+#[test]
+fn continue_after_a_stalled_reviewer_prompt_resends_if_the_head_moved() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+
+    git(&w.wt, &["commit", "--allow-empty", "-qm", "new head"]);
+    w.fake.on_raw("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(reviewer_prompts(&w), 2);
+    assert_ne!(r.review_tag, first.review_tag);
+    assert_ne!(r.reviewed_sha, first.review_head);
+    assert_eq!(r.rounds.review, 0);
+}
+
+const CODEX_STARTING: &str = "GPT-6-Astra default\nWaiting for startup  · esc cancel\n";
+
+#[test]
+fn codex_startup_settles_before_the_review_prompt() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read-visible", CODEX_STARTING);
+    w.fake.on_raw("agent-read-visible", "› ");
+    w.fake.on_raw("agent-read", APPROVE);
+    let c = cfg();
+    let start = std::time::Instant::now();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(reviewer_prompts(&w), 1);
+    assert!(start.elapsed() >= std::time::Duration::from_millis(2500));
+}
+
+#[test]
+fn codex_startup_that_has_not_settled_blocks_without_sending_the_review_prompt() {
+    let w = world(true);
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    w.fake.on_raw("agent-read", APPROVE);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+    assert!(
+        first.reason.contains("Waiting for startup"),
+        "{}",
+        first.reason
+    );
+    assert_eq!(reviewer_prompts(&w), 0);
+
+    w.fake.on_raw("agent-read-visible", "› ");
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(reviewer_prompts(&w), 1);
+}
+
+#[test]
+fn codex_startup_on_continue_keeps_the_stalled_review_tag() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    let still_starting = o.resume(&first.id).unwrap();
+    assert_eq!(still_starting.status, Status::Blocked);
+    assert_eq!(still_starting.review_tag, first.review_tag);
+
+    w.fake.on_raw("agent-read-visible", "› ");
+    let tag = first.review_tag.as_deref().unwrap();
+    w.fake.on_raw("agent-read", &format!("{tag}: APPROVE\n"));
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(reviewer_prompts(&w), 1);
 }
 
 fn blocked_run(w: &World, c: &Config, config: Option<&str>) -> igris_core::orchestrate::Report {
@@ -297,6 +440,7 @@ fn the_yes_sentence_repeats_the_config_path_before_the_flag() {
     let w = world(true);
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let r = w
         .orch_with(&cfg(), Some(PathBuf::from("/cfg/solo.toml")))
         .run(&w.repo, "add a login page", false)
@@ -363,6 +507,7 @@ fn resume_picks_up_a_blocked_run_without_creating_a_second_worktree() {
     let w = world(true);
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let c = cfg();
     let o = w.orch(&c);
     let r = o.run(&w.repo, "add a login page", false).unwrap();
@@ -595,6 +740,7 @@ fn a_claude_trust_prompt_names_claude_and_quotes_the_dialog() {
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on("agent-get", "agent-get-blocked.json");
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let r = w
         .orch(&cfg())
         .run(&w.repo, "add a login page", false)
@@ -608,7 +754,9 @@ fn a_claude_trust_prompt_names_claude_and_quotes_the_dialog() {
 fn the_configured_agent_is_named_when_herdr_cannot_say() {
     let w = world(true);
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
-    w.fake.on("agent-read", "agent-read-blocked.txt"); // no agent-get fixture: the call fails
+    // No agent-get fixture: the call fails.
+    w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let r = w
         .orch(&cfg())
         .run(&w.repo, "add a login page", false)
@@ -674,6 +822,7 @@ fn a_resume_with_a_changed_config_keeps_the_reviewer_that_started() {
     w.fake
         .queue_fail("agent-start", "error-agent-not-ready.txt"); // the codex reviewer is blocked
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let started = cfg(); // builder claude, reviewer codex
     let r = w
         .orch(&started)
@@ -727,6 +876,7 @@ fn keys_sent(w: &World) -> Vec<String> {
 fn builder_blocked(w: &World, screen: &str, same_folder: bool) -> igris_core::orchestrate::Report {
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on_raw("agent-read", screen);
+    w.fake.on_raw("agent-read-visible", screen);
     agent_get(w, "agent-get-blocked.json", same_folder);
     let r = w
         .orch(&cfg())
@@ -745,6 +895,7 @@ fn reviewer_blocked(w: &World, screen: &str) -> igris_core::orchestrate::Report 
     w.fake
         .queue_fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on_raw("agent-read", screen);
+    w.fake.on_raw("agent-read-visible", screen);
     agent_get(w, "agent-get-codex-blocked.json", true);
     let r = w
         .orch(&cfg())
@@ -760,8 +911,9 @@ fn reviewer_blocked(w: &World, screen: &str) -> igris_core::orchestrate::Report 
 fn dialog_then_ready(w: &World, dialog: &str) {
     w.fake.on("agent-start", "agent-start-ok.json");
     w.fake.on_raw("agent-send-keys", KEYS_OK);
-    w.fake.queue_raw_ok("agent-read", dialog); // the screen before the keys
-    w.fake.on_raw("agent-read", APPROVE); // after the keys, and the reviewer's answer
+    w.fake.queue_raw_ok("agent-read-visible", dialog); // the screen before the keys
+    w.fake.on_raw("agent-read-visible", ""); // after the keys
+    w.fake.on_raw("agent-read", APPROVE);
 }
 
 #[test]
@@ -887,7 +1039,7 @@ fn yes_reports_a_dialog_that_is_still_on_screen_after_the_keys_and_does_not_retr
     let r = builder_blocked(&w, &claude, true);
     w.fake.on("agent-start", "agent-start-ok.json");
     w.fake.on_raw("agent-send-keys", KEYS_OK);
-    w.fake.on_raw("agent-read", &claude); // the dialog never goes away
+    w.fake.on_raw("agent-read-visible", &claude); // the dialog never goes away
     let r = w.orch(&cfg()).resume_with(&r.id, true).unwrap();
     assert_eq!(r.status, Status::Blocked);
     assert!(r.reason.contains("still on screen"), "{}", r.reason);
