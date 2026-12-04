@@ -25,6 +25,19 @@ IGris works as described, but it needs more people to try it. The most useful he
 
 What is checked and what is still open is listed in the [CHANGELOG](CHANGELOG.md) under "Known limits".
 
+## Testing IGris on your machine
+
+Only Linux x86_64 is proven end to end. macOS, Windows and Linux arm64 build and pass the tests in CI, but a person has not run them through yet ([#96](https://github.com/JlassiRafet/IGris/issues/96)). A run from you is worth a lot, even a short one:
+
+1. Install: the command for your system from the [README](README.md#install) (add `IGRIS_VERSION=<tag>` to pick a release). Then `igris --version`.
+2. `igris doctor`.
+3. `igris`: go through the setup. Note whether colours, boxes and mouse clicks work, and where it stopped or confused you.
+4. Run the sample task at the end of the setup. You can skip it.
+
+Then open a [platform test report](https://github.com/JlassiRafet/IGris/issues/new?template=platform.yml) and tick what worked. For every step that did not, give the exact message. You need at least one agent installed (Claude Code or Codex) and [Herdr](https://herdr.dev) for the sample task; without them, report steps 1 to 3.
+
+Building from source instead? `cargo test` is the same check CI runs. A failure on your machine that CI does not show is a bug worth reporting.
+
 ## Reporting a problem
 
 Open a [bug report](https://github.com/JlassiRafet/IGris/issues/new/choose). Include:

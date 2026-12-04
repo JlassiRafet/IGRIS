@@ -55,7 +55,7 @@ cargo install --git https://github.com/JlassiRafet/IGris igris
 
 Set `IGRIS_VERSION` (for example `v0.1.0`) to pick a version. On Linux the download needs glibc 2.35 or newer; on an older system, build from source.
 
-Only Linux x86_64 is proven end to end. macOS and Windows build and pass the tests in CI, but their installs and key presses are not proven yet: if you try one, [open an issue](https://github.com/JlassiRafet/IGris/issues) with what happened.
+Only Linux x86_64 is proven end to end. macOS and Windows build and pass the tests in CI, but their installs and key presses are not proven yet: if you try one, send a [platform test report](https://github.com/JlassiRafet/IGris/issues/new?template=platform.yml) with what happened.
 
 Then open a terminal in a git repository and run:
 
