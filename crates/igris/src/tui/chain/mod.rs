@@ -150,7 +150,7 @@ pub fn run(s: &mut State, w: Want) -> Effect {
         Want::Sample => super::test_screen::start_sample(s),
         Want::Resume => super::test_screen::resume_sample(s),
         Want::Finish => {
-            super::sample::clear();
+            s.test.left_behind = super::sample::clear();
             Effect::None
         }
         Want::Attach(argv) => {
@@ -326,6 +326,7 @@ fn test_view(s: &State) -> TestView {
         sample_running: s.test.sample_running,
         sample: s.test.sample.clone(),
         waiting: s.test.blocked.is_some(),
+        left_behind: s.test.left_behind.clone(),
     }
 }
 
@@ -1350,6 +1351,36 @@ mod tests {
         enter(&mut st);
         let c = st.chain.as_ref().unwrap();
         assert_eq!((c.step, c.tested), (Step::End, true));
+    }
+
+    #[test]
+    fn the_leftover_folder_note_survives_the_move_to_done() {
+        let note =
+            "could not remove the throwaway folder /tmp/igris-sample-1 (busy): delete it by hand";
+        let mut st = at_test();
+        run(&mut st, Want::Sample);
+        st.apply(WorkerMsg::Sampled(Ok(format!("done: all green. {note}"))));
+        sync(&mut st);
+        enter(&mut st);
+        sync(&mut st); // the app syncs before every frame; off Test it clears the sample result
+        let c = st.chain.as_ref().unwrap();
+        assert_eq!(c.step, Step::End);
+        assert!(
+            c.done_lines().iter().any(|l| l == note),
+            "Done lost the note: {:?}",
+            c.done_lines()
+        );
+    }
+
+    #[test]
+    fn a_new_sample_without_a_leftover_clears_the_old_note() {
+        let note =
+            "could not remove the throwaway folder /tmp/igris-sample-1 (busy): delete it by hand";
+        let mut st = at_test();
+        st.apply(WorkerMsg::Sampled(Ok(format!("done: all green. {note}"))));
+        st.apply(WorkerMsg::Sampled(Ok("done: all green".into())));
+        sync(&mut st);
+        assert_eq!(st.test.left_behind, None);
     }
 
     #[test]

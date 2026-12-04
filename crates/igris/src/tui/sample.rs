@@ -20,6 +20,17 @@ struct Scratch {
     keep: Cell<bool>,
 }
 
+impl Scratch {
+    /// Remove the repository now (unless a blocked run keeps it) and say what is left when that
+    /// fails, so the user can delete it. Drop tries again, silently, after a panic or an error.
+    fn remove(&self) -> Option<String> {
+        if self.keep.get() {
+            return None;
+        }
+        left_behind(&self.dir)
+    }
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         if !self.keep.get() {
@@ -28,13 +39,34 @@ impl Drop for Scratch {
     }
 }
 
+/// Remove `dir`. `None` when it is gone (or never was); otherwise a sentence naming the folder.
+/// The start of the note that names a throwaway folder the sample could not remove.
+pub(crate) const LEFT_BEHIND: &str = "could not remove the throwaway folder";
+
+/// The cleanup note in a sample result: from `LEFT_BEHIND` to the end, nothing of the rest.
+pub(crate) fn leftover_note(text: &str) -> Option<String> {
+    text.find(LEFT_BEHIND).map(|at| text[at..].to_string())
+}
+
+fn left_behind(dir: &Path) -> Option<String> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(format!(
+            "{LEFT_BEHIND} {} ({e}): delete it by hand",
+            dir.display()
+        )),
+    }
+}
+
 fn dir_in(root: &Path) -> PathBuf {
     root.join(format!("igris-sample-{}", std::process::id()))
 }
 
-/// Remove a throwaway repository that a blocked run kept. Nothing there is not an error.
-pub fn clear_in(root: &Path) {
-    let _ = std::fs::remove_dir_all(dir_in(root));
+/// Remove a throwaway repository that a blocked run kept. Nothing there is not an error; a
+/// removal that fails says which folder is left.
+pub fn clear_in(root: &Path) -> Option<String> {
+    left_behind(&dir_in(root))
 }
 
 /// Clears the kept repository when dropped, at the end of the app.
@@ -42,13 +74,14 @@ pub struct Clear;
 
 impl Drop for Clear {
     fn drop(&mut self) {
-        clear();
+        // The app is ending, so there is no screen left to say it on.
+        let _ = clear();
     }
 }
 
 /// Remove the kept repository from the temp folder.
-pub fn clear() {
-    clear_in(&std::env::temp_dir());
+pub fn clear() -> Option<String> {
+    clear_in(&std::env::temp_dir())
 }
 
 /// How a sample task ended. Only a finished run is a pass; a blocked one keeps its task id, so the
@@ -59,6 +92,18 @@ pub enum Outcome {
     Failed(String),
     /// The task id and what it waits for, in words.
     Blocked(String, String),
+}
+
+impl Outcome {
+    /// Add what a failed cleanup left behind to a pass or a failure. A block keeps its repository
+    /// on purpose, so it has nothing to add.
+    pub fn noted(self, left: Option<&str>) -> Outcome {
+        match (self, left) {
+            (Outcome::Passed(s), Some(n)) => Outcome::Passed(format!("{s}. {n}")),
+            (Outcome::Failed(s), Some(n)) => Outcome::Failed(format!("{s}. {n}")),
+            (o, _) => o,
+        }
+    }
 }
 
 fn outcome(status: Status, id: &str, said: &str) -> Outcome {
@@ -110,11 +155,12 @@ fn sample_cfg(cfg: &Config) -> Config {
 
 /// Make a throwaway repository under `root` (a `main` branch with one commit), hand it, a copy of
 /// the config and a keep flag to `run`, and remove the repository afterwards unless it set the flag.
+/// The second value says what is left when the removal failed.
 pub fn sample_task_with<R>(
     root: &Path,
     cfg: &Config,
     run: impl FnOnce(&Path, &Config, &Cell<bool>) -> Result<R, Box<dyn Error>>,
-) -> Result<R, Box<dyn Error>> {
+) -> Result<(R, Option<String>), Box<dyn Error>> {
     let dir = dir_in(root);
     // A repository kept by an earlier blocked run is replaced, never reused.
     let _ = std::fs::remove_dir_all(&dir);
@@ -134,7 +180,9 @@ pub fn sample_task_with<R>(
     // -f: a global ignore of igris.toml must not stop the sample
     git(repo, &["add", "-f", "README.md", "igris.toml"])?;
     git(repo, &["commit", "-q", "-m", "Initial commit"])?;
-    run(repo, &sample, &scratch.keep)
+    let ran = run(repo, &sample, &scratch.keep);
+    let left = scratch.remove();
+    ran.map(|r| (r, left))
 }
 
 fn said_of(r: &igris_core::orchestrate::Report) -> &str {
@@ -173,6 +221,7 @@ pub fn run_sample_in(repo: &Path) -> Outcome {
         tidy(&o.herdr, &r.workspace, r.status);
         Ok(outcome(r.status, &r.id, said_of(&r)))
     })
+    .map(|(out, left)| out.noted(left.as_deref()))
     .unwrap_or_else(|e| Outcome::Failed(e.to_string()))
 }
 
@@ -190,7 +239,7 @@ pub fn resume_in(repo: &Path, id: &str) -> Outcome {
         config_path: None,
         judge: None,
     };
-    let out = match o.resume(id) {
+    let mut out = match o.resume(id) {
         Ok(r) => {
             tidy(&o.herdr, &r.workspace, r.status);
             outcome(r.status, &r.id, said_of(&r))
@@ -198,7 +247,7 @@ pub fn resume_in(repo: &Path, id: &str) -> Outcome {
         Err(e) => Outcome::Failed(e.to_string()),
     };
     if !matches!(out, Outcome::Blocked(..)) {
-        clear();
+        out = out.noted(clear().as_deref());
     }
     out
 }
@@ -243,7 +292,8 @@ mod tests {
             assert!(status.stdout.is_empty(), "a clean repository");
             Ok((repo.to_path_buf(), cfg.clone()))
         })
-        .unwrap();
+        .unwrap()
+        .0;
         assert_eq!(
             seen.1.checks.command, CHECK,
             "the user's command is never used here"
@@ -346,10 +396,11 @@ mod tests {
     fn the_throwaway_repository_is_removed_after_an_error_too() {
         let root = tmp("err");
         let mut path = None;
-        let r: Result<(), _> = sample_task_with(&root, &user_cfg(), |repo, _, _| {
-            path = Some(repo.to_path_buf());
-            Err("boom".into())
-        });
+        let r: Result<((), Option<String>), _> =
+            sample_task_with(&root, &user_cfg(), |repo, _, _| {
+                path = Some(repo.to_path_buf());
+                Err("boom".into())
+            });
         assert_eq!(r.unwrap_err().to_string(), "boom");
         assert!(!path.unwrap().exists());
     }
@@ -379,16 +430,98 @@ mod tests {
     fn a_blocked_run_keeps_its_repository_until_it_is_cleared() {
         let root = tmp("keep");
         let mut path = None;
-        let _: Result<(), _> = sample_task_with(&root, &user_cfg(), |repo, _, keep| {
-            path = Some(repo.to_path_buf());
-            keep.set(true);
-            Ok(())
-        });
+        let _: Result<((), Option<String>), _> =
+            sample_task_with(&root, &user_cfg(), |repo, _, keep| {
+                path = Some(repo.to_path_buf());
+                keep.set(true);
+                Ok(())
+            });
         let path = path.unwrap();
         assert!(path.exists(), "kept for `igris continue`");
         clear_in(&root);
         assert!(!path.exists(), "removed once the user is done");
         clear_in(&root); // nothing left: not an error
+    }
+
+    /// A folder with a file in a directory nobody may write to: removing it fails for a normal user.
+    /// (Root can remove it anyway, so the tests below stop quietly there.)
+    #[cfg(unix)]
+    fn leave_an_unremovable_folder_in(repo: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = repo.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("f"), "x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn unlock(repo: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ =
+            std::fs::set_permissions(repo.join("locked"), std::fs::Permissions::from_mode(0o755));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_throwaway_folder_that_cannot_be_removed_is_named_not_ignored() {
+        let root = tmp("left");
+        let (_, left) = sample_task_with(&root, &user_cfg(), |repo, _, _| {
+            leave_an_unremovable_folder_in(repo);
+            Ok(())
+        })
+        .unwrap();
+        unlock(&dir_in(&root));
+        let Some(note) = left else {
+            return; // running as root: the removal worked
+        };
+        assert!(
+            note.contains(&dir_in(&root).display().to_string()),
+            "{note}"
+        );
+        assert!(note.contains("delete it"), "{note}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_a_kept_repository_that_cannot_be_removed_says_so() {
+        let root = tmp("left-kept");
+        let _ = sample_task_with(&root, &user_cfg(), |repo, _, keep| {
+            leave_an_unremovable_folder_in(repo);
+            keep.set(true);
+            Ok(())
+        })
+        .unwrap();
+        let note = clear_in(&root);
+        unlock(&dir_in(&root));
+        if let Some(note) = note {
+            assert!(
+                note.contains(&dir_in(&root).display().to_string()),
+                "{note}"
+            );
+        }
+        assert_eq!(clear_in(&root), None, "nothing left, or removed now");
+    }
+
+    #[test]
+    fn a_leftover_note_is_added_to_a_pass_and_a_failure_but_not_a_block() {
+        let note = "could not remove /tmp/x: delete it by hand";
+        assert_eq!(
+            Outcome::Passed("done: ok".into()).noted(Some(note)),
+            Outcome::Passed(format!("done: ok. {note}"))
+        );
+        assert_eq!(
+            Outcome::Failed("failed: why".into()).noted(Some(note)),
+            Outcome::Failed(format!("failed: why. {note}"))
+        );
+        let blocked = Outcome::Blocked("t1".into(), "asks".into());
+        assert_eq!(
+            blocked.noted(Some(note)),
+            Outcome::Blocked("t1".into(), "asks".into())
+        );
+        assert_eq!(
+            Outcome::Passed("done: ok".into()).noted(None),
+            Outcome::Passed("done: ok".into())
+        );
     }
 
     #[test]

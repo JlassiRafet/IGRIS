@@ -111,6 +111,8 @@ pub struct TestView {
     pub sample: Option<Result<String, String>>,
     /// The sample task waits for an answer in an agent's pane (its task is kept).
     pub waiting: bool,
+    /// The throwaway folder the sample could not remove: the note to delete it by hand.
+    pub left_behind: Option<String>,
 }
 
 /// The change the Link question shows, planned by the app from the chain's answers (a read
@@ -640,6 +642,9 @@ impl ChainUi {
     /// answers, never from the dashboard's Tools screen.
     pub fn done_lines(&self) -> Vec<String> {
         let mut v = vec![];
+        // The folder to delete by hand comes first: the last lines are the first cut off. Only the
+        // note, not the rest of the sample's message, which is about the throwaway task.
+        v.extend(self.test.left_behind.clone());
         if self.wrote_into_repo() {
             v.push(
                 "Commit igris.toml before your first task: IGRIS runs from the committed base."
