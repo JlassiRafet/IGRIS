@@ -34,14 +34,13 @@ pub enum Field {
     MaxFixRounds,
     BuildTimeout,
     Backend,
-    Threshold,
     HerdrBin,
     HerdrMachine,
 }
 
 impl Field {
     /// Essentials first, then the rest: the order of the screen.
-    pub const ALL: [Field; 16] = [
+    pub const ALL: [Field; 15] = [
         Field::Builder,
         Field::Reviewer,
         Field::Command,
@@ -55,7 +54,6 @@ impl Field {
         Field::MaxFixRounds,
         Field::BuildTimeout,
         Field::Backend,
-        Field::Threshold,
         Field::HerdrBin,
         Field::HerdrMachine,
     ];
@@ -88,7 +86,6 @@ impl Field {
             Field::MaxFixRounds => "Fix rounds",
             Field::BuildTimeout => "Build timeout (s)",
             Field::Backend => "Decision layer",
-            Field::Threshold => "Confidence threshold",
             Field::HerdrBin => "Herdr program",
             Field::HerdrMachine => "Herdr machine",
         }
@@ -113,7 +110,6 @@ impl Field {
             Field::Backend => {
                 "Rules is the default. Laya runs on this computer. Jev is hosted: task text leaves it."
             }
-            Field::Threshold => "At or above this IGRIS acts; below it asks you.",
             Field::HerdrBin => "The Herdr command to run.",
             Field::HerdrMachine => "A saved SSH machine label; empty means this computer.",
         }
@@ -146,7 +142,6 @@ impl Field {
             Field::MaxFixRounds => "policy.max_fix_rounds",
             Field::BuildTimeout => "policy.build_timeout_s",
             Field::Backend => "decision.backend",
-            Field::Threshold => "decision.threshold",
             Field::HerdrBin => "herdr.bin",
             Field::HerdrMachine => "herdr.machine",
         }
@@ -297,7 +292,6 @@ pub fn value_text(f: &PipelineForm, field: Field) -> String {
         Field::MaxFixRounds => f.max_fix_rounds.text().to_string(),
         Field::BuildTimeout => f.build_timeout.text().to_string(),
         Field::Backend => sel(&f.backend),
-        Field::Threshold => f.threshold.text().to_string(),
         Field::HerdrBin => f.herdr_bin.value().to_string(),
         Field::HerdrMachine => f.herdr_machine.value().to_string(),
     }
@@ -343,7 +337,6 @@ fn begin(f: &mut PipelineForm, field: Field) -> Edit {
         Field::MaxReviewRounds => Edit::Num(field, f.max_review_rounds.clone()),
         Field::MaxFixRounds => Edit::Num(field, f.max_fix_rounds.clone()),
         Field::BuildTimeout => Edit::Num(field, f.build_timeout.clone()),
-        Field::Threshold => Edit::Num(field, f.threshold.clone()),
     }
 }
 
@@ -357,7 +350,6 @@ fn commit(f: &mut PipelineForm, e: Edit) {
         Edit::Num(Field::MaxReviewRounds, n) => f.max_review_rounds = n,
         Edit::Num(Field::MaxFixRounds, n) => f.max_fix_rounds = n,
         Edit::Num(Field::BuildTimeout, n) => f.build_timeout = n,
-        Edit::Num(Field::Threshold, n) => f.threshold = n,
         Edit::Pick(Field::Builder, s) => f.builder = s,
         Edit::Pick(Field::Reviewer, s) => f.reviewer = s,
         Edit::Pick(Field::Backend, s) => f.backend = s,
@@ -1140,19 +1132,19 @@ mod tests {
     #[test]
     fn a_number_field_refuses_letters_and_checks_the_range() {
         let mut s = on_pipeline(Some("[checks]\ncommand = \"t\"\n"));
-        focus(&mut s, Field::Threshold);
+        focus(&mut s, Field::ChecksTimeout);
         app_update(&mut s, Action::Activate);
-        for _ in 0..4 {
+        for _ in 0..3 {
             press(&mut s, KeyCode::Backspace);
         }
-        type_text(&mut s, "x7");
+        type_text(&mut s, "x0");
         press(&mut s, KeyCode::Enter);
-        assert_eq!(s.pipeline.form.as_ref().unwrap().threshold.text(), "7");
+        assert_eq!(s.pipeline.form.as_ref().unwrap().checks_timeout.text(), "0");
         assert!(
             s.pipeline
                 .errors
                 .iter()
-                .any(|e| e.field == "decision.threshold"),
+                .any(|e| e.field == "checks.timeout_s"),
             "{:?}",
             s.pipeline.errors
         );
@@ -1275,7 +1267,7 @@ mod tests {
             assert!(!text.contains(gone), "{gone} is chosen on Tools:\n{text}");
         }
         assert!(
-            text.contains("Advanced") && text.contains("(12 more)"),
+            text.contains("Advanced") && text.contains("(11 more)"),
             "{text}"
         );
         for hidden in ["Risky paths", "Herdr program", "Decision layer"] {
@@ -1316,11 +1308,11 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_advanced_unfolds_the_other_twelve_and_again_folds_them() {
+    fn enter_on_advanced_unfolds_the_other_eleven_and_again_folds_them() {
         let mut s = on_pipeline(None);
         s.pipeline.focus = 2;
         app_update(&mut s, Action::Activate);
-        assert!(s.pipeline.show_advanced && s.pipeline.items().len() == 15);
+        assert!(s.pipeline.show_advanced && s.pipeline.items().len() == 14);
         let (text, _) = render(&s, 100, 40);
         assert!(
             text.contains("Risky paths") && text.contains("Herdr program"),

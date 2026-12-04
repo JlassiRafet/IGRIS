@@ -62,30 +62,15 @@ impl Select {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Whole,
-    Decimal,
-}
-
-/// A text field that only takes digits (and one dot for a decimal).
+/// A text field that only takes digits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberInput {
-    kind: Kind,
     input: Input,
 }
 
 impl NumberInput {
     pub fn whole(v: u64) -> NumberInput {
         NumberInput {
-            kind: Kind::Whole,
-            input: Input::new(&v.to_string()),
-        }
-    }
-
-    pub fn decimal(v: f64) -> NumberInput {
-        NumberInput {
-            kind: Kind::Decimal,
             input: Input::new(&v.to_string()),
         }
     }
@@ -98,13 +83,8 @@ impl NumberInput {
         self.input.value().parse().ok()
     }
 
-    pub fn as_f64(&self) -> Option<f64> {
-        self.input.value().parse().ok()
-    }
-
     fn accepts(&self, c: char) -> bool {
         c.is_ascii_digit()
-            || (self.kind == Kind::Decimal && c == '.' && !self.input.value().contains('.'))
     }
 
     pub fn handle(&mut self, key: KeyEvent) -> InputEvent {
@@ -210,11 +190,9 @@ mod tests {
     }
 
     #[test]
-    fn a_decimal_takes_one_dot() {
-        let mut n = NumberInput::decimal(0.5);
-        assert_eq!(n.handle(k('.')), InputEvent::None, "already has a dot");
-        n.handle(k('2'));
-        assert_eq!(n.as_f64(), Some(0.52));
+    fn a_number_field_takes_no_dot_and_an_empty_one_is_not_a_number() {
+        let mut n = NumberInput::whole(5);
+        assert_eq!(n.handle(k('.')), InputEvent::None, "digits only");
         let mut empty = NumberInput::whole(0);
         empty.handle(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(empty.as_u64(), None, "an empty field is not a number");

@@ -5,6 +5,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 ## [Unreleased]
 
 ### Fixed
+- `decision.threshold` did nothing, so setup no longer writes it to a new `igris.toml` or shows it as a setting. A file that already has it still loads, whatever the value, and keeps it (#176).
 - When the sample task cannot remove its throwaway folder, the result now names the folder so you can delete it, instead of saying nothing, on the Test step and on Done, also when you finish while the sample is blocked. The sample still passes (#173).
 - `igris continue <id>` without `--config` now uses the config file the task started with, and says which one, instead of loading the repository's own `igris.toml`. `--config` on `continue` still wins (#171).
 - Setup no longer replaces a symlinked `igris.toml` with a plain file and no longer writes a backup of the target beside the link; it says the config is a symbolic link and leaves it alone (#172).
