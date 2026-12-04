@@ -948,6 +948,46 @@ fn a_model_yes_stops_a_task_the_rules_called_low_and_starts_nothing() {
 }
 
 #[test]
+fn a_model_yes_says_it_judged_the_task_risky_and_on_which_question() {
+    let w = world(true);
+    let (c, j) = (cfg(), FakeJudge::new(0.95));
+    let mut o = w.orch(&c);
+    o.judge = Some(&j);
+    let r = o.run(&w.repo, "add a dark mode toggle", false).unwrap();
+    assert_eq!(r.status, Status::NeedsApproval);
+    for want in ["fake", "judged the task risky", "touches_auth 0.95"] {
+        assert!(r.reason.contains(want), "{want} missing: {}", r.reason);
+    }
+    assert!(!r.reason.contains("risk is high"), "{}", r.reason);
+}
+
+#[test]
+fn an_unsure_model_says_it_was_unsure_not_that_risk_is_high() {
+    let w = world(true);
+    let (c, j) = (cfg(), FakeJudge::new(0.5));
+    let mut o = w.orch(&c);
+    o.judge = Some(&j);
+    let r = o.run(&w.repo, "add a dark mode toggle", false).unwrap();
+    assert_eq!(r.status, Status::NeedsApproval);
+    for want in ["fake", "unsure", "0.50"] {
+        assert!(r.reason.contains(want), "{want} missing: {}", r.reason);
+    }
+    assert!(!r.reason.contains("risk is high"), "{}", r.reason);
+}
+
+#[test]
+fn a_risky_word_in_the_task_is_named_as_the_reason() {
+    let w = world(true);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "run the migration on the users table", false)
+        .unwrap();
+    assert_eq!(r.status, Status::NeedsApproval);
+    assert!(r.reason.contains("risky word"), "{}", r.reason);
+}
+
+#[test]
 fn the_model_is_asked_once_per_task_and_its_answers_are_logged_once() {
     let w = world(true);
     w.fake.queue_raw_ok("agent-read", APPROVE);
