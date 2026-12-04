@@ -5,6 +5,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 ## [Unreleased]
 
 ### Fixed
+- When Herdr cannot remove a finished task's worktree after `igris merge`, the message no longer lists the files of a repository around the leftover folder (on Windows, a home folder that is a git repository) as files to delete; it gives Herdr's own reason (#214).
 - On Windows, Log in, the login check, the API-key store and live checks start `claude` and `codex` by their `.cmd` files, which npm installs. Before, they reported "program not found" (#206).
 - A reviewer that never answers (for example one stopped by a usage limit) ends the task as `failed` with what its pane shows, not only "the reviewer gave no verdict". IGris quotes the screen and does not guess the cause (#75).
 - On Windows the app shows the violet truecolor theme of the README instead of 16 colours: Windows Terminal and the Windows console draw 24-bit colour but never set `COLORTERM`. `NO_COLOR` still turns colour off (#205).
