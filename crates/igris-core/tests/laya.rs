@@ -165,7 +165,9 @@ fn a_calibration_warning_on_stderr_is_not_a_failure() {
         &format!("echo 'RuntimeWarning: uncalibrated' >&2; echo '{REPLY}'"),
     ));
     j.timeout = Duration::from_secs(20);
-    assert!(j.judge("x").is_ok());
+    // The message matters: this test failed once on macOS CI (#169) and the log did not say why.
+    let r = j.judge("x");
+    assert!(r.is_ok(), "{r:?}");
 }
 
 #[test]
