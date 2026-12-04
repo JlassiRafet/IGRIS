@@ -39,7 +39,6 @@ pub struct PipelineForm {
     pub max_fix_rounds: NumberInput,
     pub build_timeout: NumberInput,
     pub backend: Select,
-    pub threshold: NumberInput,
     pub herdr_bin: Input,
     pub herdr_machine: Input,
 }
@@ -176,12 +175,11 @@ fn number_error(field: &'static str, what: &str) -> FieldError {
 
 /// Which field a message from `Config::problems` belongs to.
 fn field_of(msg: &str) -> &'static str {
-    const FIELDS: [&str; 6] = [
+    const FIELDS: [&str; 5] = [
         "agents.builder",
         "agents.reviewer",
         "checks.command",
         "decision.backend",
-        "decision.threshold",
         "policy.risky_paths",
     ];
     if msg.starts_with("checks.timeout_s") {
@@ -209,10 +207,6 @@ impl PipelineForm {
             max_fix_rounds: NumberInput::whole(c.policy.max_fix_rounds.into()),
             build_timeout: NumberInput::whole(c.policy.build_timeout_s),
             backend: backend(&c.decision.backend, snap),
-            // Through text, so an f32 0.85 shows as 0.85 and not 0.8500000238418579.
-            threshold: NumberInput::decimal(
-                c.decision.threshold.to_string().parse().unwrap_or(0.85),
-            ),
             herdr_bin: Input::new(&c.herdr.bin),
             herdr_machine: Input::new(c.herdr.machine.as_deref().unwrap_or("")),
         }
@@ -290,10 +284,6 @@ impl PipelineForm {
             "policy.build_timeout_s",
             d.policy.build_timeout_s,
         );
-        let threshold = self.threshold.as_f64().unwrap_or_else(|| {
-            errors.push(number_error("decision.threshold", "a number"));
-            0.85
-        });
         let machine = self.herdr_machine.value().trim();
         let mut c = Config::default();
         c.agents.builder = Self::label(&self.builder);
@@ -309,7 +299,6 @@ impl PipelineForm {
         c.policy.max_fix_rounds = u32::try_from(fix_rounds).unwrap_or(u32::MAX);
         c.policy.build_timeout_s = build_timeout;
         c.decision.backend = Self::label(&self.backend);
-        c.decision.threshold = threshold as f32;
         c.herdr.bin = self.herdr_bin.value().to_string();
         c.herdr.machine = (!machine.is_empty()).then(|| machine.to_string());
         errors.extend(c.problems().into_iter().map(|message| FieldError {
@@ -625,13 +614,6 @@ mod tests {
 
     #[test]
     fn numbers_out_of_range_or_not_numbers_are_field_errors() {
-        let mut c = valid();
-        c.decision.threshold = 3.0;
-        let errs = PipelineForm::from_config(&c, &real())
-            .to_config()
-            .unwrap_err();
-        assert_eq!(errs[0].field, "decision.threshold");
-
         let mut f = PipelineForm::from_config(&valid(), &real());
         f.checks_timeout = NumberInput::whole(0);
         f.checks_timeout

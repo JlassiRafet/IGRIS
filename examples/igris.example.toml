@@ -20,8 +20,7 @@ max_fix_rounds = 2
 build_timeout_s = 1800
 
 [decision]
-backend = "rules"         # "rules" (default), "laya" (a small local model) or "jev" (hosted; needs TYPESAFE_API_KEY)
-threshold = 0.85          # reserved: accepted and checked, not used yet. The decision layer asks for approval at a yes (0.7 or more) or an unsettled answer (above 0.3 and below 0.7)
+backend = "rules"         # "rules" (default), "laya" (a small local model) or "jev" (hosted; needs TYPESAFE_API_KEY). A model asks for approval at a yes (0.7 or more) or an unsettled answer (above 0.3 and below 0.7); it can only raise the risk
 
 [herdr]
 bin = "herdr"             # anything else is a program this file chooses: igris asks before starting it (--trust-herdr-bin is the yes)

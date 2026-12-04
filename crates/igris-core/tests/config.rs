@@ -33,7 +33,10 @@ fn defaults_fill_missing_keys() {
         (2, 2)
     );
     assert_eq!(c.decision.backend, "rules");
-    assert!((c.decision.threshold - 0.85).abs() < f32::EPSILON);
+    assert_eq!(
+        c.decision.threshold, None,
+        "unused, so a new config has none"
+    );
     assert_eq!(c.herdr.bin, "herdr");
     assert_eq!(c.herdr.machine, None);
     assert!(
@@ -179,8 +182,23 @@ fn a_config_survives_a_trip_through_its_file_text() {
     c.herdr.machine = Some("box".into());
     c.policy.risky_paths = vec!["a/**".into(), "{b,c}/*".into()];
     let text = c.to_toml();
-    assert!(text.contains("threshold = 0.85\n"), "no f32 noise: {text}");
+    assert!(
+        !text.contains("threshold"),
+        "an unused setting is not written: {text}"
+    );
     assert_eq!(Config::from_toml_str(&text).unwrap(), c);
+}
+
+#[test]
+fn an_older_config_with_a_threshold_still_loads_and_keeps_it_without_f32_noise() {
+    let old = "[decision]\nbackend = \"rules\"\nthreshold = 0.85\n[checks]\ncommand = \"t\"\n";
+    let c = Config::from_toml_str(old).unwrap();
+    assert_eq!(c.decision.threshold, Some(0.85));
+    assert!(
+        c.to_toml().contains("threshold = 0.85\n"),
+        "{}",
+        c.to_toml()
+    );
 }
 
 #[test]
@@ -207,13 +225,13 @@ fn from_toml_str_rejects_unknown_keys_like_load_does() {
 fn problems_lists_every_issue_and_validate_reports_the_first() {
     let mut c = Config::default();
     c.agents.builder = "nope".into();
-    c.decision.threshold = 3.0;
+    c.decision.threshold = Some(3.0);
     let p = c.problems();
     assert_eq!(p.len(), 3, "{p:?}");
     assert!(p[0].starts_with("agents.builder"));
     assert_eq!(c.validate().unwrap_err().to_string(), p[0]);
     c.agents.builder = "claude".into();
-    c.decision.threshold = 0.5;
+    c.decision.threshold = Some(0.5);
     c.checks.command = "t".into();
     assert!(c.problems().is_empty());
 }

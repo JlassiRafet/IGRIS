@@ -163,16 +163,17 @@ impl Default for Policy {
 #[serde(default, deny_unknown_fields)]
 pub struct DecisionCfg {
     pub backend: String,
-    /// Written through `f64` text so 0.85 stays 0.85 in the file.
-    #[serde(serialize_with = "short_f32")]
-    pub threshold: f32,
+    /// Nothing reads it (#176). A new config has none and does not write one; an older file that
+    /// has one still loads and keeps it, written through `f64` text so 0.85 stays 0.85.
+    #[serde(serialize_with = "short_f32", skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f32>,
 }
 
 impl Default for DecisionCfg {
     fn default() -> Self {
         Self {
             backend: "rules".into(),
-            threshold: 0.85,
+            threshold: None,
         }
     }
 }
@@ -186,8 +187,11 @@ pub struct HerdrCfg {
     pub machine: Option<String>,
 }
 
-fn short_f32<S: serde::Serializer>(v: &f32, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_f64(v.to_string().parse().unwrap_or(f64::from(*v)))
+fn short_f32<S: serde::Serializer>(v: &Option<f32>, s: S) -> Result<S::Ok, S::Error> {
+    match v {
+        Some(v) => s.serialize_f64(v.to_string().parse().unwrap_or(f64::from(*v))),
+        None => s.serialize_none(),
+    }
 }
 
 fn none_is_empty<S: serde::Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
@@ -314,7 +318,11 @@ impl Config {
                 "decision.backend: unknown backend '{b}'; use \"rules\", \"laya\" or \"jev\""
             )),
         }
-        if !(0.0..=1.0).contains(&self.decision.threshold) {
+        if self
+            .decision
+            .threshold
+            .is_some_and(|t| !(0.0..=1.0).contains(&t))
+        {
             out.push("decision.threshold must be between 0 and 1".into());
         }
         if let Err(e) = crate::decide::risky_globs(&self.policy.risky_paths) {
