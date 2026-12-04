@@ -149,6 +149,8 @@ pub fn enter(s: &mut State) {
 pub fn recheck_all(s: &mut State) -> Effect {
     s.verify.pending = true;
     s.verify.recheck_all = true;
+    // Kept if a scan is running: that one started before `r`, so it cannot answer it.
+    s.rescan_wanted = true;
     s.start_scan()
 }
 
@@ -481,6 +483,22 @@ mod tests {
         s.apply(Msg::Detected(Box::new(both())));
         assert_eq!(drain(&mut s), ["herdr", "claude", "codex"]);
         assert!(!s.verify.recheck_all && !s.verify.pending);
+    }
+
+    #[test]
+    fn r_during_a_scan_asks_for_a_new_scan_and_the_running_one_settles_nothing() {
+        let mut s = settled();
+        s.screen = Screen::Verify;
+        assert_eq!(s.start_scan(), Effect::Rescan);
+        assert_eq!(step(&mut s, Action::Rescan), Effect::None);
+        s.apply(Msg::Detected(Box::new(both())));
+        assert!(
+            s.verify.queue.is_empty(),
+            "the scan that was running when r was pressed cannot answer it"
+        );
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
+        s.apply(Msg::Detected(Box::new(both())));
+        assert_eq!(drain(&mut s), ["herdr", "claude", "codex"]);
     }
 
     #[test]
