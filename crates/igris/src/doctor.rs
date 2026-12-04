@@ -164,7 +164,11 @@ fn checks_with(
             "not checked: no repository",
             "see the repo check",
         ),
-        Ok(t) => identity(git::run(t, &["var", "GIT_AUTHOR_IDENT"])),
+        // A commit needs both; `user.useConfigOnly` can leave one without the other.
+        Ok(t) => identity(
+            git::run(t, &["var", "GIT_AUTHOR_IDENT"])
+                .and_then(|_| git::run(t, &["var", "GIT_COMMITTER_IDENT"])),
+        ),
     });
     out
 }
@@ -177,7 +181,8 @@ fn identity(ident: Result<String, String>) -> Check {
         Err(_) => fail(
             "identity",
             "git has no user.name or user.email, so the builder cannot commit",
-            "git config --global user.name \"Your Name\" and user.email \"you@example.com\"",
+            // `;` works in sh and in both PowerShells; `&&` does not in Windows PowerShell 5.1.
+            "git config --global user.name \"Name\"; git config --global user.email \"you@mail.com\"",
         ),
     }
 }
@@ -217,8 +222,10 @@ mod tests {
         assert!(!c.ok);
         // The test screen draws a fix in 85 columns.
         assert!(c.fix.chars().count() <= 85, "{}", c.fix);
+        // Two whole commands, so either can be copied as it stands.
         assert!(
-            c.fix.contains("user.name") && c.fix.contains("user.email"),
+            c.fix.contains("git config --global user.name ")
+                && c.fix.contains("git config --global user.email "),
             "{}",
             c.fix
         );
