@@ -26,7 +26,9 @@ if ($env:IGRIS_VERSION) {
     if (-not $Tag) { throw 'igris: no stable release found. Pick a tag: $env:IGRIS_VERSION = "v0.1.0"' }
 }
 
-$Asset = "igris-$Tag-$Target.zip"
+# Releases after 0.1.0 name the archive igris-<version>-windows-x64.zip; 0.1.0 and its release
+# candidates keep the Rust target.
+$Asset = if ($Tag -eq 'v0.1.0' -or $Tag -like 'v0.1.0-*') { "igris-$Tag-$Target.zip" } else { "igris-$($Tag -replace '^v', '')-windows-x64.zip" }
 $Base = if ($env:IGRIS_BASE_URL) { $env:IGRIS_BASE_URL } else { "https://github.com/$Repo/releases/download/$Tag" }
 
 if ($env:IGRIS_DRY_RUN -eq '1') { Write-Output "$Base/$Asset"; return }

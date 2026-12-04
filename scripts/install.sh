@@ -16,11 +16,13 @@ DIR=${IGRIS_INSTALL_DIR:-$HOME/.local/bin}
 os=${IGRIS_UNAME_S:-$(uname -s)}
 arch=${IGRIS_UNAME_M:-$(uname -m)}
 
+# Releases after 0.1.0 name an archive igris-<version>-<system>.tar.gz: linux-x64, linux-arm64 or
+# macos (one build for both kinds of Mac). 0.1.0 and its release candidates keep the Rust target.
 case "$os-$arch" in
-  Linux-x86_64 | Linux-amd64) target=x86_64-unknown-linux-gnu ;;
-  Linux-aarch64 | Linux-arm64) target=aarch64-unknown-linux-gnu ;;
-  Darwin-arm64) target=aarch64-apple-darwin ;;
-  Darwin-x86_64) target=x86_64-apple-darwin ;;
+  Linux-x86_64 | Linux-amd64) system=linux-x64; target=x86_64-unknown-linux-gnu ;;
+  Linux-aarch64 | Linux-arm64) system=linux-arm64; target=aarch64-unknown-linux-gnu ;;
+  Darwin-arm64) system=macos; target=aarch64-apple-darwin ;;
+  Darwin-x86_64) system=macos; target=x86_64-apple-darwin ;;
   *)
     echo "igris: there is no build for $os on $arch (Linux and macOS, x86_64 or arm64)." >&2
     echo "       On Windows use install.ps1. Or build it: cargo install --git https://github.com/$REPO igris" >&2
@@ -41,7 +43,10 @@ else
   esac
 fi
 
-asset="igris-$tag-$target.tar.gz"
+case "$tag" in
+  v0.1.0 | v0.1.0-*) asset="igris-$tag-$target.tar.gz" ;;
+  *) asset="igris-${tag#v}-$system.tar.gz" ;;
+esac
 base=${IGRIS_BASE_URL:-https://github.com/$REPO/releases/download/$tag}
 
 if [ "${IGRIS_DRY_RUN:-}" = 1 ]; then
