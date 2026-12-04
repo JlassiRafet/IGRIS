@@ -63,6 +63,47 @@ pub fn executable_names_here(name: &str) -> Vec<String> {
     executable_names(Os::current(), name, pathext.as_deref())
 }
 
+/// The program to start for the bare name `name`. `Command` finds only `name.exe` on Windows, but
+/// npm installs `claude` and `codex` as `.cmd` files; so there the first `PATHEXT` match in `dirs`
+/// is returned. The extensionless file npm puts beside it is a shell script Windows cannot start,
+/// so it never counts. On Unix, and when nothing matches, the name itself comes back and the spawn
+/// error names it.
+pub fn program(
+    os: Os,
+    name: &str,
+    dirs: &[PathBuf],
+    pathext: Option<&str>,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    if os == Os::Unix || name.contains(['/', '\\']) {
+        return PathBuf::from(name);
+    }
+    let names = if Path::new(name).extension().is_some() {
+        vec![name.to_string()]
+    } else {
+        executable_names(os, name, pathext).split_off(1)
+    };
+    dirs.iter()
+        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+        .find(|p| exists(p))
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// `program` for this machine: the folders of `PATH`, the extensions of `PATHEXT`, the real disk.
+pub fn program_here(name: &str) -> PathBuf {
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    let pathext = std::env::var("PATHEXT").ok();
+    program(
+        Os::current(),
+        name,
+        &dirs,
+        pathext.as_deref(),
+        Path::is_file,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +156,47 @@ mod tests {
             ["x", "x.exe"],
             "garbage entries are ignored"
         );
+    }
+
+    #[test]
+    fn a_bare_name_resolves_to_the_cmd_file_npm_installs_on_windows() {
+        // npm puts three files in one folder: `claude` (a shell script), `claude.cmd`, `claude.ps1`.
+        let dirs = [PathBuf::from(r"C:\Windows"), PathBuf::from(r"C:\npm")];
+        let there = |p: &Path| {
+            p.starts_with(r"C:\npm") && (p.ends_with("claude") || p.ends_with("claude.cmd"))
+        };
+        let pathext = Some(".COM;.EXE;.BAT;.CMD");
+        assert_eq!(
+            program(Os::Windows, "claude", &dirs, pathext, there),
+            Path::new(r"C:\npm").join("claude.cmd"),
+            "never the extensionless script, which Windows cannot start"
+        );
+        assert_eq!(
+            program(Os::Windows, "nothing", &dirs, pathext, there),
+            Path::new("nothing"),
+            "not found: the bare name, so the error names it"
+        );
+        assert_eq!(
+            program(Os::Windows, "claude.cmd", &dirs, pathext, there),
+            Path::new(r"C:\npm").join("claude.cmd"),
+            "a name that already has its extension"
+        );
+        assert_eq!(
+            program(Os::Unix, "claude", &dirs, pathext, there),
+            Path::new("claude"),
+            "Unix starts the bare name itself"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_file_on_the_path_starts_by_its_bare_name() {
+        let dir = crate::testdir::make("cmd-spawn");
+        std::fs::write(dir.join("igris-fake.cmd"), "@echo started\r\n").unwrap();
+        std::fs::write(dir.join("igris-fake"), "#!/bin/sh\n").unwrap();
+        let found = program(Os::Windows, "igris-fake", &[dir], None, Path::is_file);
+        let out = std::process::Command::new(found).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "started");
     }
 
     #[test]

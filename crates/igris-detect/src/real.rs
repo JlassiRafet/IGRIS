@@ -26,7 +26,7 @@ impl Default for RealHost {
 
 impl RealHost {
     fn exec(&self, cmd: &str, args: &[&str], with_stderr: bool) -> Option<String> {
-        let mut child = Command::new(cmd)
+        let mut child = Command::new(igris_core::platform::program_here(cmd))
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
