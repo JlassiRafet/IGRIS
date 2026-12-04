@@ -29,7 +29,7 @@ What is checked and what is still open is listed in the [CHANGELOG](CHANGELOG.md
 
 Only Linux x86_64 is proven end to end. macOS, Windows and Linux arm64 build and pass the tests in CI, but a person has not run them through yet ([#96](https://github.com/JlassiRafet/IGris/issues/96)). A run from you is worth a lot, even a short one:
 
-1. Install: the command for your system from the [README](README.md#install) (add `IGRIS_VERSION=<tag>` to pick a release). Then `igris --version`.
+1. Install: the command for your system from the [README](README.md#install) (to pick a release, set `IGRIS_VERSION` to its tag: `curl ... | IGRIS_VERSION=v0.1.0 sh` on Linux and macOS, `$env:IGRIS_VERSION = 'v0.1.0'` before `irm ... | iex` in PowerShell). Then `igris --version`.
 2. `igris doctor`.
 3. `igris`: go through the setup. Note whether colours, boxes and mouse clicks work, and where it stopped or confused you.
 4. Run the sample task at the end of the setup. You can skip it.
