@@ -33,6 +33,24 @@ pub fn make(label: &str) -> PathBuf {
     d
 }
 
+/// Wait up to 2 s until no process has exactly `command_line` (for example `sleep 3001`), or panic.
+/// Exact, because `pgrep -f` alone also matches any shell whose own text contains the words.
+#[cfg(unix)]
+pub fn no_process_runs(command_line: &str) {
+    let pattern = format!("^{command_line}$");
+    for _ in 0..40 {
+        let found = std::process::Command::new("pgrep")
+            .args(["-f", &pattern])
+            .output()
+            .unwrap();
+        if found.stdout.is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("a `{command_line}` process outlived its call");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
