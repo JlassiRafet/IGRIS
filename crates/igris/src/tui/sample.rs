@@ -208,15 +208,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let d = std::env::temp_dir().join(format!(
-            "igris-sample-test-{}-{n}-{name}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        igris_core::testdir::make(&format!("sample-test-{name}"))
     }
 
     fn user_cfg() -> Config {

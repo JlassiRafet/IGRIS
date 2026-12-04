@@ -10,12 +10,7 @@ use std::time::Duration;
 const KEY: &str = "tsk_live_SECRET123";
 
 fn tmp(name: &str) -> PathBuf {
-    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let d = std::env::temp_dir().join(format!("igris-jev-{}-{n}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(&d).unwrap();
-    d
+    igris_core::testdir::make(&format!("jev-{name}"))
 }
 
 const BODY: &str = r#"{"model":"jev-1.14.0","answers":{"touches_auth":{"type":"noul","noul":0.62},"handles_secrets":{"type":"noul","noul":0.05},"changes_data":{"type":"noul","noul":0.93},"changes_release":{"type":"noul","noul":0.30}},"usage":{"input_tokens":1,"output_tokens":1}}"#;

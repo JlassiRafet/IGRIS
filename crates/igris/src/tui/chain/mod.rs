@@ -885,10 +885,7 @@ mod tests {
 
     /// A persistent repository (and "home") on disk; the chain stands on Link with these answers.
     fn link_app(toml: Option<&str>) -> (State, std::path::PathBuf, std::path::PathBuf) {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let base = std::env::temp_dir().join(format!("igris-link-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = igris_core::testdir::make("link");
         let (repo, home) = (base.join("repo"), base.join("home"));
         std::fs::create_dir_all(&repo).unwrap();
         std::fs::create_dir_all(&home).unwrap();

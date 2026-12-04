@@ -20,10 +20,7 @@ pub struct FakeHerdr {
 
 impl FakeHerdr {
     pub fn new() -> Self {
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("igris-fake-herdr-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = igris_core::testdir::make("fake-herdr");
         fs::create_dir_all(dir.join("calls")).unwrap();
         fs::create_dir_all(dir.join("queue")).unwrap();
         Self { dir }
