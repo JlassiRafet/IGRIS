@@ -4,6 +4,9 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+- A repository's `herdr.bin` is no longer started without your yes (#174). When `igris.toml` names anything other than plain `herdr`, `run`, `continue`, `merge` and `doctor` ask in a terminal, and refuse when nobody can answer (a script or an assistant). `--trust-herdr-bin` after the command is the yes. `doctor` shows the refusal as a failing `herdr` row. Plain `herdr` is unchanged.
+
 ## [0.1.0] - 2026-12-03
 
 The first release. IGris asks nine questions in the terminal, writes `igris.toml` after your yes, and runs a task through a builder agent, a reviewer agent and your check command. Risk is judged by Rules by default; Laya or Jev can only raise it.

@@ -16,7 +16,7 @@ IGris runs on your machine and drives other tools. The parts most worth testing:
 - The commands IGris runs for you. Install commands run only after your yes. Key presses are sent only for a known dialog in the task's own worktree.
 - The install scripts and the release files.
 
-IGris trusts the `igris.toml` of the repository where you run it. Its `herdr.bin`, `checks.command` and agent arguments run as you, so run `igris` only in repositories you trust.
+IGris trusts the `igris.toml` of the repository where you run it. Its `checks.command` and agent arguments run as you, so run `igris` only in repositories you trust. `herdr.bin` is asked about: when it names anything other than plain `herdr`, `run`, `continue`, `merge` and `doctor` ask in a terminal before starting it, and refuse when nobody is there to ask (a script, an assistant). `--trust-herdr-bin` is your yes; read the program first.
 
 IGris has no telemetry and runs no server. It talks to local model servers on 127.0.0.1 only to detect them. The one network call it makes itself is to the hosted decision model Jev, and only if you choose it. That call sends the task text (and any code you pasted into it) to Jev's service through `curl`. The key comes from the `TYPESAFE_API_KEY` environment variable and is passed on stdin.
 
