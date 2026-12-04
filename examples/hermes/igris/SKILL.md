@@ -39,6 +39,7 @@ Each one needs the user's own message saying yes to that exact action, sent afte
 - `igris merge <id>`: a done task is not merged until the user says "merge". Merging changes their main branch.
 - `igris continue <id> --yes`: it answers an agent's trust or permission question for the user.
 - `--approved` on any command.
+- `--trust-herdr-bin` on any command: it lets a repository's `igris.toml` choose a program that runs as the user. If igris refuses because `herdr.bin` names one, report it and wait.
 - A second `igris run` for a task that failed or is blocked. Report `reason` and ask first.
 - Key presses in a Herdr pane (`herdr pane send-keys`, `herdr pane send-text`), even Escape. An update, login or trust prompt in a pane belongs to the user: report it and wait. Reading a pane is fine.
 

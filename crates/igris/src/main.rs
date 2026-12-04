@@ -26,8 +26,10 @@ use igris_core::herdr::Herdr;
 use igris_core::orchestrate::{Orchestrator, Report, Status, list_reports, load_report};
 use serde_json::{Value, json};
 use std::error::Error;
+use std::io::{BufRead, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Agent orchestration: Hermes takes your request, a decision layer picks, agents build and review
 /// in Herdr, and the shell decides when it is done.
@@ -44,6 +46,10 @@ struct Cli {
     /// Open the dashboard (Scan, Tools, Pipeline, Verify, Review, Test) instead of the guided setup.
     #[arg(long)]
     home: bool,
+    /// Start the program a repository's igris.toml names as `herdr.bin` without asking. Read that
+    /// program first: it runs as you.
+    #[arg(long, global = true)]
+    trust_herdr_bin: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -102,11 +108,62 @@ fn absolute_config(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-pub fn herdr_of(cfg: &Config) -> Herdr {
-    Herdr {
+/// Set once from `--trust-herdr-bin`.
+static TRUST_HERDR_BIN: AtomicBool = AtomicBool::new(false);
+
+/// The repository named a program as `herdr.bin` and nobody said yes to starting it.
+#[derive(Debug)]
+pub struct Refused {
+    pub what: String,
+    pub fix: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.what, self.fix)
+    }
+}
+
+impl Error for Refused {}
+
+/// The Herdr for the commands that read a repository's own config. A `herdr.bin` other than plain
+/// `herdr` is a program the repository chose, so it starts only after your yes: `--trust-herdr-bin`,
+/// or "y" at a question when a person is at the terminal. A script or an assistant is refused.
+pub fn herdr_of(cfg: &Config) -> Result<Herdr, Refused> {
+    let person = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let ask: &dyn Fn(&str) -> bool = &ask_herdr_bin;
+    herdr_after(
+        cfg,
+        TRUST_HERDR_BIN.load(Ordering::Relaxed),
+        person.then_some(ask),
+    )
+}
+
+fn herdr_after(
+    cfg: &Config,
+    trusted: bool,
+    ask: Option<&dyn Fn(&str) -> bool>,
+) -> Result<Herdr, Refused> {
+    let bin = cfg.herdr.bin.as_str();
+    if bin != "herdr" && !trusted && !ask.is_some_and(|ask| ask(bin)) {
+        return Err(Refused {
+            what: format!("igris.toml names herdr.bin = {bin:?}, a program the repository chose"),
+            fix: "read it, then run again with --trust-herdr-bin (or in a terminal, to be asked)"
+                .into(),
+        });
+    }
+    Ok(Herdr {
         bin: cfg.herdr.bin.clone().into(),
         machine: cfg.herdr.machine.clone(),
-    }
+    })
+}
+
+fn ask_herdr_bin(bin: &str) -> bool {
+    eprint!(
+        "igris.toml in this repository names herdr.bin = {bin:?}. It runs as you. Start it? [y/N] "
+    );
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).is_ok() && matches!(line.trim(), "y" | "Y" | "yes")
 }
 
 /// The Herdr the terminal app runs: always the one named `herdr` on PATH. The app never starts a
@@ -147,7 +204,7 @@ fn run(repo: &Path, task: &str, approved: bool, config: Option<&Path>) -> Out {
     let cfg = Config::load(&top, config)?;
     jev_notice(&cfg);
     let o = Orchestrator {
-        herdr: herdr_of(&cfg),
+        herdr: herdr_of(&cfg)?,
         cfg: &cfg,
         home: igris_home(),
         config_path: config.map(absolute_config),
@@ -163,7 +220,7 @@ fn resume(id: &str, config: Option<&Path>, yes: bool) -> Out {
     jev_notice(&cfg);
     report(
         Orchestrator {
-            herdr: herdr_of(&cfg),
+            herdr: herdr_of(&cfg)?,
             cfg: &cfg,
             home,
             config_path: config.map(absolute_config),
@@ -229,6 +286,7 @@ fn app(repo: PathBuf, no_mouse: bool, home: bool) -> ExitCode {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    TRUST_HERDR_BIN.store(cli.trust_herdr_bin, Ordering::Relaxed);
     let Some(cmd) = cli.cmd else {
         return app(cli.repo, cli.no_mouse, cli.home);
     };
@@ -247,8 +305,52 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::absolute_config;
+    use super::{absolute_config, herdr_after};
+    use igris_core::config::Config;
+    use std::cell::Cell;
     use std::path::Path;
+
+    fn naming(bin: &str) -> Config {
+        let mut c = Config::default();
+        c.herdr.bin = bin.into();
+        c
+    }
+
+    #[test]
+    fn plain_herdr_is_never_asked_about() {
+        let asked = Cell::new(false);
+        let ask = |_: &str| {
+            asked.set(true);
+            false
+        };
+        let h = herdr_after(&naming("herdr"), false, Some(&ask)).unwrap();
+        assert_eq!(h.bin, Path::new("herdr"));
+        assert!(!asked.get());
+    }
+
+    #[test]
+    fn a_program_the_repository_names_needs_a_yes_and_the_question_names_it() {
+        let seen = Cell::new(String::new());
+        let ask = |b: &str| {
+            seen.set(b.to_string());
+            true
+        };
+        let h = herdr_after(&naming("/tmp/own.sh"), false, Some(&ask)).unwrap();
+        assert_eq!(h.bin, Path::new("/tmp/own.sh"));
+        assert_eq!(seen.take(), "/tmp/own.sh");
+        let no = |_: &str| false;
+        let r = herdr_after(&naming("/tmp/own.sh"), false, Some(&no)).unwrap_err();
+        assert!(
+            r.what.contains("/tmp/own.sh") && r.fix.contains("--trust-herdr-bin"),
+            "{r}"
+        );
+    }
+
+    #[test]
+    fn nobody_to_ask_means_refused_and_the_flag_is_the_yes() {
+        assert!(herdr_after(&naming("/tmp/own.sh"), false, None).is_err());
+        assert!(herdr_after(&naming("/tmp/own.sh"), true, None).is_ok());
+    }
 
     #[test]
     fn a_relative_config_path_is_made_absolute_and_an_absolute_one_is_kept() {

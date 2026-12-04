@@ -1,6 +1,6 @@
 //! `igris doctor`: is this machine ready to run a task? Each check names its fix.
 
-use crate::{Out, herdr_of};
+use crate::{Out, Refused, herdr_of};
 use igris_core::config::Config;
 use igris_core::git;
 use igris_core::herdr::Herdr;
@@ -59,10 +59,14 @@ pub(crate) fn checks(repo: &Path, config: Option<&Path>) -> Vec<Check> {
 
 /// The same checks for the terminal app, which starts only the `herdr` on PATH.
 pub(crate) fn app_checks(repo: &Path) -> Vec<Check> {
-    checks_with(repo, None, crate::app_herdr_of)
+    checks_with(repo, None, |c| Ok(crate::app_herdr_of(c)))
 }
 
-fn checks_with(repo: &Path, config: Option<&Path>, herdr_for: fn(&Config) -> Herdr) -> Vec<Check> {
+fn checks_with(
+    repo: &Path,
+    config: Option<&Path>,
+    herdr_for: fn(&Config) -> Result<Herdr, Refused>,
+) -> Vec<Check> {
     let top = git::toplevel(repo);
     let root = top.clone().unwrap_or_else(|_| repo.to_path_buf());
     let cfg = Config::load(&root, config);
@@ -83,16 +87,19 @@ fn checks_with(repo: &Path, config: Option<&Path>, herdr_for: fn(&Config) -> Her
         ),
     });
 
-    let herdr = cfg.as_ref().map_or_else(|_| Herdr::local(), herdr_for);
-    out.push(match herdr.call(&["agent", "list"]) {
-        Ok(v) => ok(
-            "herdr",
-            format!(
-                "answering ({} agents running)",
-                v["agents"].as_array().map_or(0, Vec::len)
+    let herdr = cfg.as_ref().map_or_else(|_| Ok(Herdr::local()), herdr_for);
+    out.push(match herdr {
+        Err(r) => fail("herdr", r.what, r.fix),
+        Ok(herdr) => match herdr.call(&["agent", "list"]) {
+            Ok(v) => ok(
+                "herdr",
+                format!(
+                    "answering ({} agents running)",
+                    v["agents"].as_array().map_or(0, Vec::len)
+                ),
             ),
-        ),
-        Err(e) => fail("herdr", e.to_string(), e.hint),
+            Err(e) => fail("herdr", e.to_string(), e.hint),
+        },
     });
 
     for (id, kind) in [

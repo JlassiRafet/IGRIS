@@ -71,7 +71,10 @@ pub fn run(
         }
     }
     // Read before the merge: the merged branch may change igris.toml, and `herdr.bin` in it must not run.
-    let herdr = Config::load(&r.repo, config).map_or_else(|_| Herdr::local(), |c| herdr_of(&c));
+    let herdr = match Config::load(&r.repo, config) {
+        Ok(c) => herdr_of(&c)?,
+        Err(_) => Herdr::local(),
+    };
     let on = git::current_branch(&r.repo)?;
     if on != r.base {
         return Err(format!("the repo is on '{on}': switch to {} before merging", r.base).into());

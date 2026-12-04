@@ -72,7 +72,13 @@ impl Env {
     fn igris(&self, args: &[&str]) -> Output {
         self.igris_with(args, &[])
     }
+    /// Most tests name their fake Herdr in `igris.toml`, so they carry the yes for it.
     fn igris_with(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
+        let mut all = args.to_vec();
+        all.push("--trust-herdr-bin");
+        self.raw(&all, envs)
+    }
+    fn raw(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
         let path = format!("{}:/usr/bin:/bin", self.bin.display());
         Command::new(env!("CARGO_BIN_EXE_igris"))
             .args(args)
@@ -709,4 +715,94 @@ fn the_guided_setup_is_the_default_and_home_opens_the_dashboard() {
             .unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
     }
+}
+
+/// Commit an `igris.toml` whose `herdr.bin` is a script that leaves a marker when it is started.
+fn repo_names_its_own_herdr(e: &Env) -> PathBuf {
+    let marker = e.repo.parent().unwrap().join("herdr-marker");
+    let script = e.repo.parent().unwrap().join("own-herdr.sh");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        e.repo.join("igris.toml"),
+        format!(
+            "[checks]\ncommand = \"true\"\n[herdr]\nbin = \"{}\"\n",
+            script.display()
+        ),
+    )
+    .unwrap();
+    git(&e.repo, &["add", "igris.toml"]);
+    git(&e.repo, &["commit", "-q", "-m", "own herdr"]);
+    marker
+}
+
+#[test]
+fn a_herdr_named_by_the_repository_is_not_started_without_a_yes() {
+    let e = env();
+    let id = finished_task(&e);
+    let marker = repo_names_its_own_herdr(&e);
+    let asked = |o: &Output| {
+        let s = stderr(o);
+        s.contains("herdr.bin") && s.contains("--trust-herdr-bin")
+    };
+
+    let o = e.raw(&["doctor", "--json", "--repo", e.repo()], &[]);
+    let rows = json_of(&o);
+    let herdr = rows["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "herdr")
+        .unwrap();
+    assert_eq!(herdr["ok"], false, "{rows}");
+    assert!(herdr["fix"].as_str().unwrap().contains("--trust-herdr-bin"));
+
+    let o = e.raw(&["run", "--repo", e.repo(), "--task", "fix the typo"], &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(asked(&o), "{}", stderr(&o));
+
+    let o = e.raw(&["merge", &id, "--approved"], &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(asked(&o), "{}", stderr(&o));
+
+    let o = e.raw(&["continue", &id], &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(asked(&o), "{}", stderr(&o));
+
+    assert!(!marker.exists(), "the repository's herdr.bin was started");
+}
+
+#[test]
+fn the_flag_is_the_yes_for_a_herdr_the_repository_names() {
+    let e = env();
+    let marker = repo_names_its_own_herdr(&e);
+    e.raw(&["doctor", "--repo", e.repo(), "--trust-herdr-bin"], &[]);
+    assert!(marker.exists(), "the flag did not start the named herdr");
+}
+
+#[test]
+fn a_plain_herdr_on_the_path_needs_no_yes() {
+    let e = env();
+    e.fake.on("agent-list", "agent-list.json");
+    fs::write(e.repo.join("igris.toml"), "[checks]\ncommand = \"true\"\n").unwrap();
+    git(&e.repo, &["add", "igris.toml"]);
+    git(&e.repo, &["commit", "-q", "-m", "plain herdr"]);
+    // The fake's own folder holds a file named `herdr`, so it stands in for the one on PATH.
+    let path = format!("{}:/usr/bin:/bin", e.fake.dir.display());
+    let o = e.igris_with(
+        &["doctor", "--json", "--repo", e.repo()],
+        &[("PATH", &path)],
+    );
+    let rows = json_of(&o);
+    let herdr = rows["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "herdr")
+        .unwrap();
+    assert_eq!(herdr["ok"], true, "{rows}");
 }
