@@ -142,15 +142,15 @@ pub fn draw_with(
     }
     // A note wraps rather than being cut: the last words can be an instruction.
     let note_room = usize::from(body.width).saturating_sub(4);
-    let raw = ui.note();
-    let mut notes: Vec<String> = raw
+    let raw: Vec<String> = ui
+        .note()
         .iter()
-        .flat_map(|n| wrap(&ascii_safe(n, t), note_room))
+        .map(|n| ascii_safe(n, t).to_string())
         .collect();
-    // Wrapping never pushes the question, an option and the action row off the screen; the notes
-    // themselves (one row each, as before) always stay.
+    // Wrapping never pushes the question, an option and the action row off the screen; every note
+    // keeps at least its first row.
     let room_for = (body.height as usize).saturating_sub(lines.len() + FIXED_ROWS + 3);
-    notes.truncate(room_for.max(raw.len()));
+    let notes = fit_notes(&raw, room_for, note_room);
     let fixed = FIXED_ROWS + notes.len();
     // The box is as tall as its wrapped text, but leaves the question and two options on screen.
     let box_rows = blocker.as_deref().map_or(0, |text| {
@@ -346,12 +346,51 @@ fn link_block(
     rows
 }
 
+/// The notes wrapped to `width`, in at most `room` rows once each note has its first row: a long
+/// note can lose its extra rows but never a later note.
+fn fit_notes(raw: &[String], room: usize, width: usize) -> Vec<String> {
+    let wrapped: Vec<Vec<String>> = raw.iter().map(|n| wrap(n, width)).collect();
+    let mut extra = room.saturating_sub(wrapped.len());
+    wrapped
+        .into_iter()
+        .flat_map(|rows| {
+            let keep = (1 + extra).min(rows.len());
+            extra -= keep.saturating_sub(1);
+            rows.into_iter().take(keep)
+        })
+        .collect()
+}
+
 /// `text` broken at spaces into rows of at most `width` columns; a row after the first is
-/// indented two columns. A word longer than a row stays whole (the terminal clips it).
+/// indented two columns. A word wider than a row is cut by columns, so no character is lost.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let w = |s: &str| unicode_width::UnicodeWidthStr::width(s);
     let mut rows: Vec<String> = vec![];
+    let cap = width.saturating_sub(2).max(1);
     for word in text.split(' ') {
+        if w(word) > cap {
+            // Too wide for any row (a long path): cut by columns and keep every character.
+            let (mut piece, mut used) = (String::new(), 0);
+            let mut pieces = vec![];
+            for c in word.chars() {
+                let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+                if used + cw > cap && !piece.is_empty() {
+                    pieces.push(std::mem::take(&mut piece));
+                    used = 0;
+                }
+                piece.push(c);
+                used += cw;
+            }
+            pieces.push(piece);
+            for piece in pieces {
+                rows.push(if rows.is_empty() {
+                    piece
+                } else {
+                    format!("  {piece}")
+                });
+            }
+            continue;
+        }
         match rows.last_mut() {
             Some(row) if w(row) + 1 + w(word) <= width => {
                 row.push(' ');
@@ -2044,6 +2083,70 @@ mod tests {
             text.contains("Enter  Continue"),
             "the action row is pushed off:\n{text}"
         );
+    }
+
+    #[test]
+    fn every_note_keeps_its_first_row_however_long_the_first_one_is() {
+        let long = format!("success {}", "word ".repeat(60));
+        let notes = vec![
+            long,
+            "the repository igris.toml takes precedence".to_string(),
+        ];
+        let rows = fit_notes(&notes, 3, 40);
+        assert!(
+            rows.iter().any(|r| r.contains("the repository igris.toml")),
+            "the second note was cut:\n{rows:#?}"
+        );
+        assert!(rows.len() <= 3, "{rows:#?}");
+    }
+
+    #[test]
+    fn a_word_wider_than_the_row_is_split_and_loses_no_character() {
+        let path = "/var/folders/zz/".to_string() + &"d".repeat(70);
+        let rows = wrap(&format!("remove {path} now"), 20);
+        assert!(
+            rows.iter()
+                .all(|r| unicode_width::UnicodeWidthStr::width(r.as_str()) <= 20),
+            "a row is wider than the screen:\n{rows:#?}"
+        );
+        let joined: String = rows.iter().map(|r| r.trim()).collect::<Vec<_>>().join("");
+        assert!(
+            joined.contains(&path.replace(' ', "")),
+            "a character was lost:\n{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn done_shows_the_leftover_folder_note_first_and_at_80x24_with_a_long_history() {
+        let (s, mut u) = at_done("cli");
+        u.wrote_repo = true;
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            sample: Some(Ok(format!(
+                "done: ok. could not remove the throwaway folder /tmp/{} (permission denied): delete it by hand",
+                "d".repeat(150)
+            ))),
+            ..Default::default()
+        };
+        let text = render(&u, &s, Glyphs::Unicode, 80, 24).join("\n");
+        assert!(text.contains("it by hand"), "the note is cut off:\n{text}");
+    }
+
+    #[test]
+    fn finishing_a_blocked_sample_whose_folder_stays_says_so_on_done() {
+        let (s, mut u) = at_done("cli");
+        u.tried = Tried::Failed;
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            sample: Some(Err("blocked: Claude Code asks to trust the folder".into())),
+            ..Default::default()
+        };
+        u.test.left_behind(
+            "could not remove the throwaway folder /tmp/igris-sample-1 (busy): delete it by hand"
+                .into(),
+        );
+        let text = render(&u, &s, Glyphs::Unicode, 100, 30).join("\n");
+        assert!(text.contains("it by hand"), "{text}");
     }
 
     #[test]

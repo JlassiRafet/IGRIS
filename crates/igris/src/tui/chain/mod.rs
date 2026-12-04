@@ -150,7 +150,9 @@ pub fn run(s: &mut State, w: Want) -> Effect {
         Want::Sample => super::test_screen::start_sample(s),
         Want::Resume => super::test_screen::resume_sample(s),
         Want::Finish => {
-            super::sample::clear();
+            if let (Some(note), Some(c)) = (super::sample::clear(), s.chain.as_mut()) {
+                c.test.left_behind(note);
+            }
             Effect::None
         }
         Want::Attach(argv) => {

@@ -113,6 +113,20 @@ pub struct TestView {
     pub waiting: bool,
 }
 
+impl TestView {
+    /// The throwaway folder could not be removed when the user finished: say so with the sample's
+    /// own result, which Done reads.
+    pub fn left_behind(&mut self, note: String) {
+        match &mut self.sample {
+            Some(Ok(t) | Err(t)) => {
+                t.push_str(". ");
+                t.push_str(&note);
+            }
+            None => self.sample = Some(Err(note)),
+        }
+    }
+}
+
 /// The change the Link question shows, planned by the app from the chain's answers (a read
 /// model like `work`: the model never reads or writes a file).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -640,6 +654,14 @@ impl ChainUi {
     /// answers, never from the dashboard's Tools screen.
     pub fn done_lines(&self) -> Vec<String> {
         let mut v = vec![];
+        // The folder to delete by hand comes first: the last lines are the first cut off. Only the
+        // note, not the rest of the sample's message, which is about the throwaway task.
+        if let Some(Ok(t) | Err(t)) = &self.test.sample {
+            v.extend(
+                t.find(crate::tui::sample::LEFT_BEHIND)
+                    .map(|at| t[at..].to_string()),
+            );
+        }
         if self.wrote_into_repo() {
             v.push(
                 "Commit igris.toml before your first task: IGRIS runs from the committed base."
@@ -652,14 +674,6 @@ impl ChainUi {
         v.extend(crate::tui::test_screen::instruction_lines(
             self.assistant.as_deref(),
         ));
-        // The folder to delete by hand is named on the Test step; Done must keep it too.
-        if let Some(Ok(text)) = &self.test.sample {
-            // Only the note: the rest of the sample's message is about the throwaway task.
-            v.extend(
-                text.find(crate::tui::sample::LEFT_BEHIND)
-                    .map(|at| text[at..].to_string()),
-            );
-        }
         v
     }
 
