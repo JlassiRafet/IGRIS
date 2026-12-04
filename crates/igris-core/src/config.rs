@@ -318,13 +318,6 @@ impl Config {
                 "decision.backend: unknown backend '{b}'; use \"rules\", \"laya\" or \"jev\""
             )),
         }
-        if self
-            .decision
-            .threshold
-            .is_some_and(|t| !(0.0..=1.0).contains(&t))
-        {
-            out.push("decision.threshold must be between 0 and 1".into());
-        }
         if let Err(e) = crate::decide::risky_globs(&self.policy.risky_paths) {
             out.push(format!("policy.risky_paths: {e}"));
         }
