@@ -281,13 +281,16 @@ fn draw_overlay(f: &mut Frame, area: Rect, o: &Overlay, s: &State, t: &Theme, hi
     } else {
         0
     };
-    f.render_widget(
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .scroll((scroll, 0))
-            .block(widgets::panel(t, &title, true)),
-        r,
-    );
+    let p = Paragraph::new(lines)
+        .scroll((scroll, 0))
+        .block(widgets::panel(t, &title, true));
+    // Only the help wraps: the other overlays map clicks to fixed rows.
+    let p = if matches!(o, Overlay::Help) {
+        p.wrap(Wrap { trim: false })
+    } else {
+        p
+    };
+    f.render_widget(p, r);
 }
 
 /// Stop every background command and what it started (the one place the loop's exits share).
@@ -1086,6 +1089,27 @@ mod tests {
         for end in ["decision layer and", "assistant.", "and the checks."] {
             assert!(text.contains(end), "{end:?} is cut:\n{text}");
         }
+    }
+
+    #[test]
+    fn a_long_fix_detail_never_moves_a_fix_off_its_click_target() {
+        let mut s = scanned((100, 30));
+        s.overlay = Some(Overlay::Fix(state::FixDialog {
+            title: "Fix".into(),
+            detail: "a long detail with a path ".repeat(8),
+            fixes: vec![
+                fix::Fix::Docs("https://first"),
+                fix::Fix::Docs("https://second"),
+            ],
+        }));
+        let (text, hits) = render(100, 30, &s);
+        let row = text
+            .lines()
+            .position(|l| l.contains("Docs: https://second"))
+            .unwrap() as u16;
+        let line = text.lines().nth(row as usize).unwrap();
+        let col = line[..line.find("Docs").unwrap()].chars().count() as u16;
+        assert_eq!(hits.at(col, row), Some(Action::Select(1)), "\n{text}");
     }
 
     #[test]
