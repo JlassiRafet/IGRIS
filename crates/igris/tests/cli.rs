@@ -848,3 +848,27 @@ fn a_closed_stdout_and_stderr_keep_the_exit_code_too() {
     // `igris run` with no task prints its usage error to stderr and exits 2: also not 101.
     assert_eq!(code_with_closed_output(&e, &["run"], true), Some(2));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_result_that_cannot_be_written_is_an_error_unlike_a_closed_pipe() {
+    // /dev/full fails every write with "no space left": the JSON is the result, so losing it is exit 1.
+    let e = env();
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .args(["status"])
+        .env("IGRIS_HOME", &e.home)
+        .stdin(std::process::Stdio::null())
+        .stdout(full)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("could not write the result"),
+        "{}",
+        stderr(&o)
+    );
+}

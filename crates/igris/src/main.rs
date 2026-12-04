@@ -293,10 +293,14 @@ fn app(repo: PathBuf, no_mouse: bool, home: bool) -> ExitCode {
     }
 }
 
-/// One line on stdout. A closed pipe (`igris merge <id> | head -1`) is not an error.
-fn print_line(v: impl std::fmt::Display) {
+/// One line on stdout. A closed pipe (`igris merge <id> | head -1`) is not an error; any other
+/// failure (a full disk) is, because this JSON is the result.
+fn print_line(v: impl std::fmt::Display) -> std::io::Result<()> {
     use std::io::Write;
-    let _ = writeln!(std::io::stdout(), "{v}");
+    match writeln!(std::io::stdout(), "{v}") {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        r => r,
+    }
 }
 
 fn main() -> ExitCode {
@@ -306,13 +310,17 @@ fn main() -> ExitCode {
         return app(cli.repo, cli.no_mouse, cli.home);
     };
     match dispatch(cmd) {
-        Ok((v, code)) => {
-            print_line(v);
-            ExitCode::from(code)
-        }
+        Ok((v, code)) => match print_line(v) {
+            Ok(()) => ExitCode::from(code),
+            Err(e) => {
+                say!("igris: could not write the result: {e}");
+                ExitCode::from(1)
+            }
+        },
         Err(e) => {
             say!("igris: {e}");
-            print_line(json!({"status": "error", "error": e.to_string()}));
+            // The exit code is 1 either way; the error is already on stderr.
+            let _ = print_line(json!({"status": "error", "error": e.to_string()}));
             ExitCode::from(1)
         }
     }
