@@ -1508,3 +1508,31 @@ fn a_second_round_of_changes_is_an_event_although_the_verdict_stays() {
         ("review_verdict", 2.into())
     );
 }
+
+#[test]
+fn an_event_after_a_failed_half_write_starts_on_its_own_line() {
+    use std::io::Write;
+    let w = world(true);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "rotate the auth token in the migration", false)
+        .unwrap();
+    let file = w.home.join("runs").join(&r.id).join("events.jsonl");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap()
+        .write_all(b"{\"ev")
+        .unwrap();
+    let mut later = r.clone();
+    later.status = Status::Failed;
+    igris_core::events::record(&w.home, Some(&r), &later);
+    let text = fs::read_to_string(&file).unwrap();
+    let last = text.lines().last().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(last).unwrap()["event"],
+        "failed",
+        "{text}"
+    );
+}

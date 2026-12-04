@@ -106,6 +106,11 @@ pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
     let write = || -> std::io::Result<()> {
         crate::private::create_dir_all(file.parent().expect("event path has a parent"))?;
         let mut f = crate::private::file_options().append(true).open(&file)?;
+        // An earlier append that failed half-way leaves a line without its newline: end it, so the
+        // first new record does not glue onto it.
+        if std::fs::read(&file).is_ok_and(|t| t.last().is_some_and(|b| *b != b'\n')) {
+            f.write_all(b"\n")?;
+        }
         for (name, mut fields) in events {
             fields["ts"] = json!(ts);
             fields["run"] = json!(after.id);

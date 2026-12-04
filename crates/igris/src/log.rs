@@ -19,7 +19,9 @@ pub fn run(home: &Path, id: &str, follow: bool) -> Result<(), Box<dyn Error>> {
     loop {
         let Some(text) = events::read(home, id) else {
             if !follow || load_report(home, id)?.status != Status::Running {
-                say!("igris: {id} has no events: it was made by a build from before events.");
+                say!(
+                    "igris: {id} has no event file: it was made by a build from before events, or the events could not be written."
+                );
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(300));
@@ -32,7 +34,10 @@ pub fn run(home: &Path, id: &str, follow: bool) -> Result<(), Box<dyn Error>> {
             .collect();
         let new = &lines[printed.min(lines.len())..];
         for line in new {
-            print_line(line.trim_end())?;
+            // A line that is not JSON is the rest of a failed write: skip it.
+            if serde_json::from_str::<serde_json::Value>(line).is_ok() {
+                print_line(line.trim_end())?;
+            }
         }
         printed = lines.len();
         if !follow {
@@ -50,7 +55,13 @@ pub fn run(home: &Path, id: &str, follow: bool) -> Result<(), Box<dyn Error>> {
             && lines
                 .last()
                 .is_some_and(|l| event_of(l) == end_event(status));
-        if ended || idle >= GRACE_PASSES {
+        if ended {
+            return Ok(());
+        }
+        if idle >= GRACE_PASSES {
+            say!(
+                "igris: {id} is {status:?} but its event was not recorded; `igris status {id}` has the outcome."
+            );
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(300));

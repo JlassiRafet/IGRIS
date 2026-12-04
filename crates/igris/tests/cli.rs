@@ -974,7 +974,7 @@ fn log_of_a_run_from_before_events_says_so_and_a_bad_id_is_refused() {
         let o = e.igris(&args);
         assert_eq!(o.status.code(), Some(0));
         assert!(o.stdout.is_empty());
-        assert!(stderr(&o).contains("no events"), "{}", stderr(&o));
+        assert!(stderr(&o).contains("no event file"), "{}", stderr(&o));
     }
     assert_eq!(e.igris(&["log", "t0-dead"]).status.code(), Some(1));
     assert_eq!(e.igris(&["log", "../../etc/passwd"]).status.code(), Some(1));
