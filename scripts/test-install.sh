@@ -11,10 +11,21 @@ want() { # uname -s, uname -m, expected asset
   got=$(IGRIS_UNAME_S=$1 IGRIS_UNAME_M=$2 IGRIS_VERSION=v9.9.9 IGRIS_DRY_RUN=1 sh "$here/install.sh")
   [ "${got##*/}" = "$3" ] || fail "$1 $2: got ${got##*/}, wanted $3"
 }
-want Linux x86_64 igris-v9.9.9-x86_64-unknown-linux-gnu.tar.gz
-want Linux aarch64 igris-v9.9.9-aarch64-unknown-linux-gnu.tar.gz
-want Darwin arm64 igris-v9.9.9-aarch64-apple-darwin.tar.gz
-want Darwin x86_64 igris-v9.9.9-x86_64-apple-darwin.tar.gz
+want Linux x86_64 igris-9.9.9-linux-x64.tar.gz
+want Linux aarch64 igris-9.9.9-linux-arm64.tar.gz
+want Darwin arm64 igris-9.9.9-macos.tar.gz
+want Darwin x86_64 igris-9.9.9-macos.tar.gz
+# The script is served from main and installs any version: the 0.1.0 releases keep their old names.
+old() { # version tag, uname -s, uname -m, expected asset
+  got=$(IGRIS_UNAME_S=$2 IGRIS_UNAME_M=$3 IGRIS_VERSION=$1 IGRIS_DRY_RUN=1 sh "$here/install.sh")
+  [ "${got##*/}" = "$4" ] || fail "$1 $2 $3: got ${got##*/}, wanted $4"
+}
+old v0.1.0 Linux x86_64 igris-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+old v0.1.0 Linux aarch64 igris-v0.1.0-aarch64-unknown-linux-gnu.tar.gz
+old v0.1.0 Darwin arm64 igris-v0.1.0-aarch64-apple-darwin.tar.gz
+old v0.1.0 Darwin x86_64 igris-v0.1.0-x86_64-apple-darwin.tar.gz
+old v0.1.0-rc3 Linux x86_64 igris-v0.1.0-rc3-x86_64-unknown-linux-gnu.tar.gz
+old v0.1.1 Linux x86_64 igris-0.1.1-linux-x64.tar.gz
 if IGRIS_UNAME_S=Plan9 IGRIS_UNAME_M=mips IGRIS_DRY_RUN=1 sh "$here/install.sh" 2>"$tmp/err"; then fail "an unknown platform was accepted"; fi
 grep -q "no build for Plan9" "$tmp/err" || fail "the refusal does not say why"
 echo "ok  asset names and the refusal"

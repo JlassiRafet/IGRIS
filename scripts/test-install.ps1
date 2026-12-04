@@ -11,7 +11,13 @@ function Fail($Message) { Write-Error "FAIL: $Message"; exit 1 }
 # 1. The download address.
 $env:IGRIS_VERSION = 'v9.9.9'; $env:IGRIS_DRY_RUN = '1'
 $Got = & $Install
-if (-not ($Got -like '*igris-v9.9.9-x86_64-pc-windows-msvc.zip')) { Fail "wrong asset: $Got" }
+if (-not ($Got -like '*igris-9.9.9-windows-x64.zip')) { Fail "wrong asset: $Got" }
+# The script is served from main and installs any version: the 0.1.0 releases keep their old names.
+foreach ($Old in 'v0.1.0', 'v0.1.0-rc3') {
+    $env:IGRIS_VERSION = $Old
+    $Got = & $Install
+    if (-not ($Got -like "*igris-$Old-x86_64-pc-windows-msvc.zip")) { Fail "wrong asset for ${Old}: $Got" }
+}
 Write-Output 'ok  asset name'
 $env:IGRIS_DRY_RUN = ''
 
@@ -19,7 +25,7 @@ $env:IGRIS_DRY_RUN = ''
 $Rel = Join-Path $Tmp 'rel'; $Pkg = Join-Path $Tmp 'pkg'
 New-Item -ItemType Directory -Path $Rel, $Pkg | Out-Null
 Copy-Item -LiteralPath $Binary -Destination (Join-Path $Pkg 'igris.exe')
-$Asset = 'igris-vtest-x86_64-pc-windows-msvc.zip'
+$Asset = 'igris-test-windows-x64.zip'
 Compress-Archive -LiteralPath (Join-Path $Pkg 'igris.exe') -DestinationPath (Join-Path $Rel $Asset)
 $Sum = (Get-FileHash -LiteralPath (Join-Path $Rel $Asset) -Algorithm SHA256).Hash.ToLower()
 "$Sum  $Asset" | Set-Content -Path (Join-Path $Rel 'SHA256SUMS') -Encoding ascii

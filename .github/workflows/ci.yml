@@ -19,7 +19,7 @@ jobs:
       - run: cargo test --no-fail-fast
       # The installers, against a local fixture release.
       - if: runner.os != 'Windows'
-        run: sh scripts/test-install.sh && sh scripts/test-install-laya.sh
+        run: sh scripts/test-install.sh && sh scripts/test-install-laya.sh && sh scripts/test-release-notes.sh
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/test-install.ps1 -Binary target/debug/igris.exe

@@ -27,8 +27,10 @@ Task reports and the decision log under `~/.igris` (or `IGRIS_HOME`) hold the ta
 The install scripts check each archive against the `SHA256SUMS` file of the same release. That catches a damaged download, not a replaced release. Starting with v0.1.0, releases also carry a GitHub build-provenance attestation; the earlier pre-releases (v0.1.0-rc1 to rc3) do not. To check that an archive was built by this repository's release workflow:
 
 ```sh
-gh attestation verify igris-<tag>-<target>.tar.gz --repo JlassiRafet/IGris --signer-workflow JlassiRafet/IGris/.github/workflows/release.yml
+gh attestation verify igris-<version>-<system>.tar.gz --repo JlassiRafet/IGris --signer-workflow JlassiRafet/IGris/.github/workflows/release.yml
 ```
+
+`<system>` is `linux-x64`, `linux-arm64` or `macos` (`windows-x64` for the `.zip`), and `<version>` has no `v`: `igris-0.1.1-linux-x64.tar.gz`. v0.1.0 and its release candidates keep the old names, which end in a Rust target such as `x86_64-unknown-linux-gnu`.
 
 ## Supported versions
 

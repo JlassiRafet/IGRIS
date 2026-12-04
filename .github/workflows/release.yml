@@ -1,7 +1,10 @@
 name: Release
-# A tag `v*` builds the five platform archives and a SHA256SUMS file and attaches them to a GitHub
-# Release marked as a pre-release (the owner promotes it by hand). Each archive gets a GitHub build-provenance attestation. A manual run only builds and keeps
-# the archives as workflow artifacts: no release is made.
+# A tag `v*` builds four archives (linux-x64, linux-arm64, macos for both kinds of Mac, windows-x64)
+# and a SHA256SUMS file and attaches them to a GitHub Release marked as a pre-release (the owner
+# promotes it by hand). Each archive gets a GitHub build-provenance attestation. The release page is
+# written from the version's CHANGELOG section by scripts/release-notes.sh: without the section and
+# its "Known limits" no release is made. A manual run only builds and keeps the archives as
+# workflow artifacts: no release is made.
 on:
   push:
     tags: ["v*"]
@@ -13,25 +16,40 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, ext: tar.gz}
-          - {target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, ext: tar.gz}
-          - {target: aarch64-apple-darwin, os: macos-15, ext: tar.gz}
-          - {target: x86_64-apple-darwin, os: macos-15, ext: tar.gz}
-          - {target: x86_64-pc-windows-msvc, os: windows-latest, ext: zip}
+          - {name: linux-x64, target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, ext: tar.gz}
+          - {name: linux-arm64, target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, ext: tar.gz}
+          - {name: windows-x64, target: x86_64-pc-windows-msvc, os: windows-latest, ext: zip}
+          # The two Mac builds are joined into one universal archive by the `macos` job.
+          - {name: macos-arm64, target: aarch64-apple-darwin, os: macos-15, ext: raw}
+          - {name: macos-x64, target: x86_64-apple-darwin, os: macos-15, ext: raw}
     runs-on: ${{ matrix.os }}
     defaults: {run: {shell: bash}}
     env:
       TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v0.0.0-{0}', github.run_number) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A tag whose version has no CHANGELOG section or no Known limits fails here, before the builds.
+      - name: The release page can be written
+        if: github.ref_type == 'tag'
+        run: |
+          version="${TAG#v}"
+          mkdir check
+          for f in linux-x64.tar.gz linux-arm64.tar.gz macos.tar.gz windows-x64.zip; do : > "check/igris-$version-$f"; done
+          : > check/SHA256SUMS
+          sh scripts/release-notes.sh "$version" check CHANGELOG.md > /dev/null
       - run: (rustup toolchain install 2>/dev/null || rustup show) && rustup target add "${{ matrix.target }}" && cargo --version
       - run: cargo build --release --locked --target "${{ matrix.target }}" -p igris
       - name: Package
         run: |
-          asset="igris-${TAG}-${{ matrix.target }}.${{ matrix.ext }}"
+          version="${TAG#v}"
+          asset="igris-${version}-${{ matrix.name }}.${{ matrix.ext }}"
           bin="target/${{ matrix.target }}/release/igris"
           mkdir -p dist stage
-          if [ "${{ matrix.ext }}" = zip ]; then
+          if [ "${{ matrix.ext }}" = raw ]; then
+            # Not an archive: the `macos` job joins both Mac binaries.
+            cp "$bin" "dist/igris-${{ matrix.target }}"
+            exit 0
+          elif [ "${{ matrix.ext }}" = zip ]; then
             cp "${bin}.exe" stage/igris.exe
             (cd stage && 7z a -tzip "../dist/${asset}" igris.exe)
           else
@@ -40,15 +58,38 @@ jobs:
           fi
           (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$asset"; else shasum -a 256 "$asset"; fi) > "dist/${asset}.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: "igris-${{ matrix.target }}", path: dist/*}
+        with: {name: "${{ matrix.ext == 'raw' && format('bin-{0}', matrix.target) || format('igris-{0}', matrix.name) }}", path: dist/*}
+  # One archive for both kinds of Mac: the two builds joined with lipo.
+  macos:
+    needs: build
+    runs-on: macos-15
+    defaults: {run: {shell: bash}}
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v0.0.0-{0}', github.run_number) }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {pattern: "bin-*-apple-darwin", path: bins, merge-multiple: true}
+      - name: Universal archive
+        run: |
+          version="${TAG#v}"
+          asset="igris-${version}-macos.tar.gz"
+          mkdir -p dist stage
+          lipo -create -output stage/igris bins/igris-aarch64-apple-darwin bins/igris-x86_64-apple-darwin
+          lipo -info stage/igris
+          chmod 755 stage/igris
+          tar -czf "dist/${asset}" -C stage igris
+          (cd dist && shasum -a 256 "$asset") > "dist/${asset}.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: igris-macos, path: dist/*}
   release:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-latest
     permissions: {contents: write, id-token: write, attestations: write}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: {path: dist, merge-multiple: true}
+        with: {pattern: "igris-*", path: dist, merge-multiple: true}
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -60,8 +101,11 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          cd dist
-          cat ./*.sha256 | sed 's/ \*/  /' > SHA256SUMS
-          rm ./*.sha256
-          cat SHA256SUMS
-          gh release create "$TAG" --repo "$REPO" --prerelease --title "$TAG" --generate-notes ./*
+          (cd dist
+           cat ./*.sha256 | sed 's/ \*/  /' > SHA256SUMS
+           rm ./*.sha256
+           cat SHA256SUMS)
+          # The page: what's new, what's in it, known limits, how to verify (fails without them).
+          sh scripts/release-notes.sh "${TAG#v}" dist CHANGELOG.md > notes.md
+          cat notes.md
+          gh release create "$TAG" --repo "$REPO" --prerelease --title "IGris ${TAG#v}" --notes-file notes.md ./dist/*
