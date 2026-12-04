@@ -283,6 +283,7 @@ fn draw_overlay(f: &mut Frame, area: Rect, o: &Overlay, s: &State, t: &Theme, hi
     };
     f.render_widget(
         Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
             .scroll((scroll, 0))
             .block(widgets::panel(t, &title, true)),
         r,
@@ -1074,6 +1075,16 @@ mod tests {
                 text.lines().all(|l| l.chars().count() <= w as usize),
                 "{w}x{h}"
             );
+        }
+    }
+
+    #[test]
+    fn the_help_wraps_a_long_line_instead_of_cutting_it() {
+        let mut s = scanned((110, 80));
+        update(&mut s, Action::Help);
+        let (text, _) = render(110, 80, &s);
+        for end in ["decision layer and", "assistant.", "and the checks."] {
+            assert!(text.contains(end), "{end:?} is cut:\n{text}");
         }
     }
 
