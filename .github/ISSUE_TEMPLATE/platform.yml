@@ -1,0 +1,29 @@
+name: Platform test report
+description: You tried IGris on macOS, Windows or Linux arm64. Tell us what worked and what did not.
+labels: [platform-report]
+body:
+  - type: markdown
+    attributes:
+      value: "Steps and commands: [Testing IGris on your machine](https://github.com/JlassiRafet/IGris/blob/main/CONTRIBUTING.md#testing-igris-on-your-machine). Do not paste task reports or keys."
+  - type: input
+    id: system
+    attributes: {label: "System and terminal", placeholder: "Windows 11 + Windows Terminal, macOS 15 arm64 + iTerm2, Ubuntu 24.04 arm64"}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: "igris --version", placeholder: "igris 0.0.0"}
+    validations: {required: true}
+  - type: checkboxes
+    id: steps
+    attributes:
+      label: Tick what worked
+      options:
+        - label: The install script ran and `igris --version` printed
+        - label: "`igris doctor` ran"
+        - label: "`igris` opened the setup and drew the colours and boxes correctly"
+        - label: Log in opened the agent's login
+        - label: The sample task finished
+  - type: textarea
+    id: result
+    attributes: {label: What happened, description: "For each step that did not work: what you saw, with the exact message. Paste `igris doctor` with anything private removed."}
+    validations: {required: true}

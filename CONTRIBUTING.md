@@ -25,6 +25,35 @@ IGris works as described, but it needs more people to try it. The most useful he
 
 What is checked and what is still open is listed in the [CHANGELOG](CHANGELOG.md) under "Known limits".
 
+## Testing IGris on your machine
+
+Only Linux x86_64 is proven end to end. macOS, Windows and Linux arm64 build and pass the tests in CI, but a person has not run them through yet ([#96](https://github.com/JlassiRafet/IGris/issues/96)). A run from you is worth a lot, even a short one:
+
+1. Install: the command for your system from the [README](README.md#install) (to pick a release, set `IGRIS_VERSION` to its tag: `curl ... | IGRIS_VERSION=v0.1.0 sh` on Linux and macOS, `$env:IGRIS_VERSION = 'v0.1.0'` before `irm ... | iex` in PowerShell). Then `igris --version`.
+2. `igris doctor`.
+3. `igris`: go through the setup. Note whether colours, boxes and mouse clicks work, and where it stopped or confused you.
+4. Run the sample task at the end of the setup. You can skip it.
+
+Then open a [platform test report](https://github.com/JlassiRafet/IGris/issues/new?template=platform.yml) and tick what worked. For every step that did not, give the exact message. You need at least one agent installed (Claude Code or Codex) and [Herdr](https://herdr.dev) for the sample task; without them, report steps 1 to 3.
+
+Building from source instead? `cargo test` is the same check CI runs. A failure on your machine that CI does not show is a bug worth reporting.
+
+## Reporting a problem
+
+Open a [bug report](https://github.com/JlassiRafet/IGris/issues/new/choose). Include:
+
+- what you did, what you expected, what you got, and the steps to repeat it;
+- `igris --version` and your operating system;
+- the output of `igris doctor`, with anything private removed.
+
+Do not paste a task report or `decisions.jsonl` as they are: they hold the task text and the end of the agents' screens. Quote the lines that matter.
+
+## Before you start
+
+- A small fix (a typo, one bug with a clear cause): open the pull request.
+- Anything larger, or a new feature: comment on an issue or open one first, so nobody builds what will not be merged.
+- The milestone is the release being built. An issue without a milestone is not scheduled and carries no promise.
+
 ## Set up
 
 - Rust: `rustup` installs the toolchain pinned in `rust-toolchain.toml` on the first build.
@@ -43,13 +72,28 @@ cargo deny check
 - A bug fix starts with a test that fails without the fix.
 - New dependencies are pinned to an exact version (`=x.y.z`) and must pass `cargo deny`.
 - Never commit secrets, `.env` files or personal paths.
+- Platform code lives in `crates/igris-core/src/platform.rs`. Start a program with `platform::program_here(name)`, not `Command::new(name)`: on Windows, `claude` and `codex` are `.cmd` files.
+- A decision model can only raise a task's risk, never lower it. Keep it that way.
+- Files IGris writes under `~/.igris` stay private to the user.
 - After a change to the terminal app, `cargo build && scripts/tui-e2e.sh` drives the real program in tmux. To refresh the README images, run `scripts/preview.py` (needs `tmux`, `chromium` and Pillow).
+
+## AI tools
+
+You may use them. You are responsible for everything you submit: you must be able to explain every line, and you answer a reviewer's "why", not the tool. Say in the pull request whether AI wrote none, some or most of it.
 
 ## Branches and commits
 
 - Branch: `<type>/<area>-<task>`, where type is `feat`, `fix`, `docs` or `chore`.
 - Commit subject, one line, past tense: `<Action>: <what changed>`.
 - Pull requests are squash-merged once CI is green.
+
+## Pull requests
+
+- One topic per pull request. Say what you checked and, in one line, what you did not.
+- Reference the issue with `Refs #N`. A maintainer closes it after checking the result.
+- The CI run of a first pull request from a fork waits for a maintainer to approve it. That is normal, not a failure.
+- CodeRabbit reviews every pull request. Every comment gets an answer: a fix, or a reason you left it.
+- On Windows or macOS, say what you ran there. Those platforms are still being proven ([#96](https://github.com/JlassiRafet/IGris/issues/96)).
 
 ## License
 
