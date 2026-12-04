@@ -1195,14 +1195,13 @@ mod tests {
             d.canonicalize().unwrap(),
             "the config goes where `igris run` and `doctor` look for it"
         );
-        let plain = std::env::temp_dir().join(format!("igris-top-plain-{}", std::process::id()));
-        std::fs::create_dir_all(&plain).unwrap();
-        assert_eq!(
-            resolve_repo(&plain),
-            plain,
-            "outside a repository nothing changes"
-        );
+        if let Some(plain) = igris_core::testdir::outside_a_repository("top-plain") {
+            assert_eq!(
+                resolve_repo(&plain),
+                plain,
+                "outside a repository nothing changes"
+            );
+        }
         let _ = std::fs::remove_dir_all(&d);
-        let _ = std::fs::remove_dir_all(&plain);
     }
 }
