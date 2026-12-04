@@ -30,6 +30,14 @@ impl std::fmt::Debug for Input {
     }
 }
 
+impl Drop for Input {
+    fn drop(&mut self) {
+        if self.masked {
+            drop(self.take_secret());
+        }
+    }
+}
+
 // shortcut: char boundaries, not graphemes; upgrade if combining marks are reported.
 impl Input {
     /// An empty field for a key. It starts with room for a long key so typing does not reallocate

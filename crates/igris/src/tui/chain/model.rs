@@ -72,6 +72,8 @@ pub enum Want {
     CheckAll,
     /// The tool's own login command, on the user's terminal.
     Attach(&'static [&'static str]),
+    /// Open the masked field for a tool's fixed store-the-key command.
+    EnterKey(&'static str, &'static [&'static str]),
     /// Plan the change to `igris.toml` from the chain's answers again.
     Plan,
     /// Write the planned change; the app plans it once more first, so the file shown is the file written.
@@ -968,17 +970,17 @@ impl ChainUi {
                     ));
                 }
                 for (i, r) in methods_for(t, snap).iter().enumerate() {
-                    let cta = match r.act {
+                    let (label, cta) = match r.act {
                         // "Check again" is already the first row after a failed check.
                         Act::Check if matches!(w, Some(Work::CheckFailed { .. })) => continue,
-                        Act::Check => format!("Check {}", t.name),
-                        Act::Attach(_) => r.label.to_string(),
-                        Act::Env(_) => "Show how".to_string(),
-                        Act::Store(_) => continue, // masked key entry comes with paste handling
+                        Act::Check => (r.label, format!("Check {}", t.name)),
+                        Act::Attach(_) => (r.label, r.label.to_string()),
+                        Act::Env(_) => (r.label, "Show how".to_string()),
+                        Act::Store(_) => ("Store a key", "Store a key".to_string()),
                     };
                     v.push(pick(
                         &format!("method:{i}"),
-                        r.label.to_string(),
+                        label.to_string(),
                         r.hint.to_string(),
                         Some(cta),
                     ));
@@ -1072,7 +1074,7 @@ impl ChainUi {
                                 self.hint = Some(env_hint(tool(id)?, name));
                                 None
                             }
-                            Act::Store(_) => None,
+                            Act::Store(argv) => Some(Want::EnterKey(id, argv)),
                         }
                     }
                     "another" => {
@@ -2847,23 +2849,10 @@ mod tests {
     }
 
     #[test]
-    fn connect_lists_the_catalogs_methods_without_masked_key_entry() {
+    fn connect_lists_the_catalogs_methods_including_masked_key_entry() {
         let (s, u) = connecting("codex");
         let rows = methods_for(tool("codex").unwrap(), &s);
-        let stores = rows
-            .iter()
-            .filter(|r| matches!(r.act, crate::tui::connect::Act::Store(_)))
-            .count();
-        assert!(
-            stores > 0,
-            "codex has a key-entry method, so this test means something"
-        );
-        assert_eq!(
-            u.choices(&s).len(),
-            rows.len() - stores + 1,
-            "{:?}",
-            labels(&u, &s)
-        );
+        assert_eq!(u.choices(&s).len(), rows.len() + 1, "{:?}", labels(&u, &s));
         assert_eq!(
             labels(&u, &s).last().map(String::as_str),
             Some("Choose another agent")

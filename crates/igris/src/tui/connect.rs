@@ -33,7 +33,7 @@ const UNCHANGED: &str = "no setting was changed.";
 pub enum Step {
     Methods,
     Hint,
-    Entry,
+    Entry(&'static [&'static str]),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,7 +240,7 @@ pub fn overlay_text(s: &State, c: &Connect, ascii: bool) -> (String, Vec<String>
                 "In that terminal press r to check. Esc goes back.".into(),
             ]
         }
-        (Step::Entry, Some(Act::Store(argv))) => {
+        (Step::Entry(argv), _) => {
             let bullet = if ascii { '*' } else { '•' };
             vec![
                 format!(
@@ -337,6 +337,16 @@ pub fn open(s: &mut State, tool: &'static str) {
     }));
 }
 
+/// Open the same masked dialog from the dashboard or guided setup.
+pub fn open_entry(s: &mut State, tool: &'static str, cursor: usize, argv: &'static [&'static str]) {
+    s.tools.key = Input::masked();
+    s.overlay = Some(Overlay::Connect(Connect {
+        tool,
+        step: Step::Entry(argv),
+        cursor,
+    }));
+}
+
 /// Start the live check of `id`. A check that is already running is not started twice.
 pub fn begin_check(s: &mut State, id: &'static str) -> Effect {
     s.overlay = None;
@@ -418,14 +428,16 @@ fn connect_key(s: &mut State, mut c: Connect, a: Action) -> Effect {
             return Effect::None;
         }
         (Step::Hint, Action::Rescan) => return begin_check(s, c.tool),
-        (Step::Hint | Step::Entry, Action::Cancel | Action::No) => {
-            s.tools.key = Input::masked(); // going back empties the key
+        (Step::Entry(_), Action::Cancel | Action::No) => {
+            s.tools.key = Input::masked();
+            if s.chain.is_some() {
+                s.overlay = None;
+                return Effect::None;
+            }
             c.step = Step::Methods;
         }
-        (Step::Entry, Action::Activate) => {
-            let Some(Act::Store(argv)) = rows.get(c.cursor).map(|r| r.act) else {
-                return Effect::None;
-            };
+        (Step::Hint, Action::Cancel | Action::No) => c.step = Step::Methods,
+        (Step::Entry(argv), Action::Activate) => {
             if s.tools.key.value().is_empty() {
                 s.toast = Some("Paste the key first, or press Esc.".into());
                 return Effect::None;
@@ -454,9 +466,9 @@ fn pick(s: &mut State, mut c: Connect, i: usize, rows: &[MethodRow]) -> Effect {
             return Effect::RunAttached(argv);
         }
         Act::Env(_) => c.step = Step::Hint,
-        Act::Store(_) => {
-            s.tools.key = Input::masked();
-            c.step = Step::Entry;
+        Act::Store(argv) => {
+            open_entry(s, c.tool, i, argv);
+            return Effect::None;
         }
     }
     s.overlay = Some(Overlay::Connect(c));
@@ -494,7 +506,7 @@ pub fn on_job(s: &mut State, id: JobId, end: JobEnd) {
 
 /// The key entry step is open: typed letters are text.
 pub fn entering(s: &State) -> bool {
-    matches!(&s.overlay, Some(Overlay::Connect(c)) if c.step == Step::Entry)
+    matches!(&s.overlay, Some(Overlay::Connect(c)) if matches!(c.step, Step::Entry(_)))
 }
 
 /// A key typed in the entry step. Enter and Esc become actions.
@@ -535,6 +547,11 @@ pub fn store_key(
     let code = out
         .code
         .map_or_else(|| "no exit code".to_string(), |c| format!("exit {c}"));
+    if let Some(c) = &mut s.chain {
+        // The command may echo or abbreviate the key. Only its status enters the chain.
+        c.hint = Some(format!("{name} did not store the key ({code})."));
+        return None;
+    }
     let why = out
         .tail
         .iter()
@@ -767,6 +784,19 @@ mod tests {
         let toast = s.toast.clone().unwrap();
         assert!(toast.contains("Codex") && toast.contains("exit 3") && toast.contains("bad key"));
         assert!(s.tools.key.value().is_empty());
+
+        s.chain = Some(super::super::chain::model::ChainUi::new());
+        s.toast = None;
+        s.tools.key.paste("sk-test-123");
+        s.tools.storing = Some("codex");
+        assert_eq!(store_key(&mut s, BAD, &log), None);
+        assert_eq!(
+            s.chain.as_ref().unwrap().hint.as_deref(),
+            Some("Codex CLI did not store the key (exit 3).")
+        );
+        assert!(s.toast.is_none());
+        assert!(s.tools.key.value().is_empty());
+        assert!(!format!("{:?}", log.lock().unwrap()).contains("sk-test-123"));
     }
 
     #[test]

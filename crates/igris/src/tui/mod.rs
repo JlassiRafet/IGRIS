@@ -79,6 +79,20 @@ pub fn draw(f: &mut Frame, s: &State, t: &Theme, hits: &mut HitMap) {
     }
     if let (Some(c), Some(snap)) = (&s.chain, &s.snapshot) {
         chain::draw::draw_with(f, area, c, snap, t, s.tick, hits);
+        if let Some(o) = &s.overlay
+            && connect::entering(s)
+        {
+            draw_overlay(f, area, o, s, t, hits);
+            let footer = Rect::new(area.x, area.bottom() - 1, area.width, 1);
+            f.render_widget(Block::new().style(t.backdrop()), footer);
+            f.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled("Ctrl-C", t.style(style::Role::Key)),
+                    Span::styled(" quit", t.style(style::Role::Dim)),
+                ])),
+                footer,
+            );
+        }
         return;
     }
     let big = area.height >= layout::TALL_HEIGHT && t.glyphs == theme::Glyphs::Unicode;
@@ -351,6 +365,8 @@ fn watch_signals(jobs: &Arc<Mutex<crate::job::JobSet>>) -> std::io::Result<Arc<A
 fn route_paste(s: &mut State, text: &str) {
     if connect::entering(s) {
         connect::paste(s, text);
+    } else if let Some(c) = &mut s.chain {
+        c.paste(text);
     } else {
         pipeline_screen::paste(s, text);
         tools_screen::paste(s, text);
@@ -427,18 +443,15 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
             continue;
         }
         let action = match event::read()? {
-            Event::Key(k) if k.kind != KeyEventKind::Release && state.chain.is_some() => {
+            Event::Key(k)
+                if k.kind != KeyEventKind::Release
+                    && state.chain.is_some()
+                    && !connect::entering(&state) =>
+            {
                 match state.chain.as_mut() {
                     Some(c) => chain::key(c, state.snapshot.as_ref(), k),
                     None => None,
                 }
-            }
-            // A paste goes into the chain's open text field; nothing else in the chain takes one.
-            Event::Paste(text) if state.chain.is_some() => {
-                if let Some(c) = state.chain.as_mut() {
-                    c.paste(&text);
-                }
-                None
             }
             Event::Mouse(m) if state.chain.is_some() => match m.kind {
                 MouseEventKind::Down(MouseButton::Left) => hits.at(m.column, m.row),
@@ -601,6 +614,72 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     #[test]
+    fn guided_setup_masks_a_pasted_key_and_keeps_it_out_of_history_and_descriptions() {
+        use crate::tui::chain::model::{ChainUi, Step};
+        use crate::tui::tools_screen::tests::{app, snap};
+        use igris_detect::Login::{LoggedIn, LoggedOut};
+
+        const KEY: &str = "sample-key-105";
+        let mut s = app(
+            snap(&[("codex", true, LoggedOut), ("claude", true, LoggedIn)]),
+            None,
+        );
+        let snap = s.snapshot.clone().unwrap();
+        let mut chain = ChainUi::new();
+        chain.assistant = Some("cli".into());
+        chain.builder = Some("codex".into());
+        chain.reviewer = Some("claude".into());
+        chain.settle(&snap);
+        assert_eq!(chain.step, Step::Connect);
+        let at = chain
+            .choices(&snap)
+            .iter()
+            .position(|choice| choice.label == "Store a key")
+            .expect("Codex should offer masked key entry in guided setup");
+        let history = chain.history(&snap);
+        s.chain = Some(chain);
+        s.tools.edit = Some(tools_screen::Edit::Filter);
+
+        route_paste(&mut s, KEY);
+        assert!(s.tools.key.value().is_empty(), "there is no open field");
+        update(&mut s, Action::ChainPick(at));
+        let open = chain::key(
+            s.chain.as_mut().unwrap(),
+            Some(&snap),
+            event::KeyEvent::new(event::KeyCode::Enter, event::KeyModifiers::NONE),
+        )
+        .unwrap();
+        assert!(!open.describe().contains(KEY));
+        assert_eq!(update(&mut s, open), Effect::None);
+        assert!(connect::entering(&s));
+        route_paste(&mut s, &format!("{KEY}\n"));
+        let (screen, _) = render(80, 24, &s);
+        assert!(screen.contains(&"•".repeat(KEY.len())));
+        assert!(!screen.contains(KEY));
+        assert!(s.tools.filter.value().is_empty());
+        assert_eq!(s.chain.as_ref().unwrap().history(&snap), history);
+        assert!(!format!("{:?}", s.tools.key).contains(KEY));
+
+        assert_eq!(update(&mut s, Action::Cancel), Effect::None);
+        assert!(!connect::entering(&s));
+        assert!(s.tools.key.value().is_empty());
+        assert_eq!(update(&mut s, Action::ChainConfirm), Effect::None);
+        route_paste(&mut s, KEY);
+        let submit = type_key(
+            &mut s,
+            event::KeyEvent::new(event::KeyCode::Enter, event::KeyModifiers::NONE),
+        )
+        .unwrap();
+        assert!(!submit.describe().contains(KEY));
+        assert_eq!(
+            update(&mut s, submit),
+            Effect::StoreKey(&["codex", "login", "--with-api-key"])
+        );
+        assert!(!connect::entering(&s));
+        assert_eq!(s.chain.as_ref().unwrap().history(&snap), history);
+    }
+
+    #[test]
     fn a_pasted_key_goes_only_to_the_key_entry() {
         use crate::tui::tools_screen::{
             Edit,
@@ -749,7 +828,7 @@ mod tests {
             }));
             s
         };
-        let entry = at(connect::Step::Entry);
+        let entry = at(connect::Step::Entry(&["codex", "login", "--with-api-key"]));
         assert_eq!(context(&entry), Context::Input);
         for c in ['q', 'r', 's', 'c', 'f'] {
             let k = ratatui::crossterm::event::KeyEvent::new(

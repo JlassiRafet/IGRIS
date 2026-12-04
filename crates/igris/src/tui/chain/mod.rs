@@ -153,6 +153,13 @@ pub fn run(s: &mut State, w: Want) -> Effect {
             s.test.left_behind = super::sample::clear();
             Effect::None
         }
+        Want::EnterKey(id, argv) => {
+            if let Some(c) = &mut s.chain {
+                c.hint = None;
+            }
+            super::connect::open_entry(s, id, 0, argv);
+            Effect::None
+        }
         Want::Attach(argv) => {
             // The login may fix what the last check found: the next scan decides, not the old result.
             if let Some(k) = s.chain.as_ref().and_then(|c| c.subject.clone()) {
