@@ -5,6 +5,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 ## [Unreleased]
 
 ### Fixed
+- A task that stops for your yes now says why: a risky word from `policy.risky_words`, a decision model that judged it risky (with the question and score), or a model that was only unsure (with the score). It used to say "risk is high" for all three (#175).
 - `decision.threshold` did nothing, so setup no longer writes it to a new `igris.toml` or shows it as a setting. A file that already has it still loads, whatever the value, and keeps it (#176).
 - When the sample task cannot remove its throwaway folder, the result now names the folder so you can delete it, instead of saying nothing, on the Test step and on Done, also when you finish while the sample is blocked. The sample still passes (#173).
 - `igris continue <id>` without `--config` now uses the config file the task started with, and says which one, instead of loading the repository's own `igris.toml`. `--config` on `continue` still wins (#171).

@@ -9,7 +9,7 @@ use crate::config::Config;
 use crate::decide::{self, Decision};
 use crate::herdr::{AgentState, Herdr, HerdrError};
 use crate::jev::JevJudge;
-use crate::judge::{Judge, JudgeError, Judged, check};
+use crate::judge::{Judge, JudgeError, Judged, Verdict as Answer, check, verdict};
 use crate::laya::LayaJudge;
 use crate::trust;
 use serde::{Deserialize, Serialize};
@@ -418,6 +418,42 @@ impl Orchestrator<'_> {
         Ok(Some(Judged::new(judge.name(), &answers)))
     }
 
+    /// Why the risk is high, by cause: a word the rules know, a model that said yes, or a model
+    /// that was not sure (it asks then too, and "high" would say more than it knew).
+    fn risk_reason(&self, task: &str, paths: &[String], judged: Option<&Judged>) -> String {
+        let rules_high = self
+            .decisions_for(task, paths, None)
+            .iter()
+            .any(|d| d.question == "risk" && d.answer == "high");
+        if rules_high {
+            return "the task mentions a risky word from policy.risky_words".into();
+        }
+        let Some(j) = judged else {
+            return "the rules judged the task risky".into();
+        };
+        let of = |v: Answer| -> String {
+            j.judgments()
+                .iter()
+                .filter(|x| verdict(x.p_yes) == v)
+                .map(|x| format!("{} {:.2}", x.question, x.p_yes))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let yes = of(Answer::Yes);
+        if yes.is_empty() {
+            format!(
+                "the decision model ({}) was unsure, so it asks: {}",
+                j.backend,
+                of(Answer::Unsettled)
+            )
+        } else {
+            format!(
+                "the decision model ({}) judged the task risky: {yes}",
+                j.backend
+            )
+        }
+    }
+
     fn decisions_for(
         &self,
         task: &str,
@@ -469,7 +505,7 @@ impl Orchestrator<'_> {
                 .find(|d| d.question == q)
                 .map_or(String::new(), |d| d.answer.clone())
         };
-        let (needs_approval, risk) = (answer("needs_approval"), answer("risk"));
+        let needs_approval = answer("needs_approval");
         let mut r = Report {
             id: id.clone(),
             task: task.into(),
@@ -504,7 +540,7 @@ impl Orchestrator<'_> {
         };
         if needs_approval == "yes" && !approved {
             r.status = Status::NeedsApproval;
-            r.reason = format!("risk is {risk}");
+            r.reason = self.risk_reason(&r.task, &r.files_changed, r.judged.as_ref());
             let again = r.config.as_ref().map_or(String::new(), |p| {
                 format!(" --config {}", crate::herdr::sh_quote(&p.to_string_lossy()))
             });
@@ -1118,7 +1154,7 @@ impl Orchestrator<'_> {
             let files = decide::risky_files(self.cfg, &r.files_changed);
             r.status = Status::NeedsApproval;
             r.reason = if files.is_empty() {
-                "risk is high".into()
+                self.risk_reason(&r.task, &r.files_changed, r.judged.as_ref())
             } else {
                 format!("the work touches risky paths: {}", leftovers(&files))
             };
