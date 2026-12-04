@@ -134,15 +134,15 @@ pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
     let _ = write();
 }
 
-/// How long a run took, from its first event to its last, when it has events.
+/// How long a run took, from its first valid event to its last, when it has any. A torn line has
+/// no timestamp and is skipped.
 pub fn seconds(home: &Path, id: &str) -> Option<u64> {
     let text = read(home, id)?;
-    let ts = |line: Option<&str>| -> Option<u64> {
-        serde_json::from_str::<Value>(line?).ok()?["ts"].as_u64()
-    };
-    let mut lines = text.lines();
-    let first = ts(lines.next())?;
-    let last = ts(text.lines().next_back()).unwrap_or(first);
+    let mut times = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok()?["ts"].as_u64());
+    let first = times.next()?;
+    let last = times.next_back().unwrap_or(first);
     Some(last.saturating_sub(first))
 }
 
@@ -157,6 +157,24 @@ pub fn read(home: &Path, id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_duration_comes_from_the_first_and_last_valid_event_not_the_last_line() {
+        let home = crate::testdir::make("seconds");
+        let file = path(&home, "t1-a");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // A torn first line, two events 60 s apart, then a torn tail.
+        std::fs::write(
+            &file,
+            "{\"ev\n{\"ts\":100,\"event\":\"decided\"}\n{\"ts\":160,\"event\":\"done\"}\n{\"ts\":1",
+        )
+        .unwrap();
+        assert_eq!(seconds(&home, "t1-a"), Some(60));
+        std::fs::write(&file, "{\"ts\":100,\"event\":\"decided\"}\n").unwrap();
+        assert_eq!(seconds(&home, "t1-a"), Some(0), "one valid event: zero");
+        std::fs::write(&file, "{\"ev\n").unwrap();
+        assert_eq!(seconds(&home, "t1-a"), None, "no valid event: none");
+    }
 
     #[test]
     fn a_pane_quoted_after_the_marker_is_cut_from_a_reason() {
