@@ -5,6 +5,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 ## [Unreleased]
 
 ### Fixed
+- `igris doctor` and the setup's Test step check that git has a name and email for commits. Without them every task stopped at the builder's commit while doctor said all was well (#215).
 - On Windows, Log in, the login check, the API-key store and live checks start `claude` and `codex` by their `.cmd` files, which npm installs. Before, they reported "program not found" (#206).
 - A reviewer that never answers (for example one stopped by a usage limit) ends the task as `failed` with what its pane shows, not only "the reviewer gave no verdict". IGris quotes the screen and does not guess the cause (#75).
 - A task that stops for your yes now says why: a risky word from `policy.risky_words`, a decision model that judged it risky (with the question and score), or a model that was only unsure (with the score). It used to say "risk is high" for all three (#175).

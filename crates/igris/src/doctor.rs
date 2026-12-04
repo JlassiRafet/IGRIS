@@ -158,7 +158,28 @@ fn checks_with(
             "see the checks above",
         ),
     });
+    out.push(match &top {
+        Err(_) => fail(
+            "identity",
+            "not checked: no repository",
+            "see the repo check",
+        ),
+        Ok(t) => identity(git::run(t, &["var", "GIT_AUTHOR_IDENT"])),
+    });
     out
+}
+
+/// The builder commits its work, so git must know a name and email; without them every task stops
+/// at the commit. The address is not shown: doctor output ends up in issues.
+fn identity(ident: Result<String, String>) -> Check {
+    match ident {
+        Ok(_) => ok("identity", "git has a name and email for commits"),
+        Err(_) => fail(
+            "identity",
+            "git has no user.name or user.email, so the builder cannot commit",
+            "git config --global user.name \"Your Name\" and user.email \"you@example.com\"",
+        ),
+    }
 }
 
 pub fn run(repo: &Path, config: Option<&Path>, detect: bool) -> Out {
@@ -184,4 +205,26 @@ pub fn run(repo: &Path, config: Option<&Path>, detect: bool) -> Out {
             .extend(snapshot.as_object().cloned().expect("an object"));
     }
     Ok((v, if all { 0 } else { 1 }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_git_identity_fails_with_the_commands_that_set_it() {
+        let c = identity(Err("Author identity unknown".into()));
+        assert!(!c.ok);
+        // The test screen draws a fix in 85 columns.
+        assert!(c.fix.chars().count() <= 85, "{}", c.fix);
+        assert!(
+            c.fix.contains("user.name") && c.fix.contains("user.email"),
+            "{}",
+            c.fix
+        );
+        let c = identity(Ok("Ada <ada@example.com> 1796405598 +0100\n".into()));
+        assert!(c.ok);
+        // Doctor output is pasted into public issues: it never shows the address.
+        assert!(!c.detail.contains("ada@example.com"), "{}", c.detail);
+    }
 }

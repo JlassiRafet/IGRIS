@@ -39,6 +39,9 @@ fn env() -> Env {
     let repo = root.join("repo");
     fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
+    // The builder commits, so doctor checks git knows who commits; a CI runner has no global one.
+    git(&repo, &["config", "user.name", "t"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
     fs::write(repo.join("README.md"), "x").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "init"]);
@@ -124,7 +127,7 @@ fn doctor_passes_when_everything_is_in_place() {
     assert_eq!(
         ids,
         [
-            "config", "herdr", "builder", "reviewer", "repo", "clean", "base"
+            "config", "herdr", "builder", "reviewer", "repo", "clean", "base", "identity"
         ]
     );
     assert!(
@@ -148,7 +151,7 @@ fn doctor_json_adds_the_detection_snapshot_and_never_prints_the_key() {
     let v = json_of(&o);
     assert_eq!(o.status.code(), Some(0), "{v} {}", stderr(&o));
     assert_eq!(v["ok"], true);
-    assert_eq!(v["checks"].as_array().unwrap().len(), 7, "the checks stay");
+    assert_eq!(v["checks"].as_array().unwrap().len(), 8, "the checks stay");
     for key in [
         "machine",
         "herdr",
