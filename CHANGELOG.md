@@ -6,6 +6,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ### Fixed
 - A reviewer that cannot review (a usage limit, a missing folder, denied commands) answers `CANNOT` and the task is `blocked` with its reason, instead of being read as a request for changes that spends fix rounds and ends `failed` (#146). `igris continue <id>` asks the reviewer again.
+- `igris merge <id> | head -1` (and any command whose output pipe closes early) no longer ends with exit 101 and a panic; the command's own exit code stands (#160).
 
 ### Changed
 - A repository's `herdr.bin` is no longer started without your yes (#174). When `igris.toml` names anything other than plain `herdr`, `run`, `continue`, `merge` and `doctor` ask in a terminal, and refuse when nobody can answer (a script or an assistant). `--trust-herdr-bin` after the command is the yes. `doctor` shows the refusal as a failing `herdr` row. Plain `herdr` is unchanged.

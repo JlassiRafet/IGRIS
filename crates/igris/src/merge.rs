@@ -117,9 +117,10 @@ pub fn run(
         id,
         &json!({"merged": true, "commit": commit, "checks_exit": 0, "verdict": "approve"}),
     )?;
-    eprintln!(
+    say!(
         "merged {} into {} ({commit}); cleanup: {cleanup}",
-        r.branch, r.base
+        r.branch,
+        r.base
     );
     Ok(
         json!({"id": id, "status": "merged", "branch": r.branch, "base": r.base, "commit": commit, "cleanup": cleanup}),
