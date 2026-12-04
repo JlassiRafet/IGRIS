@@ -1,9 +1,9 @@
 //! `igris log <id>`: print the events of a run (see `igris_core::events`), and with `--follow`
 //! keep printing until the run ends or waits for the user.
-use crate::print_line;
 use igris_core::events;
 use igris_core::orchestrate::{Status, load_report};
 use std::error::Error;
+use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
@@ -36,7 +36,11 @@ pub fn run(home: &Path, id: &str, follow: bool) -> Result<(), Box<dyn Error>> {
         for line in new {
             // A line that is not JSON is the rest of a failed write: skip it.
             if serde_json::from_str::<serde_json::Value>(line).is_ok() {
-                print_line(line.trim_end())?;
+                // Not `print_line`: a closed pipe (`| head -1`) must end the follow, not be ignored.
+                match writeln!(std::io::stdout(), "{}", line.trim_end()) {
+                    Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),
+                    r => r?,
+                }
             }
         }
         printed = lines.len();

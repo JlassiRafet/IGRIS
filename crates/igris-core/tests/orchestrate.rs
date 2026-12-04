@@ -1536,3 +1536,32 @@ fn an_event_after_a_failed_half_write_starts_on_its_own_line() {
         "{text}"
     );
 }
+
+#[test]
+fn a_write_torn_inside_a_multibyte_character_hides_no_other_event() {
+    use std::io::Write;
+    let w = world(true);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "rotate the auth token in the migration", false)
+        .unwrap();
+    let file = w.home.join("runs").join(&r.id).join("events.jsonl");
+    // The first byte of a two-byte character, then nothing: invalid UTF-8.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap()
+        .write_all(b"{\"reason\":\"caf\xC3")
+        .unwrap();
+    let mut later = r.clone();
+    later.status = Status::Failed;
+    igris_core::events::record(&w.home, Some(&r), &later);
+    let text = igris_core::events::read(&w.home, &r.id).expect("the file is still readable");
+    let good: Vec<String> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .map(|v| v["event"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(good, ["decided", "needs_approval", "failed"]);
+}

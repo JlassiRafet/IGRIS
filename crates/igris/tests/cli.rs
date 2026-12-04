@@ -1082,3 +1082,45 @@ fn log_without_follow_prints_every_line_even_after_an_end_event() {
     let o = e.igris(&["log", &id]);
     assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 2);
 }
+
+#[test]
+fn log_follow_ends_when_the_reader_of_its_output_goes_away() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    edit_report(&e, &id, |r| r["status"] = json!("running"));
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(
+        &file,
+        "{\"event\":\"decided\"}\n{\"event\":\"build_started\"}\n{\"event\":\"files_changed\"}\n",
+    )
+    .unwrap();
+    let script = format!(
+        "{} log {id} --follow | head -n 1",
+        env!("CARGO_BIN_EXE_igris")
+    );
+    let mut child = Command::new("sh")
+        .args(["-c", &script])
+        .env("IGRIS_HOME", &e.home)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // `head` leaves after the first line; the next event is the write that finds the pipe closed.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+        f.write_all(b"{\"event\":\"review_verdict\"}\n").unwrap();
+    }
+    let t = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if t.elapsed() > std::time::Duration::from_secs(8) {
+            let _ = child.kill();
+            panic!("the follow kept polling after `head` closed the pipe");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}

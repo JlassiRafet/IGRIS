@@ -124,7 +124,10 @@ pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
 
 /// The event lines of a run, or `None` when it has none (a run from a build before events).
 pub fn read(home: &Path, id: &str) -> Option<String> {
-    std::fs::read_to_string(path(home, id)).ok()
+    // Bytes, not `read_to_string`: a write torn inside a multibyte character must not hide the
+    // valid lines around it. The damaged line is not JSON and the reader skips it.
+    let bytes = std::fs::read(path(home, id)).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[cfg(test)]
