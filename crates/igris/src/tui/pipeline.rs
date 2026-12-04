@@ -755,13 +755,12 @@ mod tests {
         };
         assert_eq!(c.policy.base, "master");
         // Outside a repository the default stays.
-        let plain = std::env::temp_dir().join(format!("igris-base-plain-{}", std::process::id()));
-        std::fs::create_dir_all(&plain).unwrap();
-        let Loaded::Fresh(c) = load_for_form_in(&plain, Some(&home), &real()) else {
-            panic!("expected a fresh config");
-        };
-        assert_eq!(c.policy.base, "main");
+        if let Some(plain) = igris_core::testdir::outside_a_repository("base-plain") {
+            let Loaded::Fresh(c) = load_for_form_in(&plain, Some(&home), &real()) else {
+                panic!("expected a fresh config");
+            };
+            assert_eq!(c.policy.base, "main");
+        }
         let _ = std::fs::remove_dir_all(&d);
-        let _ = std::fs::remove_dir_all(&plain);
     }
 }

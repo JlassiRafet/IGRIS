@@ -33,6 +33,22 @@ pub fn make(label: &str) -> PathBuf {
     d
 }
 
+/// Like `make`, but only when git finds no repository above the new directory: `None` when the
+/// system temp folder lies inside one (on Windows `%TEMP%` is under the home folder, which is often
+/// a repository). A test of "outside a repository" runs its check only for `Some`.
+pub fn outside_a_repository(label: &str) -> Option<PathBuf> {
+    let d = make(label);
+    let inside = std::process::Command::new("git")
+        .args(["rev-parse", "--git-dir"])
+        .current_dir(&d)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if inside {
+        eprintln!("skipped: the temp folder is inside a git repository");
+    }
+    (!inside).then_some(d)
+}
+
 /// Wait up to 2 s until no process has exactly `command_line` (for example `sleep 3001`), or panic.
 /// Exact, because `pgrep -f` alone also matches any shell whose own text contains the words.
 #[cfg(unix)]
