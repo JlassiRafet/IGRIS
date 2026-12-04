@@ -69,7 +69,7 @@ echo "ok  a full release page"
 # 2. No release without its section, its limits, its checksums or a known archive name.
 if run 9.9.9 "$tmp/dist" "$tmp/CHANGELOG.md" >/dev/null 2>"$tmp/err"; then fail "a version without a CHANGELOG section was accepted"; fi
 grep -q "no CHANGELOG section" "$tmp/err" || fail "the refusal does not say why: $(cat "$tmp/err")"
-sed '/^### Known limits/,/^## \[1.2.2\]/{/^### Known limits/d;/^- the .* limit$/d}' "$tmp/CHANGELOG.md" > "$tmp/nolimits.md"
+awk '/^### Known limits/ { skip = 1; next } /^## \[1.2.2\]/ { skip = 0 } !(skip && /^- the .* limit$/)' "$tmp/CHANGELOG.md" > "$tmp/nolimits.md"
 if run 1.2.3 "$tmp/dist" "$tmp/nolimits.md" >/dev/null 2>"$tmp/err"; then fail "a release without known limits was accepted"; fi
 grep -q "Known limits" "$tmp/err" || fail "the refusal does not name the limits: $(cat "$tmp/err")"
 rm "$tmp/dist/SHA256SUMS"
