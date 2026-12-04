@@ -981,7 +981,7 @@ fn log_of_a_run_from_before_events_says_so_and_a_bad_id_is_refused() {
 }
 
 #[test]
-fn log_follow_waits_for_a_running_run_and_stops_at_its_end() {
+fn log_follow_waits_for_a_running_run_and_stops_when_it_has_ended() {
     use std::io::Write;
     let e = env();
     let id =
@@ -991,27 +991,64 @@ fn log_follow_waits_for_a_running_run_and_stops_at_its_end() {
             .to_string();
     edit_report(&e, &id, |r| r["status"] = json!("running"));
     let file = e.home.join("runs").join(&id).join("events.jsonl");
-    fs::write(&file, "{\"event\":\"decided\"}\n").unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_igris"))
+    // An old pause: the run was blocked, then continued, and is running again.
+    fs::write(&file, "{\"event\":\"decided\"}\n{\"event\":\"blocked\"}\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_igris"))
         .args(["log", &id, "--follow"])
         .env("IGRIS_HOME", &e.home)
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(700));
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "an old blocked event ended the follow while the run was running"
+    );
     let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
-    f.write_all(b"{\"event\":\"build_started\"}\n").unwrap();
     f.write_all(b"{\"event\":\"done\"}\n{\"event\":\"merged\"}\n")
         .unwrap();
+    edit_report(&e, &id, |r| r["status"] = json!("done"));
     let out = child.wait_with_output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
-        text.lines().collect::<Vec<_>>(),
-        [
-            "{\"event\":\"decided\"}",
-            "{\"event\":\"build_started\"}",
-            "{\"event\":\"done\"}"
-        ],
-        "it stops at the first event that ends the run"
+        text.lines().count(),
+        4,
+        "every stored line is printed: {text}"
     );
+}
+
+#[test]
+fn log_follow_gives_up_on_an_end_event_that_was_never_written() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    // The report says failed; the event file stops at the build.
+    edit_report(&e, &id, |r| r["status"] = json!("failed"));
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(&file, "{\"event\":\"build_started\"}\n").unwrap();
+    let t = std::time::Instant::now();
+    let o = e.igris(&["log", &id, "--follow"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn log_without_follow_prints_every_line_even_after_an_end_event() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(&file, "{\"event\":\"done\"}\n{\"event\":\"merged\"}\n").unwrap();
+    let o = e.igris(&["log", &id]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 2);
 }

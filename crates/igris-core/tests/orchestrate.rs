@@ -1488,3 +1488,23 @@ fn a_risky_task_that_waits_for_a_yes_says_so_in_its_events() {
     assert_eq!(names(&ev), ["decided", "needs_approval"]);
     assert!(ev[1]["reason"].as_str().unwrap().contains("risky"));
 }
+
+#[test]
+fn a_second_round_of_changes_is_an_event_although_the_verdict_stays() {
+    let w = world(true);
+    let c = cfg();
+    let mut b = w
+        .orch(&c)
+        .run(&w.repo, "rotate the auth token in the migration", false)
+        .unwrap();
+    b.verdict = Some("changes".into());
+    b.rounds.review = 1;
+    let mut a = b.clone();
+    a.rounds.review = 2;
+    let v = igris_core::events::derive(Some(&b), &a);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(
+        (v[0].0, v[0].1["round"].clone()),
+        ("review_verdict", 2.into())
+    );
+}

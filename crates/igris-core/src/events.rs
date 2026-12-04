@@ -59,7 +59,8 @@ pub fn derive(before: Option<&Report>, after: &Report) -> Vec<(&'static str, Val
     if after.files_changed != b.files_changed && !after.files_changed.is_empty() {
         v.push(("files_changed", json!({ "files": after.files_changed })));
     }
-    if after.verdict != b.verdict
+    // The verdict stays `changes` between rounds, so the round counts as a change too.
+    if (after.verdict != b.verdict || after.rounds.review != b.rounds.review)
         && let Some(verdict) = &after.verdict
     {
         v.push((
