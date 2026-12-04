@@ -41,6 +41,8 @@ pub struct PipelineForm {
     pub backend: Select,
     pub herdr_bin: Input,
     pub herdr_machine: Input,
+    /// An older file's `decision.threshold`: not shown (nothing reads it), but kept as it was.
+    legacy_threshold: Option<f32>,
 }
 
 fn item(label: &str, note: Option<&str>, enabled: bool) -> SelectItem {
@@ -209,6 +211,7 @@ impl PipelineForm {
             backend: backend(&c.decision.backend, snap),
             herdr_bin: Input::new(&c.herdr.bin),
             herdr_machine: Input::new(c.herdr.machine.as_deref().unwrap_or("")),
+            legacy_threshold: c.decision.threshold,
         }
     }
 
@@ -301,6 +304,7 @@ impl PipelineForm {
         c.decision.backend = Self::label(&self.backend);
         c.herdr.bin = self.herdr_bin.value().to_string();
         c.herdr.machine = (!machine.is_empty()).then(|| machine.to_string());
+        c.decision.threshold = self.legacy_threshold;
         errors.extend(c.problems().into_iter().map(|message| FieldError {
             field: field_of(&message),
             message,
@@ -360,6 +364,22 @@ mod tests {
         let mut c = Config::default();
         c.checks.command = "cargo test".into();
         c
+    }
+
+    #[test]
+    fn an_older_threshold_passes_through_the_form_unchanged() {
+        let mut c = valid();
+        c.decision.threshold = Some(0.7);
+        let kept = PipelineForm::from_config(&c, &real()).to_config().unwrap();
+        assert_eq!(
+            kept.decision.threshold,
+            Some(0.7),
+            "no needless diff for a legacy file"
+        );
+        let none = PipelineForm::from_config(&valid(), &real())
+            .to_config()
+            .unwrap();
+        assert_eq!(none.decision.threshold, None);
     }
 
     fn tmp(name: &str) -> PathBuf {
