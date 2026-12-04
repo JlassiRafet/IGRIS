@@ -3,7 +3,6 @@
 use igris_core::jev::{JevJudge, MODEL, URL};
 use igris_core::judge::{Judge, QUESTIONS};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -20,14 +19,12 @@ const BODY: &str = r#"{"model":"jev-1.14.0","answers":{"touches_auth":{"type":"n
 fn fake(d: &Path, reply: &str, status: u16, tail: &str) -> PathBuf {
     let p = d.join("curl");
     let dir = d.display();
-    fs::write(
+    igris_core::testdir::script(
         &p,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{dir}/args'\ncat > '{dir}/stdin'\nfor a in \"$@\"; do case \"$a\" in @*) cp \"${{a#@}}\" '{dir}/body'; printf '%s' \"${{a#@}}\" > '{dir}/bodypath';; esac; done\n{tail}\nprintf '%s\\n%s' '{reply}' {status}\n"
+        &format!(
+            "printf '%s\\n' \"$@\" > '{dir}/args'\ncat > '{dir}/stdin'\nfor a in \"$@\"; do case \"$a\" in @*) cp \"${{a#@}}\" '{dir}/body'; printf '%s' \"${{a#@}}\" > '{dir}/bodypath';; esac; done\n{tail}\nprintf '%s\\n%s' '{reply}' {status}\n"
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     p
 }
 

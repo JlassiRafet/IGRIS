@@ -3,7 +3,6 @@
 use igris_core::judge::{Judge, QUESTIONS};
 use igris_core::laya::LayaJudge;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -18,14 +17,12 @@ const REPLY: &str = r#"{"model":"m","answers":{"touches_auth":{"type":"noul","no
 fn fake(d: &std::path::Path, body: &str) -> PathBuf {
     let p = d.join("laya");
     let dir = d.display();
-    fs::write(
+    igris_core::testdir::script(
         &p,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{dir}/args'\ncat > '{dir}/stdin'\ncp \"$2\" '{dir}/questions'\nprintf '%s' \"$HF_HUB_OFFLINE\" > '{dir}/offline'\nprintf '%s' \"$HF_HOME\" > '{dir}/hfhome'\nprintf '%s' \"$2\" > '{dir}/qpath'\n{body}\n"
+        &format!(
+            "printf '%s\\n' \"$@\" > '{dir}/args'\ncat > '{dir}/stdin'\ncp \"$2\" '{dir}/questions'\nprintf '%s' \"$HF_HUB_OFFLINE\" > '{dir}/offline'\nprintf '%s' \"$HF_HOME\" > '{dir}/hfhome'\nprintf '%s' \"$2\" > '{dir}/qpath'\n{body}\n"
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     p
 }
 
