@@ -3,6 +3,7 @@
 use igris_core::judge::{Judge, QUESTIONS};
 use igris_core::laya::LayaJudge;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -17,12 +18,14 @@ const REPLY: &str = r#"{"model":"m","answers":{"touches_auth":{"type":"noul","no
 fn fake(d: &std::path::Path, body: &str) -> PathBuf {
     let p = d.join("laya");
     let dir = d.display();
-    igris_core::testdir::script(
+    fs::write(
         &p,
-        &format!(
-            "printf '%s\\n' \"$@\" > '{dir}/args'\ncat > '{dir}/stdin'\ncp \"$2\" '{dir}/questions'\nprintf '%s' \"$HF_HUB_OFFLINE\" > '{dir}/offline'\nprintf '%s' \"$HF_HOME\" > '{dir}/hfhome'\nprintf '%s' \"$2\" > '{dir}/qpath'\n{body}\n"
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{dir}/args'\ncat > '{dir}/stdin'\ncp \"$2\" '{dir}/questions'\nprintf '%s' \"$HF_HUB_OFFLINE\" > '{dir}/offline'\nprintf '%s' \"$HF_HOME\" > '{dir}/hfhome'\nprintf '%s' \"$2\" > '{dir}/qpath'\n{body}\n"
         ),
-    );
+    )
+    .unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
     p
 }
 
@@ -162,7 +165,9 @@ fn a_calibration_warning_on_stderr_is_not_a_failure() {
         &format!("echo 'RuntimeWarning: uncalibrated' >&2; echo '{REPLY}'"),
     ));
     j.timeout = Duration::from_secs(20);
-    assert!(j.judge("x").is_ok());
+    // The message matters: this test failed once on macOS CI (#169) and the log did not say why.
+    let r = j.judge("x");
+    assert!(r.is_ok(), "{r:?}");
 }
 
 #[test]

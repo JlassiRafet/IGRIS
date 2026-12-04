@@ -256,10 +256,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_passed_sample_removes_its_herdr_workspace_and_other_endings_keep_it() {
+        use std::os::unix::fs::PermissionsExt;
         let d = tmp("tidy");
         let log = d.join("calls.log");
         let bin = d.join("herdr");
-        igris_core::testdir::script(&bin, &format!("echo \"$@\" >> '{}'\n", log.display()));
+        std::fs::write(
+            &bin,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let h = Herdr { bin, machine: None };
         let calls = || std::fs::read_to_string(&log).unwrap_or_default();
         for kept in [Status::Failed, Status::Blocked] {

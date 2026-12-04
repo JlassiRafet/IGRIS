@@ -46,7 +46,8 @@ fn env() -> Env {
     fs::create_dir_all(&bin).unwrap();
     for exe in ["claude", "codex"] {
         let p = bin.join(exe);
-        igris_core::testdir::script(&p, "");
+        fs::write(&p, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let fake = FakeHerdr::new();
     fs::write(
