@@ -61,7 +61,8 @@ fn which_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
             pathext.as_deref(),
             Path::is_file,
         );
-        return (p.is_absolute() && p.is_file()).then_some(p);
+        // `program` hands the bare name back when nothing matched; a relative PATH entry still counts.
+        return (p != Path::new(name) && p.is_file()).then_some(p);
     }
     let names = igris_core::platform::executable_names_here(name);
     dirs.iter()
