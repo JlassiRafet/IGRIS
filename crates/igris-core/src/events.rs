@@ -24,9 +24,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// The events that end a run or pause it until the user acts: a follower stops after one.
-pub const LAST: [&str; 5] = ["done", "failed", "merged", "blocked", "needs_approval"];
-
 pub fn path(home: &Path, id: &str) -> PathBuf {
     home.join("runs").join(id).join("events.jsonl")
 }

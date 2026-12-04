@@ -1018,6 +1018,36 @@ fn log_follow_waits_for_a_running_run_and_stops_when_it_has_ended() {
 }
 
 #[test]
+fn log_follow_waits_for_the_end_event_of_a_report_saved_just_before_it() {
+    use std::io::Write;
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    // The report already says done; the file still ends at an old blocked and `done` is coming.
+    edit_report(&e, &id, |r| r["status"] = json!("done"));
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(&file, "{\"event\":\"decided\"}\n{\"event\":\"blocked\"}\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .args(["log", &id, "--follow"])
+        .env("IGRIS_HOME", &e.home)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "it ended on the old blocked before `done` was written"
+    );
+    let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+    f.write_all(b"{\"event\":\"done\"}\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"done\""));
+}
+
+#[test]
 fn log_follow_gives_up_on_an_end_event_that_was_never_written() {
     let e = env();
     let id =

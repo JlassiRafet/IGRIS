@@ -34,24 +34,43 @@ pub fn run(home: &Path, id: &str, follow: bool) -> Result<(), Box<dyn Error>> {
         for line in new {
             print_line(line.trim_end())?;
         }
-        idle = if new.is_empty() { idle + 1 } else { 0 };
         printed = lines.len();
         if !follow {
             return Ok(());
         }
-        // An old `blocked` or `done` is not the end while the run is running again.
-        if load_report(home, id)?.status != Status::Running
-            && (lines.last().is_some_and(|l| is_last(l)) || idle >= GRACE_PASSES)
-        {
+        // The report is saved before its event is appended, so an old `blocked` or `done` is not the
+        // end: the last event must be the one the report's status calls for.
+        let status = load_report(home, id)?.status;
+        idle = if status == Status::Running || !new.is_empty() {
+            0
+        } else {
+            idle + 1
+        };
+        let ended = status != Status::Running
+            && lines
+                .last()
+                .is_some_and(|l| event_of(l) == end_event(status));
+        if ended || idle >= GRACE_PASSES {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(300));
     }
 }
 
-fn is_last(line: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(line)
-        .ok()
-        .and_then(|v| v["event"].as_str().map(|e| events::LAST.contains(&e)))
-        .unwrap_or(false)
+fn event_of(line: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    v["event"].as_str().map(str::to_string)
+}
+
+/// The event that records a run reaching `status`.
+fn end_event(status: Status) -> Option<String> {
+    let name = match status {
+        Status::Done => "done",
+        Status::Failed => "failed",
+        Status::Merged => "merged",
+        Status::Blocked => "blocked",
+        Status::NeedsApproval => "needs_approval",
+        Status::Running => return None,
+    };
+    Some(name.to_string())
 }
