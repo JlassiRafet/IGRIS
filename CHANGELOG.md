@@ -16,6 +16,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 - `igris merge <id> | head -1` (and any command whose output pipe closes early) no longer ends with exit 101 and a panic; the command's own exit code stands (#160).
 
 ### Changed
+- Setup refreshes tool status in the background after an agent choice, a successful install, or a login session. Press `r` to refresh manually (#180).
 - Release archives are named `igris-<version>-<system>`: `linux-x64`, `linux-arm64`, `macos` (one build for both kinds of Mac) and `windows-x64`. Each release page lists what is new, what is in it, the known limits and how to verify the download, and no release is made without them. The install scripts still install 0.1.0 and its release candidates by their old names (#178).
 - The README says which check command setup proposes and that nothing runs before your yes. The README and the Hermes skill say that Codex can ask before its own commit and that `continue --yes` does not answer it (#177).
 - `igris --help` and the package description say what the README says: a decision layer judges risk, one agent builds, another reviews, your own tests decide. They named Hermes and said the decision layer "picks".

@@ -122,13 +122,42 @@ pub struct State {
     pub toast: Option<String>,
     /// Counts loop turns, for the spinner.
     pub tick: usize,
-    /// A background install or download finished: scan again as soon as no scan is running.
+    /// A choice changed or an action finished. Coalesce requests while a scan is running.
     pub rescan_wanted: bool,
     /// The guided chain; `None` is the dashboard (`igris --home`).
     pub chain: Option<super::chain::model::ChainUi>,
 }
 
 impl State {
+    pub fn start_scan(&mut self) -> Effect {
+        if self.detecting {
+            return Effect::None;
+        }
+        self.rescan_wanted = false;
+        self.detecting = true;
+        Effect::Rescan
+    }
+
+    pub fn start_requested_scan(&mut self) -> Effect {
+        if self.rescan_wanted {
+            return self.start_scan();
+        }
+        Effect::None
+    }
+
+    pub fn finish_attached(
+        &mut self,
+        program: &str,
+        result: std::io::Result<std::process::ExitStatus>,
+    ) {
+        self.rescan_wanted |= result.is_ok();
+        self.toast = Some(match result {
+            Ok(status) if status.success() => format!("{program} finished. Scanning again."),
+            Ok(status) => format!("{program} ended with {status}. Scanning again."),
+            Err(e) => format!("Could not start {program}: {e}"),
+        });
+    }
+
     /// Take in a message from a background worker.
     pub fn apply(&mut self, m: Msg) {
         let snap = match m {
@@ -306,9 +335,9 @@ pub fn update(s: &mut State, a: Action) -> Effect {
     if s.screen == Screen::Test && before != Screen::Test && effect == Effect::None {
         effect = super::test_screen::rerun(s);
     }
-    // Opening Verify scans again, then checks the tools that have no result yet.
-    if s.screen == Screen::Verify && before != Screen::Verify && effect == Effect::None {
-        effect = super::verify_screen::enter(s);
+    // Opening Verify checks the tools that have no result yet.
+    if s.screen == Screen::Verify && before != Screen::Verify {
+        super::verify_screen::enter(s);
     }
     effect
 }
@@ -381,10 +410,7 @@ fn update_inner(s: &mut State, a: Action) -> Effect {
         }
         // On Verify, `r` also checks every tool again once the scan lands.
         Action::Rescan if s.screen == Screen::Verify => super::verify_screen::recheck_all(s),
-        Action::Rescan if !s.detecting => {
-            s.detecting = true;
-            Effect::Rescan
-        }
+        Action::Rescan => s.start_scan(),
         Action::Up
         | Action::Down
         | Action::PageUp

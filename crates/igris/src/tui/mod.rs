@@ -399,8 +399,10 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
         while let Ok(m) = rx.try_recv() {
             state.apply(m);
         }
-        // An install or a download finished: scan again once no scan is running.
-        // Checks the Verify step queued after its scan: start them all.
+        if state.start_requested_scan() == Effect::Rescan {
+            detect_worker::spawn_real(tx.clone());
+        }
+        // Start the live checks the Verify step queued.
         for id in std::mem::take(&mut state.verify.queue) {
             if let Effect::Check(id) = connect::start_check(&mut state, id) {
                 let mut set = jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -410,11 +412,6 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
         // The chain's Test question opens with the doctor's checks.
         if chain::start_due(&mut state) {
             detect_worker::spawn_checks(tx.clone(), state.repo.clone());
-        }
-        if state.rescan_wanted && !state.detecting {
-            state.rescan_wanted = false;
-            state.detecting = true;
-            detect_worker::spawn_real(tx.clone());
         }
         // Time, not loop turns: mouse movement must not speed the animation up.
         state.tick = (started.elapsed().as_millis() / 100) as usize;
@@ -489,13 +486,7 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
             Some(Effect::RunAttached(argv)) => {
                 let result = attached::run_attached(argv, mouse);
                 terminal.clear()?; // the screen was the child's meanwhile
-                state.toast = Some(match result {
-                    Ok(st) if st.success() => format!("{} finished. Scanning again.", argv[0]),
-                    Ok(st) => format!("{} ended with {st}. Scanning again.", argv[0]),
-                    Err(e) => format!("Could not start {}: {e}", argv[0]),
-                });
-                state.detecting = true;
-                detect_worker::spawn_real(tx.clone());
+                state.finish_attached(argv[0], result);
             }
             Some(Effect::Check(id)) => {
                 let mut set = jobs.lock().unwrap_or_else(PoisonError::into_inner);

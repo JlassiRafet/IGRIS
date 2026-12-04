@@ -363,11 +363,7 @@ pub fn update(s: &mut State, a: Action) -> Effect {
         Some(Overlay::Failure(id)) => match a {
             Action::Rescan if install_failed(s, id) => {
                 s.overlay = None;
-                if s.detecting {
-                    return Effect::None;
-                }
-                s.detecting = true;
-                Effect::Rescan
+                s.start_scan()
             }
             Action::Rescan => begin_check(s, id),
             Action::Skip if super::verify_screen::refuse_skip(s, id).is_some() => {
@@ -529,6 +525,7 @@ pub fn store_key(
         secret::run_with_stdin(argv, key, &mut log)
     };
     if out.code == Some(0) {
+        s.rescan_wanted = true;
         s.toast = Some(format!("{name}: key stored. Checking."));
         return Some(id);
     }
@@ -650,10 +647,49 @@ mod tests {
             pick(&mut s, "Log in"),
             Effect::RunAttached(&["claude", "auth", "login"])
         );
+        assert_eq!(s.overlay, None);
+        assert!(!s.rescan_wanted, "the login has yet to finish");
+
+        assert_eq!(s.start_scan(), Effect::Rescan);
+        s.finish_attached("claude", Ok(std::process::ExitStatus::default()));
         assert_eq!(
-            s.overlay, None,
-            "the loop rescans after an attached command"
+            s.start_requested_scan(),
+            Effect::None,
+            "keep one scan in flight"
         );
+        s.apply(Msg::Detected(Box::new(snap(&[(
+            "claude",
+            true,
+            Login::LoggedOut,
+        )]))));
+        assert_eq!(
+            s.start_requested_scan(),
+            Effect::Rescan,
+            "scan after the login"
+        );
+        s.apply(Msg::Detected(Box::new(both())));
+        assert!(super::super::tools_screen::login_read(
+            t("claude"),
+            s.snapshot.as_ref().unwrap()
+        ));
+        assert_eq!(s.start_requested_scan(), Effect::None);
+    }
+
+    #[test]
+    fn a_failed_login_probe_after_a_scan_has_a_status_word() {
+        let mut s = app(both(), None);
+        assert_eq!(s.start_scan(), Effect::Rescan);
+        s.apply(Msg::Detected(Box::new(snap(&[(
+            "claude",
+            true,
+            Login::Unknown,
+        )]))));
+        let status = super::super::tools_screen::status_of(
+            t("claude"),
+            s.snapshot.as_ref().unwrap(),
+            &s.tools,
+        );
+        assert_eq!(status.word(), "installed · login unverified");
     }
 
     #[test]
