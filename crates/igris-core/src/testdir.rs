@@ -42,11 +42,17 @@ pub fn no_process_runs(command_line: &str) {
         let found = std::process::Command::new("pgrep")
             .args(["-f", &pattern])
             .output()
-            .unwrap();
-        if found.stdout.is_empty() {
-            return;
+            .expect("pgrep is needed for this check");
+        match found.status.code() {
+            Some(1) => return, // pgrep: no process matched
+            Some(0) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            // 2 and 3 are errors, and a signal has no code: none of them proves nothing runs.
+            _ => panic!(
+                "pgrep failed ({}): {}",
+                found.status,
+                String::from_utf8_lossy(&found.stderr)
+            ),
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     panic!("a `{command_line}` process outlived its call");
 }
@@ -67,6 +73,20 @@ mod tests {
         t.join().unwrap();
         let d = rx.recv().unwrap();
         assert!(!d.exists(), "{} was left behind", d.display());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_process_runs_returns_when_nothing_matches() {
+        no_process_runs("a-command-line-nobody-runs-3007");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[should_panic(expected = "pgrep failed")]
+    fn a_pgrep_that_errors_is_not_read_as_nothing_running() {
+        // "(" is not a regular expression: pgrep exits 2, which must not pass for "no match".
+        no_process_runs("(");
     }
 
     #[test]
