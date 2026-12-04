@@ -337,6 +337,7 @@ fn task_path(home: &Path, id: &str) -> PathBuf {
 /// Write the report atomically (temp file, then rename).
 pub fn save_report(home: &Path, r: &Report) -> Result<(), OrchError> {
     let path = task_path(home, &r.id);
+    let before = load_report(home, &r.id).ok();
     crate::private::create_dir_all(path.parent().expect("task path has a parent"))?;
     let tmp = path.with_extension("json.tmp");
     crate::private::file_options()
@@ -344,7 +345,9 @@ pub fn save_report(home: &Path, r: &Report) -> Result<(), OrchError> {
         .truncate(true)
         .open(&tmp)?
         .write_all(serde_json::to_string_pretty(r)?.as_bytes())?;
-    Ok(std::fs::rename(tmp, path)?)
+    std::fs::rename(tmp, path)?;
+    crate::events::record(home, before.as_ref(), r);
+    Ok(())
 }
 
 /// Ids are checked so a crafted id cannot leave the tasks folder.

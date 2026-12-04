@@ -23,6 +23,7 @@ mod check;
 mod clean;
 mod doctor;
 mod job;
+mod log;
 mod merge;
 mod secret;
 mod tui;
@@ -99,6 +100,13 @@ enum Cmd {
     },
     /// List tasks, or show one in full.
     Status { id: Option<String> },
+    /// Print the events of a run, one JSON object per line.
+    Log {
+        id: String,
+        /// Keep printing until the run ends or waits for you.
+        #[arg(long)]
+        follow: bool,
+    },
     /// Merge an approved, green task into its base branch (fast-forward only).
     Merge {
         id: String,
@@ -277,6 +285,7 @@ fn dispatch(cmd: Cmd) -> Out {
         } => run(&repo, &task, approved, config.as_deref()),
         Cmd::Continue { id, config, yes } => resume(&id, config.as_deref(), yes),
         Cmd::Status { id } => status(id.as_deref()),
+        Cmd::Log { .. } => unreachable!("main runs `log` itself"),
         Cmd::Merge {
             id,
             approved,
@@ -322,7 +331,13 @@ fn main() -> ExitCode {
     let Some(cmd) = cli.cmd else {
         return app(cli.repo, cli.no_mouse, cli.home);
     };
-    match dispatch(cmd) {
+    let out = match cmd {
+        // `log` prints its own lines as they come; `Null` says there is no result to print.
+        Cmd::Log { id, follow } => log::run(&igris_home(), &id, follow).map(|()| (Value::Null, 0)),
+        cmd => dispatch(cmd),
+    };
+    match out {
+        Ok((Value::Null, code)) => ExitCode::from(code),
         Ok((v, code)) => match print_line(v) {
             Ok(()) => ExitCode::from(code),
             Err(e) => {
