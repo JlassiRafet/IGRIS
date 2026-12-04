@@ -62,7 +62,7 @@ grep -qF '`igris-1.2.3-linux-x64.tar.gz` | Linux, x86-64' "$tmp/out" || fail "li
 grep -qF '`igris-1.2.3-linux-arm64.tar.gz` | Linux, ARM64' "$tmp/out" || fail "linux arm64 row"
 grep -qF '`igris-1.2.3-macos.tar.gz` | macOS, Apple silicon and Intel' "$tmp/out" || fail "macos row"
 grep -qF '`igris-1.2.3-windows-x64.zip` | Windows, x86-64' "$tmp/out" || fail "windows row"
-grep -qE 'gh attestation verify igris-1\.2\.3-(linux-x64|linux-arm64|macos)\.tar\.gz --repo JlassiRafet/IGris' "$tmp/out" || fail "verify line"
+grep -qF 'gh attestation verify <archive> --repo JlassiRafet/IGris' "$tmp/out" || fail "verify line"
 grep -qF 'sha256sum -c SHA256SUMS' "$tmp/out" || fail "checksum line"
 echo "ok  a full release page"
 

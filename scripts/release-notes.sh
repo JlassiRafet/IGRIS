@@ -30,7 +30,6 @@ limits=$(printf '%s\n' "$section" | awk '/^### Known limits/ { on = 1; next } /^
 [ -f "$dist/SHA256SUMS" ] || die "$dist/SHA256SUMS is missing"
 
 rows=""
-first=""
 for f in "$dist"/igris-"$version"-*; do
   [ -e "$f" ] || die "no archive igris-$version-* in $dist"
   name=${f##*/}
@@ -43,11 +42,10 @@ for f in "$dist"/igris-"$version"-*; do
   esac
   rows="$rows| \`$name\` | $what |
 "
-  [ -n "$first" ] || first=$name
 done
 
 printf '%s\n\n' "$summary"
 printf "## What's new\n\n%s\n\n" "$news"
 printf "## What's in it\n\n| File | For |\n|---|---|\n%s| \`SHA256SUMS\` | the SHA-256 of every file above |\n\n" "$rows"
 printf '## Known limits\n\n%s\n\n' "$limits"
-printf '## Verify\n\n```sh\nsha256sum -c SHA256SUMS --ignore-missing      # on macOS: shasum -a 256 -c SHA256SUMS --ignore-missing\ngh attestation verify %s --repo %s\n```\n' "$first" "$repo"
+printf '## Verify\n\n```sh\nsha256sum -c SHA256SUMS --ignore-missing      # on macOS: shasum -a 256 -c SHA256SUMS --ignore-missing\ngh attestation verify <archive> --repo %s\n```\n\nReplace `<archive>` with the file you downloaded.\n' "$repo"
