@@ -131,6 +131,10 @@ pub struct Report {
     /// The commit the task ended on when it was done: `igris merge` lands this one or nothing.
     #[serde(default)]
     pub head_sha: Option<String>,
+    /// The builder agent's kind, as configured when the task started (`reviewed_by` is the
+    /// reviewer's).
+    #[serde(default)]
+    pub builder: Option<String>,
 }
 
 /// Agent screen text made safe to put in a report: terminal escape sequences and other control
@@ -540,6 +544,7 @@ impl Orchestrator<'_> {
             review_head: None,
             approved,
             head_sha: None,
+            builder: Some(self.cfg.agents.builder.clone()),
         };
         if needs_approval == "yes" && !approved {
             r.status = Status::NeedsApproval;

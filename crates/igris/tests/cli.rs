@@ -1129,3 +1129,39 @@ fn log_follow_ends_when_the_reader_of_its_output_goes_away() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
+
+#[test]
+fn the_status_list_is_a_history_with_agents_duration_and_a_reason_free_of_screen_text() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let row = json_of(&e.igris(&["status"]))[0].clone();
+    assert_eq!(row["builder"], "claude");
+    assert!(row["seconds"].is_u64(), "{row}");
+    assert!(
+        row["reason"].as_str().unwrap().contains("risky"),
+        "a task that waits for a yes says why: {row}"
+    );
+    edit_report(&e, &id, |r| {
+        r["status"] = json!("failed");
+        r["reviewed_by"] = json!("codex");
+        r["reason"] = json!("the reviewer gave no verdict; on screen: sk-secret-pane-text");
+    });
+    let row = json_of(&e.igris(&["status"]))[0].clone();
+    assert_eq!(row["reviewer"], "codex");
+    assert_eq!(row["reason"], "the reviewer gave no verdict");
+    assert!(
+        !row.to_string().contains("sk-secret-pane-text"),
+        "the list holds no screen text"
+    );
+    // The one-task view is the full report and keeps what the pane showed.
+    assert!(
+        json_of(&e.igris(&["status", &id]))["reason"]
+            .as_str()
+            .unwrap()
+            .contains("sk-secret-pane-text")
+    );
+}

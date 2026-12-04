@@ -31,6 +31,7 @@ mod tui;
 use clap::{Parser, Subcommand};
 use igris_core::config::Config;
 use igris_core::decide::igris_home;
+use igris_core::events;
 use igris_core::git;
 use igris_core::herdr::Herdr;
 use igris_core::orchestrate::{Orchestrator, Report, Status, list_reports, load_report};
@@ -267,7 +268,12 @@ fn status(id: Option<&str>) -> Out {
         None => Value::Array(
             list_reports(&home)?
                 .iter()
-                .map(|r| json!({"id": r.id, "status": r.status, "stage": r.stage, "task": r.task, "next": r.next}))
+                .map(|r| json!({
+                    "id": r.id, "status": r.status, "stage": r.stage, "task": r.task, "next": r.next,
+                    "builder": r.builder, "reviewer": r.reviewed_by,
+                    "seconds": events::seconds(&home, &r.id),
+                    "reason": events::without_screen(&r.reason),
+                }))
                 .collect(),
         ),
     };

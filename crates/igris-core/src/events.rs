@@ -30,7 +30,7 @@ pub fn path(home: &Path, id: &str) -> PathBuf {
 
 /// What the report holds besides agent screen text: the reasons quote a pane after `; on screen: `,
 /// and a reviewer that cannot review quotes it after a colon.
-fn without_screen(reason: &str) -> &str {
+pub fn without_screen(reason: &str) -> &str {
     let cut = reason
         .split_once("; on screen: ")
         .map_or(reason, |(head, _)| head);
@@ -132,6 +132,18 @@ pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
         Ok(())
     };
     let _ = write();
+}
+
+/// How long a run took, from its first event to its last, when it has events.
+pub fn seconds(home: &Path, id: &str) -> Option<u64> {
+    let text = read(home, id)?;
+    let ts = |line: Option<&str>| -> Option<u64> {
+        serde_json::from_str::<Value>(line?).ok()?["ts"].as_u64()
+    };
+    let mut lines = text.lines();
+    let first = ts(lines.next())?;
+    let last = ts(text.lines().next_back()).unwrap_or(first);
+    Some(last.saturating_sub(first))
 }
 
 /// The event lines of a run, or `None` when it has none (a run from a build before events).
