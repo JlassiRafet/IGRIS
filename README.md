@@ -139,6 +139,8 @@ IGris decides how risky the task is, starts the builder in its own worktree, has
 | `1` | The command could not run. |
 | `2` | Wrong use. |
 
+While a task runs, `igris log <id> --follow` prints its steps as they happen, one JSON object per line (decided, build started, files changed, review verdict, checks result, and how it ended). Without `--follow` it prints what is there. The events never hold an agent's screen text; they are written to `~/.igris/runs/<id>/events.jsonl`, readable by you alone on Linux and macOS, and the format is in `crates/igris-core/src/events.rs`. A task from an older build has none.
+
 <p align="center"><img src="preview/how-it-runs.gif" alt="One task from request to report: decide, build, review, check"></p>
 
 **Risky work asks first.** Words like migration, auth, token, SQL or release stop a task before any work and ask. A finished task that touches risky files (`.env`, SQL, migrations, auth, `igris.toml`, `.github`) ends as `needs_approval`, and `igris merge <id> --approved` is your yes. The lists live in `igris.toml`, so you can change them for your project. A config that sets its own lists keeps them, so add the newer words and paths to an existing config.

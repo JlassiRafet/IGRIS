@@ -1400,3 +1400,91 @@ fn the_reviewer_prompt_offers_cannot() {
         .unwrap();
     assert!(asked[3].contains("CANNOT"), "{}", asked[3]);
 }
+
+/// The lines of a run's event file as JSON, in the order written.
+fn events(w: &World, id: &str) -> Vec<serde_json::Value> {
+    let path = w.home.join("runs").join(id).join("events.jsonl");
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn names(events: &[serde_json::Value]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|e| e["event"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_run_writes_its_steps_in_order_and_ends_with_done() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let c = cfg();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    let ev = events(&w, &r.id);
+    assert_eq!(
+        names(&ev),
+        [
+            "decided",
+            "build_started",
+            "files_changed",
+            "review_verdict",
+            "checks_result",
+            "done"
+        ]
+    );
+    assert_eq!(ev[0]["run"], r.id.as_str());
+    assert!(ev[0]["decisions"]["needs_approval"].is_string());
+    assert_eq!(ev[2]["files"][0], "a.txt");
+    assert_eq!(ev[3]["verdict"], "approve");
+    assert_eq!(ev[4]["exit"], 0);
+    assert!(ev.iter().all(|e| e["ts"].as_u64().is_some()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: PathBuf| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode(w.home.join("runs").join(&r.id).join("events.jsonl")),
+            0o600
+        );
+        assert_eq!(mode(w.home.join("runs").join(&r.id)), 0o700);
+    }
+}
+
+#[test]
+fn a_failed_run_ends_with_a_failure_event_that_holds_no_screen_text() {
+    let w = world(true);
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    assert!(
+        r.reason.contains("usage limit"),
+        "the report keeps the screen"
+    );
+    let ev = events(&w, &r.id);
+    let last = ev.last().unwrap();
+    assert_eq!(last["event"], "failed");
+    let reason = last["reason"].as_str().unwrap();
+    assert!(reason.contains("no verdict"), "{reason}");
+    assert!(
+        !reason.contains("usage limit"),
+        "screen text leaked: {reason}"
+    );
+}
+
+#[test]
+fn a_risky_task_that_waits_for_a_yes_says_so_in_its_events() {
+    let w = world(true);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "rotate the auth token in the migration", false)
+        .unwrap();
+    assert_eq!(r.status, Status::NeedsApproval);
+    let ev = events(&w, &r.id);
+    assert_eq!(names(&ev), ["decided", "needs_approval"]);
+    assert!(ev[1]["reason"].as_str().unwrap().contains("risky"));
+}

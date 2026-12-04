@@ -935,3 +935,83 @@ fn a_config_flag_on_continue_still_wins_and_no_saved_path_is_announced() {
     assert!(said.contains("has not started"), "{said}");
     assert!(!said.contains("started with"), "{said}");
 }
+
+#[test]
+fn log_prints_the_events_of_a_run_and_follow_returns_at_a_pause() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let o = e.igris(&["log", &id]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let lines: Vec<Value> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let names: Vec<_> = lines.iter().map(|l| l["event"].as_str().unwrap()).collect();
+    assert_eq!(names, ["decided", "needs_approval"]);
+    // The run waits for a yes: nothing more will come, so following ends at once.
+    let f = e.igris(&["log", &id, "--follow"]);
+    assert_eq!(f.stdout, o.stdout);
+}
+
+#[test]
+fn log_of_a_run_from_before_events_says_so_and_a_bad_id_is_refused() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    fs::remove_dir_all(e.home.join("runs")).unwrap();
+    for follow in [false, true] {
+        let mut args = vec!["log", id.as_str()];
+        if follow {
+            args.push("--follow");
+        }
+        let o = e.igris(&args);
+        assert_eq!(o.status.code(), Some(0));
+        assert!(o.stdout.is_empty());
+        assert!(stderr(&o).contains("no events"), "{}", stderr(&o));
+    }
+    assert_eq!(e.igris(&["log", "t0-dead"]).status.code(), Some(1));
+    assert_eq!(e.igris(&["log", "../../etc/passwd"]).status.code(), Some(1));
+}
+
+#[test]
+fn log_follow_waits_for_a_running_run_and_stops_at_its_end() {
+    use std::io::Write;
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    edit_report(&e, &id, |r| r["status"] = json!("running"));
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(&file, "{\"event\":\"decided\"}\n").unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .args(["log", &id, "--follow"])
+        .env("IGRIS_HOME", &e.home)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+    f.write_all(b"{\"event\":\"build_started\"}\n").unwrap();
+    f.write_all(b"{\"event\":\"done\"}\n{\"event\":\"merged\"}\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text.lines().collect::<Vec<_>>(),
+        [
+            "{\"event\":\"decided\"}",
+            "{\"event\":\"build_started\"}",
+            "{\"event\":\"done\"}"
+        ],
+        "it stops at the first event that ends the run"
+    );
+}

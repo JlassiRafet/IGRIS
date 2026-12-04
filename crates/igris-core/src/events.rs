@@ -1,0 +1,143 @@
+//! The event file of a run: `<home>/runs/<id>/events.jsonl`, one JSON object per line, written as
+//! the run goes. Readable by its owner only, like the reports.
+//!
+//! Every line has `ts` (Unix seconds), `run` (the task id) and `event`, plus the fields of that
+//! event. IGris writes these events itself and never copies an agent's screen text into them; the
+//! raw pane stays in Herdr. An event is a change IGris observed in the saved task, so every
+//! path that saves a report (a run, a resume, a merge) records it.
+//!
+//! | event | extra fields |
+//! |---|---|
+//! | `decided` | `decisions`: question to answer (risk, needs_approval, agent, tier) |
+//! | `build_started` | |
+//! | `files_changed` | `files` |
+//! | `review_verdict` | `verdict`, `round` |
+//! | `checks_result` | `exit` (`null` when the check timed out) |
+//! | `needs_approval` | `reason` |
+//! | `blocked` | `waiting` (`builder` or `reviewer`), `reason` |
+//! | `done` | `head` (the commit that was reviewed and checked) |
+//! | `failed` | `reason` |
+//! | `merged` | |
+use crate::orchestrate::{Report, Status};
+use serde_json::{Value, json};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The events that end a run or pause it until the user acts: a follower stops after one.
+pub const LAST: [&str; 5] = ["done", "failed", "merged", "blocked", "needs_approval"];
+
+pub fn path(home: &Path, id: &str) -> PathBuf {
+    home.join("runs").join(id).join("events.jsonl")
+}
+
+/// What the report holds besides agent screen text: the reasons quote a pane after `; on screen: `,
+/// and a reviewer that cannot review quotes it after a colon.
+fn without_screen(reason: &str) -> &str {
+    let cut = reason
+        .split_once("; on screen: ")
+        .map_or(reason, |(head, _)| head);
+    cut.strip_prefix("the reviewer cannot review: ")
+        .map_or(cut, |_| "the reviewer cannot review")
+}
+
+/// The events between two saved states of a task (`before` is `None` for its first save).
+pub fn derive(before: Option<&Report>, after: &Report) -> Vec<(&'static str, Value)> {
+    let mut v = Vec::new();
+    let Some(b) = before else {
+        let decisions: serde_json::Map<String, Value> = after
+            .decisions
+            .iter()
+            .map(|d| (d.question.clone(), Value::from(d.answer.clone())))
+            .collect();
+        v.push(("decided", json!({ "decisions": decisions })));
+        return v.into_iter().chain(status_event(None, after)).collect();
+    };
+    if after.builder_started && !b.builder_started {
+        v.push(("build_started", json!({})));
+    }
+    if after.files_changed != b.files_changed && !after.files_changed.is_empty() {
+        v.push(("files_changed", json!({ "files": after.files_changed })));
+    }
+    if after.verdict != b.verdict
+        && let Some(verdict) = &after.verdict
+    {
+        v.push((
+            "review_verdict",
+            json!({ "verdict": verdict, "round": after.rounds.review }),
+        ));
+    }
+    let checked = after.checks.exit.is_some()
+        && (after.checks.exit != b.checks.exit || after.checks.tail != b.checks.tail);
+    if checked {
+        v.push(("checks_result", json!({ "exit": after.checks.exit })));
+    }
+    v.extend(status_event(Some(b), after));
+    v
+}
+
+fn status_event(before: Option<&Report>, after: &Report) -> Option<(&'static str, Value)> {
+    if before.is_some_and(|b| b.status == after.status) {
+        return None;
+    }
+    let reason = without_screen(&after.reason);
+    match after.status {
+        Status::NeedsApproval => Some(("needs_approval", json!({ "reason": reason }))),
+        Status::Blocked => Some((
+            "blocked",
+            json!({ "waiting": after.waiting, "reason": reason }),
+        )),
+        Status::Done => Some(("done", json!({ "head": after.head_sha }))),
+        Status::Failed => Some(("failed", json!({ "reason": reason }))),
+        Status::Merged => Some(("merged", json!({}))),
+        Status::Running => None,
+    }
+}
+
+/// Append the events between two saved states. An event that cannot be written never stops the
+/// task: the report is the record that matters, and the caller already has it.
+pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
+    let events = derive(before, after);
+    if events.is_empty() {
+        return;
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let file = path(home, &after.id);
+    let write = || -> std::io::Result<()> {
+        crate::private::create_dir_all(file.parent().expect("event path has a parent"))?;
+        let mut f = crate::private::file_options().append(true).open(&file)?;
+        for (name, mut fields) in events {
+            fields["ts"] = json!(ts);
+            fields["run"] = json!(after.id);
+            fields["event"] = json!(name);
+            writeln!(f, "{fields}")?;
+        }
+        Ok(())
+    };
+    let _ = write();
+}
+
+/// The event lines of a run, or `None` when it has none (a run from a build before events).
+pub fn read(home: &Path, id: &str) -> Option<String> {
+    std::fs::read_to_string(path(home, id)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_quoted_after_the_marker_is_cut_from_a_reason() {
+        assert_eq!(
+            without_screen("the reviewer gave no verdict; on screen: usage limit"),
+            "the reviewer gave no verdict"
+        );
+        assert_eq!(
+            without_screen("the reviewer cannot review: no access"),
+            "the reviewer cannot review"
+        );
+        assert_eq!(without_screen("the checks failed"), "the checks failed");
+    }
+}
