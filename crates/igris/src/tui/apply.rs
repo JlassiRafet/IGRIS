@@ -71,7 +71,20 @@ pub fn diff_lines(old: &str, new: &str) -> Vec<DiffLine> {
     out
 }
 
+/// A symbolic link is never replaced: the rename in `apply` would swap the link for a plain file
+/// and the backup would hold the target's text beside the link. The owner edits the file it
+/// points to, or removes the link (#172).
+fn refuse_symlink(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(io::Error::other(
+            "this is a symbolic link and setup does not replace it: edit the file it points to by hand, or remove the link and run setup again",
+        ));
+    }
+    Ok(())
+}
+
 pub fn plan_change(path: &Path, new: String) -> io::Result<Change> {
+    refuse_symlink(path)?;
     let existing = match fs::read_to_string(path) {
         Ok(t) => Some(t),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -105,6 +118,7 @@ fn free_backup(path: &Path) -> PathBuf {
 /// Write the new text to a temp file in the same directory, back up the old file byte for byte,
 /// then rename over it. A failure leaves the original as it was.
 pub fn apply(c: &Change) -> io::Result<Applied> {
+    refuse_symlink(&c.path)?;
     let dir = c
         .path
         .parent()
@@ -161,6 +175,51 @@ mod tests {
                 DiffLine::Del(s) => format!("- {s}"),
             })
             .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_config_is_refused_and_nothing_is_written_or_replaced() {
+        let d = tmp("symlink");
+        let real = d.join("real.toml");
+        fs::write(&real, "old\n").unwrap();
+        let link = d.join("igris.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let e = plan_change(&link, "new\n".into()).unwrap_err();
+        assert!(e.to_string().contains("symbolic link"), "{e}");
+
+        // The write itself refuses too, whatever planned it.
+        let c = Change {
+            path: link.clone(),
+            existing: Some("old\n".into()),
+            new: "new\n".into(),
+            diff: vec![],
+        };
+        let e = apply(&c).unwrap_err();
+        assert!(e.to_string().contains("symbolic link"), "{e}");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&real).unwrap(), "old\n");
+        let names: Vec<_> = fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 2, "no backup or temp file: {names:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_is_refused_too() {
+        let d = tmp("dangling");
+        let link = d.join("igris.toml");
+        std::os::unix::fs::symlink(d.join("missing.toml"), &link).unwrap();
+        let e = plan_change(&link, "new\n".into()).unwrap_err();
+        assert!(e.to_string().contains("symbolic link"), "{e}");
     }
 
     #[test]
