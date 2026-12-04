@@ -24,6 +24,24 @@ impl Default for RealHost {
     }
 }
 
+/// How long to wait for the output once the command has ended.
+const PIPE_GRACE: Duration = Duration::from_secs(1);
+
+/// Kill the command and, on Windows, what it started: `.cmd` launchers run the real program as a
+/// child. shortcut: on Unix only the command itself, as before; upgrade with a process group if a
+/// Unix tool starts children that outlive it.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+}
+
 impl RealHost {
     fn exec(&self, cmd: &str, args: &[&str], with_stderr: bool) -> Option<String> {
         let mut child = Command::new(igris_core::platform::program_here(cmd))
@@ -39,11 +57,16 @@ impl RealHost {
             .ok()?;
         // Read on threads so a chatty command cannot fill a pipe and stall until the timeout.
         let drain = |pipe: Option<Box<dyn Read + Send>>| {
+            let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                pipe?.read_to_end(&mut buf).ok()?;
-                Some(buf)
-            })
+                let read = || {
+                    let mut buf = Vec::new();
+                    pipe?.read_to_end(&mut buf).ok()?;
+                    Some(buf)
+                };
+                let _ = tx.send(read());
+            });
+            rx
         };
         let out = drain(
             child
@@ -65,15 +88,22 @@ impl RealHost {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 _ => {
-                    let _ = child.kill();
+                    kill_tree(&mut child);
                     let _ = child.wait();
                     break None;
                 }
             }
         };
-        let mut text = out.join().ok()??;
+        // A launcher (npm's `claude.cmd`) runs the real program as a child that can keep the pipes
+        // open after the launcher is gone: wait for the output a little, never for that child.
+        let mut text = out.recv_timeout(PIPE_GRACE).ok()??;
         if with_stderr {
-            text.extend(err.join().ok().flatten().unwrap_or_default());
+            text.extend(
+                err.recv_timeout(PIPE_GRACE)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default(),
+            );
         }
         status
             .filter(|s| s.success())

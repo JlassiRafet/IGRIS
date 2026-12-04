@@ -81,7 +81,14 @@ pub fn program(
     let names = if Path::new(name).extension().is_some() {
         vec![name.to_string()]
     } else {
-        executable_names(os, name, pathext).split_off(1)
+        // Only what `Command` can start: a `.ps1` or `.vbs` in PATHEXT would win and then fail to run.
+        let mut v = executable_names(os, name, pathext).split_off(1);
+        v.retain(|n| {
+            [".com", ".exe", ".bat", ".cmd"]
+                .iter()
+                .any(|e| n.ends_with(e))
+        });
+        v
     };
     dirs.iter()
         .flat_map(|d| names.iter().map(move |n| d.join(n)))
@@ -180,6 +187,14 @@ mod tests {
             program(Os::Windows, "claude.cmd", &dirs, pathext, there),
             Path::new(r"C:\npm").join("claude.cmd"),
             "a name that already has its extension"
+        );
+        let both = |p: &Path| {
+            p.starts_with(r"C:\npm") && (p.ends_with("npm.ps1") || p.ends_with("npm.cmd"))
+        };
+        assert_eq!(
+            program(Os::Windows, "npm", &dirs, Some(".PS1;.CMD"), both),
+            Path::new(r"C:\npm").join("npm.cmd"),
+            "a script PowerShell would run is not a program Command can start"
         );
         assert_eq!(
             program(Os::Unix, "claude", &dirs, pathext, there),
