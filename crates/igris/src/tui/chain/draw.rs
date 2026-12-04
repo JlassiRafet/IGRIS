@@ -2006,6 +2006,22 @@ mod tests {
     }
 
     #[test]
+    fn done_keeps_the_leftover_folder_note_from_the_sample() {
+        let (s, mut u) = at_done("cli");
+        u.test = crate::tui::chain::model::TestView {
+            checked: true,
+            sample: Some(Ok("done: ok. could not remove the throwaway folder /tmp/igris-sample-1/x (permission denied): delete it by hand".into())),
+            ..Default::default()
+        };
+        let text = render(&u, &s, Glyphs::Unicode, 80, 30).join("\n");
+        assert!(text.contains("Setup is done."), "{text}");
+        assert!(
+            text.contains("it by hand"),
+            "the Done screen drops the note:\n{text}"
+        );
+    }
+
+    #[test]
     fn done_after_a_failed_sample_does_not_claim_success() {
         let (s, mut u) = at_done("cli");
         u.tried = Tried::Failed;

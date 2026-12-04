@@ -225,14 +225,27 @@ fn run(repo: &Path, task: &str, approved: bool, config: Option<&Path>) -> Out {
 fn resume(id: &str, config: Option<&Path>, yes: bool) -> Out {
     let home = igris_home();
     let r = load_report(&home, id)?;
-    let cfg = Config::load(&r.repo, config)?;
+    // A task carries on under the config it started with, unless `--config` names another one.
+    let saved = if config.is_none() {
+        r.config.clone()
+    } else {
+        None
+    };
+    if let Some(p) = &saved {
+        say!(
+            "config: {} (the one this task started with; --config picks another)",
+            p.display()
+        );
+    }
+    let used = config.or(saved.as_deref());
+    let cfg = Config::load(&r.repo, used)?;
     jev_notice(&cfg);
     report(
         Orchestrator {
             herdr: herdr_of(&cfg)?,
             cfg: &cfg,
             home,
-            config_path: config.map(absolute_config),
+            config_path: used.map(absolute_config),
             judge: None,
         }
         .resume_with(id, yes)?,

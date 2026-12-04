@@ -872,3 +872,53 @@ fn a_result_that_cannot_be_written_is_an_error_unlike_a_closed_pipe() {
         stderr(&o)
     );
 }
+
+/// A task started with `--config <file>` outside the repository, which then has no igris.toml.
+fn task_started_with_a_config_file(e: &Env) -> (String, PathBuf) {
+    let custom = e.repo.parent().unwrap().join("custom.toml");
+    fs::copy(e.repo.join("igris.toml"), &custom).unwrap();
+    git(&e.repo, &["rm", "-q", "igris.toml"]);
+    git(
+        &e.repo,
+        &["commit", "-q", "-m", "config moved out of the repository"],
+    );
+    let o = e.igris(&[
+        "run",
+        "--repo",
+        e.repo(),
+        "--task",
+        "run the db migration",
+        "--config",
+        custom.to_str().unwrap(),
+    ]);
+    let id = json_of(&o)["id"].as_str().unwrap().to_string();
+    (id, custom)
+}
+
+#[test]
+fn continue_uses_the_config_the_task_started_with_and_says_which() {
+    let e = env();
+    let (id, custom) = task_started_with_a_config_file(&e);
+    let o = e.igris(&["continue", &id]);
+    let said = stderr(&o);
+    // The repository has no igris.toml: only the saved path can load. The task has not started
+    // (it waits for --approved), which is the answer of a loaded config.
+    assert!(!said.contains("no igris.toml"), "{said}");
+    assert!(said.contains("has not started"), "{said}");
+    assert!(
+        said.contains("started with") && said.contains(custom.to_str().unwrap()),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_config_flag_on_continue_still_wins_and_no_saved_path_is_announced() {
+    let e = env();
+    let (id, _) = task_started_with_a_config_file(&e);
+    let other = e.repo.parent().unwrap().join("other.toml");
+    fs::copy(e.repo.parent().unwrap().join("custom.toml"), &other).unwrap();
+    let o = e.igris(&["continue", &id, "--config", other.to_str().unwrap()]);
+    let said = stderr(&o);
+    assert!(said.contains("has not started"), "{said}");
+    assert!(!said.contains("started with"), "{said}");
+}

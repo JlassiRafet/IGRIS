@@ -652,6 +652,13 @@ impl ChainUi {
         v.extend(crate::tui::test_screen::instruction_lines(
             self.assistant.as_deref(),
         ));
+        // The folder to delete by hand is named on the Test step; Done must keep it too.
+        if let Some(Ok(text)) = &self.test.sample {
+            v.extend(
+                text.contains(crate::tui::sample::LEFT_BEHIND)
+                    .then(|| text.clone()),
+            );
+        }
         v
     }
 
