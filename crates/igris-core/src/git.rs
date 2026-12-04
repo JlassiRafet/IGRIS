@@ -159,7 +159,8 @@ pub fn head(dir: &Path) -> Result<String, String> {
 }
 
 pub fn toplevel(dir: &Path) -> Result<PathBuf, String> {
-    run(dir, &["rev-parse", "--show-toplevel"]).map(|s| PathBuf::from(s.trim()))
+    // Rebuilt from its parts: git prints `/` on Windows too, and a joined path then mixes both.
+    run(dir, &["rev-parse", "--show-toplevel"]).map(|s| Path::new(s.trim()).components().collect())
 }
 
 /// The branch HEAD is on, by its own name (`rev-parse --abbrev-ref` prints `heads/x` when a tag is
@@ -237,6 +238,20 @@ mod tests {
             .unwrap()
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn the_top_folder_uses_this_platforms_separator() {
+        // git prints `C:/Users/...` on Windows; joined with `\igris.toml` that read as a mixed path.
+        let d = repo("toplevel-sep");
+        let top = toplevel(&d).unwrap().join("igris.toml");
+        let foreign = if cfg!(windows) { '/' } else { '\\' };
+        assert!(
+            !top.to_string_lossy().contains(foreign),
+            "{}",
+            top.display()
+        );
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
