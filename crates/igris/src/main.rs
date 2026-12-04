@@ -4,6 +4,15 @@
 //! human line on stderr. Exit codes: 0 done, 3 the task is not done (needs approval, blocked or
 //! failed), 1 error, 2 bad usage.
 
+/// Like `eprintln!`, but a closed pipe (`igris merge <id> 2>&1 | head -1`) is not a panic: the
+/// command's own exit code stands.
+macro_rules! say {
+    ($($t:tt)*) => {{
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr(), $($t)*);
+    }};
+}
+
 mod activity;
 // Catalog data nothing reads yet: `verified` and each method's `id` and `docs` are the record of
 // what was checked (read by the tests and the audit of issue #66), and `Local` waits for the local
@@ -184,14 +193,14 @@ fn report(r: Report) -> Out {
         &r.next
     };
     let v = serde_json::to_value(&r)?;
-    eprintln!("{}: {said}", v["status"].as_str().unwrap_or("?"));
+    say!("{}: {said}", v["status"].as_str().unwrap_or("?"));
     Ok((v, if r.status == Status::Done { 0 } else { 3 }))
 }
 
 /// Jev is a hosted model: say on every run that the task text leaves the machine.
 fn jev_notice(cfg: &Config) {
     if cfg.decision.backend == "jev" {
-        eprintln!("{}", igris_core::jev::NOTICE);
+        say!("{}", igris_core::jev::NOTICE);
     }
 }
 
@@ -267,7 +276,7 @@ fn dispatch(cmd: Cmd) -> Out {
 fn app(repo: PathBuf, no_mouse: bool, home: bool) -> ExitCode {
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        eprintln!("igris: the terminal app needs a terminal; use a command from the list below.");
+        say!("igris: the terminal app needs a terminal; use a command from the list below.");
         let _ = <Cli as clap::CommandFactory>::command().write_help(&mut std::io::stderr());
         return ExitCode::from(2);
     }
@@ -278,10 +287,16 @@ fn app(repo: PathBuf, no_mouse: bool, home: bool) -> ExitCode {
     }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("igris: {e}");
+            say!("igris: {e}");
             ExitCode::from(1)
         }
     }
+}
+
+/// One line on stdout. A closed pipe (`igris merge <id> | head -1`) is not an error.
+fn print_line(v: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{v}");
 }
 
 fn main() -> ExitCode {
@@ -292,12 +307,12 @@ fn main() -> ExitCode {
     };
     match dispatch(cmd) {
         Ok((v, code)) => {
-            println!("{v}");
+            print_line(v);
             ExitCode::from(code)
         }
         Err(e) => {
-            eprintln!("igris: {e}");
-            println!("{}", json!({"status": "error", "error": e.to_string()}));
+            say!("igris: {e}");
+            print_line(json!({"status": "error", "error": e.to_string()}));
             ExitCode::from(1)
         }
     }
