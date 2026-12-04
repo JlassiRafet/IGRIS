@@ -989,7 +989,19 @@ impl Orchestrator<'_> {
                 (verdict, findings) = self.verdict(r, &tag)?;
             }
             let Some(verdict) = verdict else {
-                return self.fail(r, "the reviewer gave no verdict".into());
+                // Say what the pane shows (a usage limit, an update prompt) without guessing which.
+                let seen = sanitize(
+                    &self
+                        .herdr
+                        .read(&Self::agent_name(r, "reviewer"), 40)
+                        .unwrap_or_default(),
+                );
+                let why = if seen.is_empty() {
+                    "the reviewer gave no verdict".to_string()
+                } else {
+                    format!("the reviewer gave no verdict; on screen: {seen}")
+                };
+                return self.fail(r, why);
             };
             if verdict == Verdict::Cannot {
                 return self.reviewer_cannot(r, &findings);

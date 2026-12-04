@@ -376,6 +376,22 @@ fn resume_picks_up_a_blocked_run_without_creating_a_second_worktree() {
 }
 
 #[test]
+fn a_reviewer_that_never_answers_shows_what_its_pane_says() {
+    // A usage limit looks like this from outside: the reviewer prints a notice and no verdict.
+    let w = world(true);
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!((r.status, r.stage), (Status::Failed, Stage::Review));
+    assert!(r.reason.contains("no verdict"), "{}", r.reason);
+    assert!(
+        r.reason.contains("usage limit"),
+        "the reason hides what the pane said: {}",
+        r.reason
+    );
+}
+
+#[test]
 fn a_missing_verdict_is_asked_for_once_then_fails() {
     let w = world(true);
     w.fake
