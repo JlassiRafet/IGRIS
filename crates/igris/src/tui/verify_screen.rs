@@ -1,6 +1,5 @@
-//! The Verify step: scan again, then one live check for each tool you chose. Review stays locked
-//! until every one of them passes (or, where allowed, is skipped). A check only reads: nothing here
-//! changes a choice, and a tool that fails is never swapped for another.
+//! The Verify step: live checks for the tools you chose. Review waits for a rescan requested
+//! here and for the chosen tools to pass or be skipped where allowed. Checks leave choices intact.
 use super::action::Action;
 use super::connect::{passed_line, running_word};
 use super::hit::HitMap;
@@ -20,9 +19,9 @@ use ratatui::widgets::Paragraph;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VerifyUi {
     pub cursor: usize,
-    /// A scan was asked for by this step; when it lands, the checks that are due start.
+    /// Checks are waiting for the requested scan to finish.
     pub pending: bool,
-    /// The scan was asked for by `r`: every check is due, not only the ones with no result yet.
+    /// A rescan requested by `r` must finish before every live check is queued.
     pub recheck_all: bool,
     /// Tools whose check starts now (the loop drains it: `apply` cannot start a job).
     pub queue: Vec<&'static str>,
@@ -98,6 +97,9 @@ fn clear(s: &State, c: &Chosen) -> bool {
     let Some(t) = tool(c.id) else {
         return false;
     };
+    if (s.verify.recheck_all && has_check(t)) || s.verify.queue.contains(&c.id) {
+        return false;
+    }
     match s.tools.checks.get(c.id) {
         Some(CheckState::Passed { .. }) => true,
         Some(CheckState::Skipped) if !c.required => true,
@@ -113,9 +115,9 @@ fn clear(s: &State, c: &Chosen) -> bool {
     }
 }
 
-/// Every chosen tool is clear: Review may open.
+/// Review may open once any Verify rescan has landed and every chosen tool is clear.
 pub fn verify_ready(s: &State) -> bool {
-    chosen(s).iter().all(|c| clear(s, c))
+    !s.verify.recheck_all && chosen(s).iter().all(|c| clear(s, c))
 }
 
 /// The names of the chosen tools that still hold Review back.
@@ -137,30 +139,26 @@ pub fn refuse_skip(s: &State, id: &str) -> Option<String> {
     ))
 }
 
-/// A scan is wanted (now, or after the one that is running), then the checks that are due.
-fn ask_for_scan(s: &mut State, all: bool) -> Effect {
+/// Opening the step checks tools with no result yet, using the latest scan.
+pub fn enter(s: &mut State) {
     s.verify.pending = true;
-    s.verify.recheck_all |= all;
-    if s.detecting {
-        return Effect::None;
+    if !s.detecting && s.snapshot.is_some() {
+        after_scan(s);
     }
-    s.detecting = true;
-    Effect::Rescan
 }
 
-/// Opening the step: scan, then check what has no result yet this session.
-pub fn enter(s: &mut State) -> Effect {
-    ask_for_scan(s, false)
-}
-
-/// `r`: scan again and check everything again.
+/// `r`: request a fresh scan, then rerun all live checks.
 pub fn recheck_all(s: &mut State) -> Effect {
-    ask_for_scan(s, true)
+    s.verify.pending = true;
+    s.verify.recheck_all = true;
+    // Leave the request queued if another scan is still running.
+    s.rescan_wanted = true;
+    s.start_scan()
 }
 
 /// A scan landed: queue the checks that are due.
 pub fn after_scan(s: &mut State) {
-    if !s.verify.pending {
+    if !s.verify.pending || s.rescan_wanted {
         return;
     }
     s.verify.pending = false;
@@ -438,13 +436,11 @@ mod tests {
     }
 
     #[test]
-    fn verify_rescans_then_runs_one_live_check_per_chosen_tool_with_latency() {
+    fn verify_uses_the_latest_scan_and_runs_one_live_check_per_chosen_tool_with_latency() {
         let mut s = settled();
         s.screen = Screen::Pipeline;
-        assert_eq!(step(&mut s, Action::Goto(Screen::Verify)), Effect::Rescan);
-        assert!(s.detecting && s.verify.pending);
-        assert!(s.verify.queue.is_empty(), "no check before the scan lands");
-        s.apply(Msg::Detected(Box::new(both())));
+        assert_eq!(step(&mut s, Action::Goto(Screen::Verify)), Effect::None);
+        assert!(!s.detecting && !s.verify.pending);
         let started = drain(&mut s);
         assert_eq!(
             started,
@@ -479,7 +475,6 @@ mod tests {
         }
         s.screen = Screen::Pipeline;
         step(&mut s, Action::Goto(Screen::Verify));
-        s.apply(Msg::Detected(Box::new(both())));
         assert_eq!(
             drain(&mut s),
             ["codex"],
@@ -493,15 +488,87 @@ mod tests {
     }
 
     #[test]
+    fn r_during_a_scan_asks_for_a_new_scan_and_the_running_one_settles_nothing() {
+        let mut s = settled();
+        s.screen = Screen::Verify;
+        assert_eq!(s.start_scan(), Effect::Rescan);
+        assert_eq!(step(&mut s, Action::Rescan), Effect::None);
+        s.apply(Msg::Detected(Box::new(both())));
+        assert!(
+            s.verify.queue.is_empty(),
+            "the scan that was running when r was pressed cannot answer it"
+        );
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
+        s.apply(Msg::Detected(Box::new(both())));
+        assert_eq!(drain(&mut s), ["herdr", "claude", "codex"]);
+    }
+
+    #[test]
+    fn review_stays_locked_until_the_requested_rescan_and_checks_finish() {
+        let mut s = settled();
+        s.screen = Screen::Verify;
+        clear_all(&mut s);
+        assert_eq!(s.start_scan(), Effect::Rescan);
+        assert!(verify_ready(&s));
+        assert_eq!(step(&mut s, Action::Rescan), Effect::None);
+
+        let stays_on_verify = |s: &mut State, phase: &str| {
+            step(s, Action::Goto(Screen::Review));
+            assert_eq!(s.screen, Screen::Verify, "{phase}");
+        };
+        stays_on_verify(&mut s, "the earlier scan is still running");
+        s.apply(Msg::Detected(Box::new(both())));
+        stays_on_verify(&mut s, "the requested scan is still queued");
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
+        stays_on_verify(&mut s, "the requested scan is running");
+        assert_eq!(pending_names(&s), ["Herdr", "Claude Code", "Codex CLI"]);
+        assert!(
+            super::super::review::lock_notice(&s)
+                .unwrap()
+                .contains("rescan")
+        );
+
+        s.apply(Msg::Detected(Box::new(both())));
+        stays_on_verify(&mut s, "the new checks are queued");
+        let started = drain(&mut s);
+        assert_eq!(started, ["herdr", "claude", "codex"]);
+        for id in started {
+            stays_on_verify(&mut s, "a new check is still running");
+            s.apply(Msg::Job(job(id), ended(Some(0), &["ok"])));
+        }
+        assert!(pending_names(&s).is_empty());
+        step(&mut s, Action::Goto(Screen::Review));
+        assert_eq!(s.screen, Screen::Review);
+    }
+
+    #[test]
+    fn verify_waits_for_the_scan_requested_by_a_new_choice() {
+        let mut s = settled();
+        assert_eq!(s.start_scan(), Effect::Rescan);
+        s.rescan_wanted = true;
+        assert_eq!(step(&mut s, Action::Goto(Screen::Verify)), Effect::None);
+        assert!(s.verify.queue.is_empty());
+
+        s.apply(Msg::Detected(Box::new(both())));
+        assert!(
+            s.verify.queue.is_empty(),
+            "an older scan cannot settle Verify"
+        );
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
+        s.apply(Msg::Detected(Box::new(both())));
+        assert_eq!(drain(&mut s), ["herdr", "claude", "codex"]);
+    }
+
+    #[test]
     fn review_is_locked_until_every_chosen_tool_passes_or_is_skipped() {
         let mut s = settled();
         s.tools.assistant = AssistantChoice::Tool("openclaw");
         s.screen = Screen::Verify;
         step(&mut s, Action::Goto(Screen::Review));
         assert_eq!(s.screen, Screen::Verify, "locked: you stay where you were");
-        let toast = s.toast.clone().unwrap();
+        let notice = super::super::review::lock_notice(&s).unwrap();
         for name in ["Herdr", "Claude Code", "Codex", "OpenClaw"] {
-            assert!(toast.contains(name), "{toast}");
+            assert!(notice.contains(name), "{notice}");
         }
         for id in ["herdr", "claude", "codex"] {
             s.tools

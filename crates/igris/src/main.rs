@@ -23,6 +23,7 @@ mod check;
 mod clean;
 mod doctor;
 mod job;
+mod log;
 mod merge;
 mod secret;
 mod tui;
@@ -30,9 +31,10 @@ mod tui;
 use clap::{Parser, Subcommand};
 use igris_core::config::Config;
 use igris_core::decide::igris_home;
+use igris_core::events;
 use igris_core::git;
 use igris_core::herdr::Herdr;
-use igris_core::orchestrate::{Orchestrator, Report, Status, list_reports, load_report};
+use igris_core::orchestrate::{Orchestrator, Report, Status, list_reports_with_ids, load_report};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::io::{BufRead, IsTerminal};
@@ -97,8 +99,18 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// List tasks, or show one in full.
+    /// List task history with agents, duration and reason, or show one full report.
+    ///
+    /// The history shows seconds as null when timing is unavailable, including when the report ID
+    /// disagrees with its filename or the event file exceeds 1 MiB.
     Status { id: Option<String> },
+    /// Print the events of a run, one JSON object per line.
+    Log {
+        id: String,
+        /// Keep printing until the run ends or waits for you.
+        #[arg(long)]
+        follow: bool,
+    },
     /// Merge an approved, green task into its base branch (fast-forward only).
     Merge {
         id: String,
@@ -257,9 +269,21 @@ fn status(id: Option<&str>) -> Out {
     let v = match id {
         Some(id) => serde_json::to_value(load_report(&home, id)?)?,
         None => Value::Array(
-            list_reports(&home)?
+            list_reports_with_ids(&home)?
                 .iter()
-                .map(|r| json!({"id": r.id, "status": r.status, "stage": r.stage, "task": r.task, "next": r.next}))
+                .map(|(storage_id, r)| {
+                    let seconds = if storage_id == &r.id {
+                        events::seconds(&home, storage_id)
+                    } else {
+                        None
+                    };
+                    json!({
+                        "id": r.id, "status": r.status, "stage": r.stage, "task": r.task, "next": r.next,
+                        "builder": r.builder, "reviewer": r.reviewed_by,
+                        "seconds": seconds,
+                        "reason": events::without_screen(&r.reason),
+                    })
+                })
                 .collect(),
         ),
     };
@@ -277,6 +301,7 @@ fn dispatch(cmd: Cmd) -> Out {
         } => run(&repo, &task, approved, config.as_deref()),
         Cmd::Continue { id, config, yes } => resume(&id, config.as_deref(), yes),
         Cmd::Status { id } => status(id.as_deref()),
+        Cmd::Log { .. } => unreachable!("main runs `log` itself"),
         Cmd::Merge {
             id,
             approved,
@@ -322,7 +347,13 @@ fn main() -> ExitCode {
     let Some(cmd) = cli.cmd else {
         return app(cli.repo, cli.no_mouse, cli.home);
     };
-    match dispatch(cmd) {
+    let out = match cmd {
+        // `log` prints its own lines as they come; `Null` says there is no result to print.
+        Cmd::Log { id, follow } => log::run(&igris_home(), &id, follow).map(|()| (Value::Null, 0)),
+        cmd => dispatch(cmd),
+    };
+    match out {
+        Ok((Value::Null, code)) => ExitCode::from(code),
         Ok((v, code)) => match print_line(v) {
             Ok(()) => ExitCode::from(code),
             Err(e) => {
