@@ -637,7 +637,7 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "config", "herdr", "builder", "reviewer", "repo", "clean", "base"
+                "config", "herdr", "builder", "reviewer", "repo", "clean", "base", "identity"
             ]
         );
         let _ = std::fs::remove_dir_all(&repo);
