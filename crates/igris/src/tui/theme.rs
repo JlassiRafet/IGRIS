@@ -17,6 +17,8 @@ pub enum Glyphs {
 #[derive(Clone, Debug, Default)]
 pub struct Env {
     pub colorterm: Option<String>,
+    /// Windows 10+ consoles and Windows Terminal draw 24-bit colour but never set `COLORTERM`.
+    pub windows: bool,
     pub no_color: bool,
     /// `IGRIS_NO_MOTION` is set: nothing animates.
     pub no_motion: bool,
@@ -29,6 +31,7 @@ impl Env {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         Env {
             colorterm: var("COLORTERM"),
+            windows: cfg!(windows),
             // no-color.org: any non-empty value turns colour off.
             no_color: var("NO_COLOR").is_some(),
             no_motion: var("IGRIS_NO_MOTION").is_some(),
@@ -52,7 +55,7 @@ impl Theme {
     pub fn detect(env: &Env) -> Theme {
         let depth = if env.no_color {
             ColorDepth::None
-        } else if matches!(env.colorterm.as_deref(), Some("truecolor" | "24bit")) {
+        } else if env.windows || matches!(env.colorterm.as_deref(), Some("truecolor" | "24bit")) {
             ColorDepth::True
         } else {
             ColorDepth::Ansi16
@@ -83,6 +86,7 @@ mod tests {
     fn env(colorterm: Option<&str>, no_color: bool, term: Option<&str>, lang: Option<&str>) -> Env {
         Env {
             colorterm: colorterm.map(Into::into),
+            windows: false,
             no_color,
             no_motion: false,
             term: term.map(Into::into),
@@ -107,6 +111,15 @@ mod tests {
             ColorDepth::Ansi16,
             "256 colours alone is not truecolor"
         );
+    }
+
+    #[test]
+    fn windows_is_truecolor_without_the_colorterm_hint() {
+        let mut e = env(None, false, None, None);
+        e.windows = true;
+        assert_eq!(Theme::detect(&e).depth, ColorDepth::True);
+        e.no_color = true;
+        assert_eq!(Theme::detect(&e).depth, ColorDepth::None);
     }
 
     #[test]

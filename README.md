@@ -122,7 +122,9 @@ igris
 
 **Which check command is proposed.** Proposing a command only reads files in your repository. `Cargo.toml` proposes `cargo test`, a `package.json` with a real `test` script proposes `npm test`, `pyproject.toml` proposes `pytest`, and `go.mod` proposes `go test ./...`. A repository with none of these gets no proposal and you type your own. It is one command per language, with no monorepo awareness. Setup never runs your check command: it is saved to `igris.toml` only after your yes on the diff, and it runs only inside a task, in its own pane.
 
-Later, `igris --home` opens a dashboard to change one tool without going through every question again.
+Setup scans this machine at startup and refreshes tool status in the background after an agent choice, a successful install in IGris, or a login session. Press `r` to scan again after changes you make outside IGris.
+
+Later, `igris --home` opens a dashboard to change one tool without going through every question again. Opening Verify uses the latest scan to check tools that still need a result. Press `r` on Verify to request a fresh scan and then rerun all live checks. If a scan is already running, the fresh scan starts when it finishes. Review stays locked through the requested scan and until the chosen tools are verified or skipped where allowed.
 
 ## How a task runs
 
@@ -138,6 +140,8 @@ IGris decides how risky the task is, starts the builder in its own worktree, has
 | `3` | Not done. Read `status`: `needs_approval`, `blocked` or `failed`. |
 | `1` | The command could not run. |
 | `2` | Wrong use. |
+
+While a task runs, `igris log <id> --follow` prints its steps as they happen, one JSON object per line (decided, build started, files changed, review verdict, checks result, and how it ended). Without `--follow` it prints what is there. The events never hold an agent's screen text; they are written to `~/.igris/runs/<id>/events.jsonl`, readable by you alone on Linux and macOS, and the format is in `crates/igris-core/src/events.rs`. A task from an older build has none.
 
 <p align="center"><img src="preview/how-it-runs.gif" alt="One task from request to report: decide, build, review, check"></p>
 
@@ -165,9 +169,12 @@ Results are JSON on stdout, and the exit code says what happened.
 | `igris` | The guided setup. |
 | `igris doctor` | Checks the config, Herdr, the agents and the repository. |
 | `igris run --task "…"` | Runs one task: build, review, check. |
-| `igris status [id]` | Lists tasks, or shows one. |
+| `igris status [id]` | Lists task history with agents, duration and reason, or shows one full report. |
+| `igris log <id> [--follow]` | Prints the events of one run. |
 | `igris continue <id>` | Continues a task that was waiting for you. |
 | `igris merge <id>` | Merges a finished task into its base branch (fast-forward only). |
+
+The history measures `seconds` between the first and last valid events. It shows `null` if timing is unavailable, including when the report ID disagrees with its filename or the event file exceeds 1 MiB. `igris log <id>` can still print the full event log.
 
 `igris --no-mouse` keeps your terminal's own text selection. Press `?` in the app to see every key.
 
