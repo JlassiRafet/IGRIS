@@ -26,6 +26,27 @@ pub struct ReviewUi {
     /// The last write: the words for a success, or why it failed. The chain shows it; a new
     /// target clears it.
     pub outcome: Option<Result<String, String>>,
+    /// The last action tried to open Review while a Verify rescan or checks were pending.
+    pub show_lock_notice: bool,
+}
+
+/// Keep the navigation feedback visible as the rescan and checks finish.
+pub fn lock_notice(s: &State) -> Option<String> {
+    if !s.review.show_lock_notice {
+        return None;
+    }
+    if s.verify.recheck_all {
+        return Some(
+            "Review is locked until the rescan and live checks finish (key 4, Verify).".into(),
+        );
+    }
+    let pending = super::verify_screen::pending_names(s);
+    (!pending.is_empty()).then(|| {
+        format!(
+            "Review is locked until these pass or are skipped (key 4, Verify): {}.",
+            pending.join(", ")
+        )
+    })
 }
 
 fn user_config(s: &State) -> Option<PathBuf> {

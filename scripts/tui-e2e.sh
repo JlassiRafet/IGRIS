@@ -63,8 +63,9 @@ tmux send-keys -t "$S" '[';  wait_for "Check command" 5
 echo "ok  ] and [ change screen (] from Pipeline opens Verify)"
 
 # Mouse. At 100x30 the steps are a rail: rows 6 to 11 (the wordmark band takes rows 1 to 4, then a rule).
+# Verify can start checks from the latest scan. Herdr can pass while the fake agents keep running.
 click 10 9; wait_for "Verify ·" 5                       # Verify
-click 10 10; wait_for "Review is locked" 5              # Review stays locked until the tools pass
+click 10 10; wait_for "Review is locked" 5              # The notice stays visible while agent checks run
 click 10 11; wait_for "Run the checks again" 5          # Test is not locked
 click 10 6; wait_for "optional" 5                       # Scan
 echo "ok  click on a step switches screen, and Review is locked until the tools pass"
