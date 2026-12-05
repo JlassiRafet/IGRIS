@@ -45,6 +45,10 @@ pub fn click(s: &mut State, a: Action) -> Effect {
 
 pub fn run(s: &mut State, w: Want) -> Effect {
     match w {
+        Want::Rescan => {
+            s.rescan_wanted = true;
+            Effect::None
+        }
         Want::Install(id) => {
             if tool(id).and_then(|t| t.install).is_none()
                 || matches!(
@@ -421,7 +425,10 @@ mod tests {
         assert_eq!(u.cursor, n - 1);
         key(&mut u, Some(&s), k(KeyCode::Down));
         assert_eq!(u.cursor, 0);
-        assert_eq!(key(&mut u, Some(&s), k(KeyCode::Enter)), None);
+        assert_eq!(
+            key(&mut u, Some(&s), k(KeyCode::Enter)),
+            Some(Action::Chain(Want::Rescan))
+        );
         assert_eq!(u.step, Step::Reviewer);
     }
 
@@ -433,6 +440,21 @@ mod tests {
         assert_eq!(u.step, Step::Reviewer);
         key(&mut u, Some(&s), k(KeyCode::Left));
         assert_eq!(u.step, Step::Builder);
+    }
+
+    #[test]
+    fn choosing_an_agent_requests_a_scan_but_moving_the_cursor_does_not() {
+        let mut st = at_builder_app();
+        let snap = st.snapshot.clone().unwrap();
+        let action = key(st.chain.as_mut().unwrap(), Some(&snap), k(KeyCode::Down));
+        assert_eq!(action, None);
+        assert!(!st.rescan_wanted);
+
+        let action = key(st.chain.as_mut().unwrap(), Some(&snap), k(KeyCode::Enter));
+        if let Some(action) = action {
+            update(&mut st, action);
+        }
+        assert!(st.rescan_wanted, "choosing the builder requests a scan");
     }
 
     /// The app on the Builder question (the Assistant answered with its default).
@@ -457,6 +479,10 @@ mod tests {
         // The action row is Enter.
         update(&mut st, Action::ChainConfirm);
         assert_eq!(st.chain.as_ref().unwrap().step, Step::Reviewer);
+        assert!(
+            st.rescan_wanted,
+            "confirming an agent by mouse requests a scan"
+        );
         // An answered line goes back to its question.
         update(&mut st, Action::ChainTo(2));
         assert_eq!(st.chain.as_ref().unwrap().step, Step::Builder);

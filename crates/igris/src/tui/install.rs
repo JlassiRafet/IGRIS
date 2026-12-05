@@ -743,8 +743,9 @@ mod tests {
         step(&mut s, Action::Activate);
         step(&mut s, Action::Yes);
         s.apply(Msg::Job(herdr_job(), ended(Some(0), &["installed herdr"])));
-        assert!(s.rescan_wanted, "the loop scans again");
-        s.rescan_wanted = false; // the loop started that scan
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
+        assert!(s.detecting);
+        assert_eq!(s.start_requested_scan(), Effect::None);
         assert_eq!(
             status_of(
                 tool("herdr").unwrap(),
