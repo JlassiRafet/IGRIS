@@ -175,7 +175,33 @@ fn checks_with(
             "see the checks above",
         ),
     });
+    out.push(match &top {
+        Err(_) => fail(
+            "identity",
+            "not checked: no repository",
+            "see the repo check",
+        ),
+        // A commit needs both; `user.useConfigOnly` can leave one without the other.
+        Ok(t) => identity(
+            git::run(t, &["var", "GIT_AUTHOR_IDENT"])
+                .and_then(|_| git::run(t, &["var", "GIT_COMMITTER_IDENT"])),
+        ),
+    });
     out
+}
+
+/// The builder commits its work, so git must know a name and email; without them every task stops
+/// at the commit. The address is not shown: doctor output ends up in issues.
+fn identity(ident: Result<String, String>) -> Check {
+    match ident {
+        Ok(_) => ok("identity", "git has a name and email for commits"),
+        Err(_) => fail(
+            "identity",
+            "git has no user.name or user.email, so the builder cannot commit",
+            // `;` works in sh and in both PowerShells; `&&` does not in Windows PowerShell 5.1.
+            "git config --global user.name \"Name\"; git config --global user.email \"you@mail.com\"",
+        ),
+    }
 }
 
 pub fn run(repo: &Path, config: Option<&Path>, detect: bool) -> Out {
@@ -203,10 +229,30 @@ pub fn run(repo: &Path, config: Option<&Path>, detect: bool) -> Out {
     Ok((v, if all { 0 } else { 1 }))
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_missing_git_identity_fails_with_the_commands_that_set_it() {
+        let c = identity(Err("Author identity unknown".into()));
+        assert!(!c.ok);
+        // The test screen draws a fix in 85 columns.
+        assert!(c.fix.chars().count() <= 85, "{}", c.fix);
+        // Two whole commands, so either can be copied as it stands.
+        assert!(
+            c.fix.contains("git config --global user.name ")
+                && c.fix.contains("git config --global user.email "),
+            "{}",
+            c.fix
+        );
+        let c = identity(Ok("Ada <ada@example.com> 1796405598 +0100\n".into()));
+        assert!(c.ok);
+        // Doctor output is pasted into public issues: it never shows the address.
+        assert!(!c.detail.contains("ada@example.com"), "{}", c.detail);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn on_windows_an_agent_is_shown_by_the_file_that_runs() {
         // npm puts `claude` (a shell script Windows cannot start) beside `claude.cmd`.
