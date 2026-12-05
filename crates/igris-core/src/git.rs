@@ -159,7 +159,17 @@ pub fn head(dir: &Path) -> Result<String, String> {
 }
 
 pub fn toplevel(dir: &Path) -> Result<PathBuf, String> {
-    run(dir, &["rev-parse", "--show-toplevel"]).map(|s| PathBuf::from(s.trim()))
+    run(dir, &["rev-parse", "--show-toplevel"]).map(|s| native(s.trim(), cfg!(windows)))
+}
+
+/// A path git printed, with this platform's separator: git prints `/` on Windows too (a share as
+/// `//server/share`), and a path joined to it then mixes both.
+fn native(path: &str, windows: bool) -> PathBuf {
+    if windows {
+        PathBuf::from(path.replace('/', "\\"))
+    } else {
+        PathBuf::from(path)
+    }
 }
 
 /// The branch HEAD is on, by its own name (`rev-parse --abbrev-ref` prints `heads/x` when a tag is
@@ -237,6 +247,33 @@ mod tests {
             .unwrap()
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn a_path_git_prints_gets_one_separator_on_windows_shares_included() {
+        assert_eq!(
+            native("//server/share/repo", true),
+            PathBuf::from(r"\\server\share\repo")
+        );
+        assert_eq!(
+            native("C:/Users/u/repo", true),
+            PathBuf::from(r"C:\Users\u\repo")
+        );
+        assert_eq!(native("/home/u/repo", false), PathBuf::from("/home/u/repo"));
+    }
+
+    #[test]
+    fn the_top_folder_uses_this_platforms_separator() {
+        // git prints `C:/Users/...` on Windows; joined with `\igris.toml` that read as a mixed path.
+        let d = repo("toplevel-sep");
+        let top = toplevel(&d).unwrap().join("igris.toml");
+        let foreign = if cfg!(windows) { '/' } else { '\\' };
+        assert!(
+            !top.to_string_lossy().contains(foreign),
+            "{}",
+            top.display()
+        );
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
