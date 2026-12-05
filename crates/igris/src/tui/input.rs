@@ -1,5 +1,5 @@
 //! A single-line text field with Herdr's editing keys.
-use crate::secret::Secret;
+use igris_core::secret::Secret;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,8 +40,7 @@ impl Drop for Input {
 
 // shortcut: char boundaries, not graphemes; upgrade if combining marks are reported.
 impl Input {
-    /// An empty field for a key. It starts with room for a long key so typing does not reallocate
-    /// (and leave an older copy of the text behind).
+    /// An empty field for a key, with enough room to avoid reallocating for most keys.
     pub fn masked() -> Input {
         Input {
             text: String::with_capacity(256),
@@ -96,28 +95,41 @@ impl Input {
     fn remove(&mut self, from: usize, to: usize) {
         let (a, b) = (self.byte(from), self.byte(to));
         self.text.replace_range(a..b, "");
+        if self.masked {
+            // Moving bytes left can leave a copy of the old tail in spare capacity.
+            // SAFETY: Only bytes beyond the current length are written. The UTF-8 text is intact.
+            let bytes = unsafe { self.text.as_mut_vec() };
+            for byte in &mut bytes.spare_capacity_mut()[..b - a] {
+                // SAFETY: Each byte is a valid, exclusive place to write.
+                unsafe { std::ptr::write_volatile(byte, std::mem::MaybeUninit::new(0)) };
+            }
+        }
         self.cursor = from;
     }
 
     fn word_back(&self) -> usize {
-        let chars: Vec<char> = self.text.chars().collect();
+        let mut chars = self.text[..self.byte(self.cursor)].chars().rev().peekable();
         let mut i = self.cursor;
-        while i > 0 && chars[i - 1].is_whitespace() {
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
             i -= 1;
         }
-        while i > 0 && !chars[i - 1].is_whitespace() {
+        while chars.peek().is_some_and(|c| !c.is_whitespace()) {
+            chars.next();
             i -= 1;
         }
         i
     }
 
     fn word_forward(&self) -> usize {
-        let chars: Vec<char> = self.text.chars().collect();
+        let mut chars = self.text[self.byte(self.cursor)..].chars().peekable();
         let mut i = self.cursor;
-        while i < chars.len() && chars[i].is_whitespace() {
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
             i += 1;
         }
-        while i < chars.len() && !chars[i].is_whitespace() {
+        while chars.peek().is_some_and(|c| !c.is_whitespace()) {
+            chars.next();
             i += 1;
         }
         i
@@ -125,6 +137,13 @@ impl Input {
 
     pub fn insert(&mut self, c: char) {
         let b = self.byte(self.cursor);
+        let needed = self.text.len() + c.len_utf8();
+        if self.masked && needed > self.text.capacity() {
+            let mut text =
+                String::with_capacity(needed.max(self.text.capacity().saturating_mul(2)));
+            text.push_str(&self.text);
+            drop(Secret::new(std::mem::replace(&mut self.text, text)));
+        }
         self.text.insert(b, c);
         self.cursor += 1;
     }
@@ -304,6 +323,18 @@ mod tests {
     #[test]
     fn an_unmasked_input_still_shows_its_text_in_debug() {
         assert!(format!("{:?}", Input::new("hello")).contains("hello"));
+    }
+
+    #[test]
+    fn editing_a_masked_input_wipes_bytes_left_past_the_new_length() {
+        let mut input = Input::masked();
+        input.paste("aébc");
+        let old_len = input.text.len();
+        input.remove(1, 2);
+        assert_eq!(input.value(), "abc");
+        // SAFETY: The allocation has not moved and the old length was initialized by paste.
+        let bytes = unsafe { std::slice::from_raw_parts(input.text.as_ptr(), old_len) };
+        assert!(bytes[input.text.len()..].iter().all(|b| *b == 0));
     }
 
     #[test]

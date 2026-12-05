@@ -130,7 +130,7 @@ pub struct ToolsUi {
     /// When each running check started, for its latency.
     pub started: BTreeMap<&'static str, Instant>,
     /// The tool whose key is being handed to its store command.
-    pub storing: Option<&'static str>,
+    pub storing: Option<super::connect::Connect>,
     /// Which local models fit this machine, from the fit adapter (arrives after the scan).
     pub fit: Option<Report>,
     /// Installs, by tool id.

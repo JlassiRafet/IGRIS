@@ -1,11 +1,11 @@
-//! Background commands: an install or a live check runs on its own thread with a timeout while the
-//! app stays usable. Every command is a fixed argv (never built from user text or detected data),
-//! gets no stdin, and cannot outlive the app: quitting, or a closed terminal, kills it and
-//! everything it started.
+//! Background installs, live checks and key stores run with a timeout while the app stays usable.
+//! Every command has fixed argv. Only a key store gets stdin, and its output is discarded. Quitting
+//! or closing the terminal kills running jobs and their child processes.
 use crate::activity::{Activity, Entry};
 use crate::clean::last_lines;
 use crate::tui::detect_worker::Msg;
-use std::io::Read;
+use igris_core::secret::Secret;
+use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -33,7 +33,7 @@ pub struct JobEnd {
 #[derive(Default)]
 struct Slot {
     child: Mutex<Option<Child>>,
-    /// `kill_all` ran: a job that has not started yet must not start.
+    /// Cancellation also prevents a queued job from starting.
     cancelled: AtomicBool,
     done: AtomicBool,
 }
@@ -41,7 +41,7 @@ struct Slot {
 /// The running jobs. Dropping the set kills them all, so no path out of the app leaves one behind.
 #[derive(Default)]
 pub struct JobSet {
-    slots: Vec<Arc<Slot>>,
+    slots: Vec<(JobId, Arc<Slot>)>,
 }
 
 impl JobSet {
@@ -55,12 +55,37 @@ impl JobSet {
         timeout: Duration,
         log: Arc<Mutex<Activity>>,
     ) {
-        self.slots.retain(|s| !s.done.load(Ordering::SeqCst));
+        self.spawn_job(tx, id, argv, timeout, log, None);
+    }
+
+    /// Hand a key to the fixed store command on stdin without capturing either output stream.
+    pub fn spawn_store(
+        &mut self,
+        tx: Sender<Msg>,
+        id: JobId,
+        argv: &'static [&'static str],
+        timeout: Duration,
+        log: Arc<Mutex<Activity>>,
+        key: Secret,
+    ) {
+        self.spawn_job(tx, id, argv, timeout, log, Some(key));
+    }
+
+    fn spawn_job(
+        &mut self,
+        tx: Sender<Msg>,
+        id: JobId,
+        argv: &'static [&'static str],
+        timeout: Duration,
+        log: Arc<Mutex<Activity>>,
+        key: Option<Secret>,
+    ) {
+        self.slots.retain(|(_, s)| !s.done.load(Ordering::SeqCst));
         let slot = Arc::new(Slot::default());
-        self.slots.push(slot.clone());
+        self.slots.push((id, slot.clone()));
         std::thread::spawn(move || {
             let started = Instant::now();
-            let end = run(argv, timeout, &slot);
+            let end = run(argv, timeout, &slot, key);
             slot.done.store(true, Ordering::SeqCst);
             if let Ok(mut log) = log.lock() {
                 log.push(Entry {
@@ -73,9 +98,16 @@ impl JobSet {
         });
     }
 
+    /// Ask the worker to stop this job without waiting on the UI thread.
+    pub fn cancel(&self, id: JobId) {
+        for (_, slot) in self.slots.iter().filter(|(job, _)| *job == id) {
+            slot.cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+
     /// Kill every running job and what it started; jobs that have not started yet never will.
     pub fn kill_all(&mut self) {
-        for slot in &self.slots {
+        for (_, slot) in &self.slots {
             slot.cancelled.store(true, Ordering::SeqCst);
             let mut child = slot.child.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(c) = child.as_mut() {
@@ -100,65 +132,90 @@ fn failed_to_start(what: String) -> JobEnd {
     }
 }
 
-fn run(argv: &'static [&'static str], timeout: Duration, slot: &Slot) -> JobEnd {
+fn run(
+    argv: &'static [&'static str],
+    timeout: Duration,
+    slot: &Slot,
+    key: Option<Secret>,
+) -> JobEnd {
     let Some((program, args)) = argv.split_first() else {
         return failed_to_start("could not start: no command".to_string());
     };
     let mut cmd = Command::new(igris_core::platform::program_here(program));
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(args);
+    if key.is_some() {
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    } else {
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+    }
     #[cfg(unix)]
     {
         // Its own process group, so a kill reaches everything the command starts.
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return failed_to_start(format!("could not start {program}: {e}")),
+    let (stdin, stdout, stderr) = {
+        // Register the child before shutdown can return, and never start one after shutdown.
+        let mut held = slot.child.lock().unwrap_or_else(PoisonError::into_inner);
+        if slot.cancelled.load(Ordering::SeqCst) {
+            return failed_to_start("cancelled before starting".into());
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => return failed_to_start(format!("could not start {program}: {e}")),
+        };
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        *held = Some(child);
+        pipes
     };
+    let deadline = Instant::now() + timeout;
+    if let (Some(mut stdin), Some(key)) = (stdin, key) {
+        // A large paste can fill the pipe if the child never reads. Keep supervising while the
+        // writer waits. Killing the reader closes the pipe and the writer drops the key.
+        std::thread::spawn(move || {
+            let _ = stdin
+                .write_all(key.expose().as_bytes())
+                .and_then(|()| stdin.write_all(b"\n"));
+        });
+    }
     let output = Arc::new(Mutex::new(Vec::<u8>::new()));
     let (done_tx, done_rx) = mpsc::channel::<()>();
     let mut readers = 0;
-    if let Some(out) = child.stdout.take() {
+    if let Some(out) = stdout {
         read_into(out, output.clone(), done_tx.clone());
         readers += 1;
     }
-    if let Some(err) = child.stderr.take() {
+    if let Some(err) = stderr {
         read_into(err, output.clone(), done_tx.clone());
         readers += 1;
     }
     drop(done_tx);
-    {
-        let mut held = slot.child.lock().unwrap_or_else(PoisonError::into_inner);
-        if slot.cancelled.load(Ordering::SeqCst) {
-            kill_tree(&mut child);
-        }
-        *held = Some(child);
-    }
-    let deadline = Instant::now() + timeout;
     let (code, timed_out) = loop {
         {
             let mut held = slot.child.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(c) = held.as_mut() else {
-                break (None, false);
-            };
-            match c.try_wait() {
-                Ok(Some(status)) => break (status.code(), false),
-                Ok(None) if Instant::now() >= deadline => {
-                    kill_tree(c);
-                    let _ = c.wait();
-                    break (None, true);
-                }
-                Ok(None) => {}
-                Err(_) => break (None, false),
+            let child = held.as_mut().expect("the job registered its child");
+            let status = child.try_wait();
+            if let Ok(Some(status)) = status {
+                *held = None;
+                break (status.code(), false);
+            }
+            let timed_out = Instant::now() >= deadline;
+            if slot.cancelled.load(Ordering::SeqCst) || timed_out || status.is_err() {
+                kill_tree(child);
+                let mut child = held.take().expect("the job registered its child");
+                // A child that fails to exit after a kill must not delay the result.
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                break (None, timed_out);
             }
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    *slot.child.lock().unwrap_or_else(PoisonError::into_inner) = None;
     // A background process of the command may keep the pipes open: wait a moment, then read
     // what there is.
     for _ in 0..readers {
@@ -345,6 +402,53 @@ mod tests {
             began.elapsed() < Duration::from_secs(10),
             "it waited for the sleep"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn key_store_deadline_also_covers_a_blocked_stdin_writer() {
+        let (tx, rx) = mpsc::channel();
+        let mut jobs = JobSet::default();
+        jobs.spawn_store(
+            tx,
+            JobId(7),
+            SLEEPS,
+            Duration::from_millis(500),
+            Arc::new(Mutex::new(Activity::default())),
+            Secret::new("x".repeat(1024 * 1024)),
+        );
+        let end = finished(&rx);
+        assert!(end.started && end.timed_out);
+        assert!(end.code.is_none() && end.tail.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_a_running_key_store_kills_the_child() {
+        let (tx, rx) = mpsc::channel();
+        let mut jobs = JobSet::default();
+        jobs.spawn_store(
+            tx,
+            JobId(7),
+            SLEEPS,
+            Duration::from_secs(60),
+            Arc::new(Mutex::new(Activity::default())),
+            Secret::new("test-input".into()),
+        );
+        let slot = &jobs.slots[0].1;
+        let pid = (0..150)
+            .find_map(|_| {
+                let pid = slot.child.lock().unwrap().as_ref().map(Child::id);
+                if pid.is_none() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                pid
+            })
+            .expect("the store started");
+        jobs.cancel(JobId(7));
+        let end = finished(&rx);
+        assert!(end.started && !end.timed_out && end.code.is_none());
+        assert!(gone_soon(pid), "the store child is still running");
     }
 
     #[cfg(unix)]

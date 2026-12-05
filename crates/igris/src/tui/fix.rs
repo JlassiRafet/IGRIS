@@ -15,8 +15,8 @@ pub enum Fix {
     Copy(String),
 }
 
-/// Agent kind to the argv of its own login. `codex login` with no subcommand is the login command
-/// (`codex login --help` lists only `status` besides it).
+/// The interactive sign-in command for each agent. The catalog handles Codex API-key storage
+/// separately with `codex login --with-api-key`.
 pub const LOGIN: &[(&str, &[&str])] = &[
     ("claude", &["claude", "auth", "login"]),
     ("codex", &["codex", "login"]),

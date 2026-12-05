@@ -80,7 +80,7 @@ pub fn draw(f: &mut Frame, s: &State, t: &Theme, hits: &mut HitMap) {
     if let (Some(c), Some(snap)) = (&s.chain, &s.snapshot) {
         chain::draw::draw_with(f, area, c, snap, t, s.tick, hits);
         if let Some(o) = &s.overlay
-            && connect::entering(s)
+            && connect::key_overlay(s)
         {
             draw_overlay(f, area, o, s, t, hits);
             let footer = Rect::new(area.x, area.bottom() - 1, area.width, 1);
@@ -360,11 +360,14 @@ fn watch_signals(jobs: &Arc<Mutex<crate::job::JobSet>>) -> std::io::Result<Arc<A
     Ok(stop)
 }
 
-/// A paste goes to the key entry when it is open (and only there: a key must never land in a
-/// field that is drawn or saved), otherwise to the field being edited.
-fn route_paste(s: &mut State, text: &str) {
-    if connect::entering(s) {
+/// During key entry or storage, a paste belongs only to the key dialog. Otherwise it goes to the
+/// field being edited.
+fn route_paste(s: &mut State, text: &mut String) {
+    if connect::key_overlay(s) || s.tools.storing.is_some() {
         connect::paste(s, text);
+        // Erase the event buffer we own. This cannot erase copies made by Crossterm, the
+        // terminal, the clipboard, or during the handoff through the OS pipe.
+        drop(igris_core::secret::Secret::new(std::mem::take(text)));
     } else if let Some(c) = &mut s.chain {
         c.paste(text);
     } else {
@@ -384,6 +387,24 @@ fn context(s: &State) -> Context {
         Some(Overlay::Palette | Overlay::Help) => Context::Input,
         None if pipeline_screen::editing(s) || tools_screen::editing(s) => Context::Input,
         None => Context::List,
+    }
+}
+
+fn event_key(s: &mut State, k: event::KeyEvent) -> Option<Action> {
+    if !connect::key_overlay(s)
+        && let Some(c) = s.chain.as_mut()
+    {
+        return chain::key(c, s.snapshot.as_ref(), k);
+    }
+    let action = key_to_action(context(s), k);
+    if action.is_none() && s.overlay.is_none() && pipeline_screen::editing(s) {
+        pipeline_screen::edit_key(s, k);
+        None
+    } else if action.is_none() && s.overlay.is_none() && tools_screen::editing(s) {
+        tools_screen::edit_key(s, k);
+        None
+    } else {
+        action.or_else(|| type_key(s, k))
     }
 }
 
@@ -443,38 +464,13 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
             continue;
         }
         let action = match event::read()? {
-            Event::Key(k)
-                if k.kind != KeyEventKind::Release
-                    && state.chain.is_some()
-                    && !connect::entering(&state) =>
-            {
-                match state.chain.as_mut() {
-                    Some(c) => chain::key(c, state.snapshot.as_ref(), k),
-                    None => None,
-                }
-            }
+            Event::Key(k) if k.kind != KeyEventKind::Release => event_key(&mut state, k),
             Event::Mouse(m) if state.chain.is_some() => match m.kind {
                 MouseEventKind::Down(MouseButton::Left) => hits.at(m.column, m.row),
                 _ => None,
             },
-            Event::Key(k) if k.kind != KeyEventKind::Release => {
-                let ctx = context(&state);
-                let typed = key_to_action(ctx, k);
-                if typed.is_none() && state.overlay.is_none() && pipeline_screen::editing(&state) {
-                    pipeline_screen::edit_key(&mut state, k);
-                    None
-                } else if typed.is_none()
-                    && state.overlay.is_none()
-                    && tools_screen::editing(&state)
-                {
-                    tools_screen::edit_key(&mut state, k);
-                    None
-                } else {
-                    typed.or_else(|| type_key(&mut state, k))
-                }
-            }
-            Event::Paste(text) => {
-                route_paste(&mut state, &text);
+            Event::Paste(mut text) => {
+                route_paste(&mut state, &mut text);
                 None
             }
             Event::Mouse(m) => match m.kind {
@@ -523,12 +519,12 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
                 install::spawn_pull(&mut set, &tx, &activity, i);
             }
             Some(Effect::StoreKey(argv)) => {
-                if let Some(id) = connect::store_key(&mut state, argv, &activity)
-                    && let Effect::Check(id) = connect::begin_check(&mut state, id)
-                {
-                    let mut set = jobs.lock().unwrap_or_else(PoisonError::into_inner);
-                    connect::spawn_check(&mut set, &tx, &activity, &state, id);
-                }
+                let mut set = jobs.lock().unwrap_or_else(PoisonError::into_inner);
+                connect::spawn_store(&mut set, &tx, &activity, &mut state, argv);
+            }
+            Some(Effect::CancelStore) => {
+                let set = jobs.lock().unwrap_or_else(PoisonError::into_inner);
+                set.cancel(connect::STORE_JOB);
             }
             Some(Effect::RunChecks) => detect_worker::spawn_checks(tx.clone(), state.repo.clone()),
             Some(Effect::RunSample) => {
@@ -640,7 +636,7 @@ mod tests {
         s.chain = Some(chain);
         s.tools.edit = Some(tools_screen::Edit::Filter);
 
-        route_paste(&mut s, KEY);
+        route_paste(&mut s, &mut KEY.to_string());
         assert!(s.tools.key.value().is_empty(), "there is no open field");
         update(&mut s, Action::ChainPick(at));
         let open = chain::key(
@@ -652,7 +648,7 @@ mod tests {
         assert!(!open.describe().contains(KEY));
         assert_eq!(update(&mut s, open), Effect::None);
         assert!(connect::entering(&s));
-        route_paste(&mut s, &format!("{KEY}\n"));
+        route_paste(&mut s, &mut format!("{KEY}\n"));
         let (screen, _) = render(80, 24, &s);
         assert!(screen.contains(&"•".repeat(KEY.len())));
         assert!(!screen.contains(KEY));
@@ -664,7 +660,7 @@ mod tests {
         assert!(!connect::entering(&s));
         assert!(s.tools.key.value().is_empty());
         assert_eq!(update(&mut s, Action::ChainConfirm), Effect::None);
-        route_paste(&mut s, KEY);
+        route_paste(&mut s, &mut KEY.to_string());
         let submit = type_key(
             &mut s,
             event::KeyEvent::new(event::KeyCode::Enter, event::KeyModifiers::NONE),
@@ -692,11 +688,13 @@ mod tests {
         update(&mut s, Action::Down);
         update(&mut s, Action::Activate);
         assert!(connect::entering(&s));
-        route_paste(&mut s, "sk-secret\n");
-        assert_eq!(s.tools.key.value(), "sk-secret");
+        let mut paste = String::from("sample-paste\n");
+        route_paste(&mut s, &mut paste);
+        assert!(paste.is_empty());
+        assert!(s.tools.key.value() == "sample-paste");
         assert_eq!(s.tools.filter.value(), "", "the filter is drawn on screen");
         s.overlay = None;
-        route_paste(&mut s, "abc");
+        route_paste(&mut s, &mut "abc".to_string());
         assert_eq!(
             s.tools.filter.value(),
             "abc",

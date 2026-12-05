@@ -124,6 +124,8 @@ igris
 
 Later, `igris --home` opens a dashboard to change one tool without going through every question again.
 
+To connect Codex with an API key, choose **Store a key** in guided setup or **API key** under Tools. Type or paste into the masked field and press Enter. IGris sends the key on stdin to `codex login --with-api-key`. Press Esc to clear the field or cancel a pending store. The store has a 30-second deadline. If the command starts but its exit status is unavailable, IGris rechecks with `codex login status`. Codex manages its own credentials.
+
 ## How a task runs
 
 ```sh

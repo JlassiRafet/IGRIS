@@ -1,6 +1,6 @@
 //! The connect step of the Tools screen: how a tool is logged in or given a key, and its live
-//! check. A key goes to the stdin of the tool's own store-the-key command and nowhere else; a check
-//! is a fixed command run as a background job, judged by its exit code.
+//! check. Key storage and live checks run as background jobs. The key goes to the tool's stdin,
+//! and only the store command's status is used.
 use super::action::Action;
 use super::detect_worker::Msg;
 use super::input::{Input, InputEvent};
@@ -10,17 +10,19 @@ use crate::activity::Activity;
 use crate::catalog::{MethodKind, PING, TOOLS, Tool, tool};
 use crate::clean::strip_escapes;
 use crate::job::{JobEnd, JobId, JobSet};
-use crate::secret;
 use igris_detect::Snapshot;
 use ratatui::crossterm::event::KeyEvent;
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a live check may take before it is killed.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
 /// The same for a tool backed by a local model, which has to load first.
 pub const CHECK_TIMEOUT_LOCAL: Duration = Duration::from_secs(300);
+pub const STORE_TIMEOUT: Duration = Duration::from_secs(30);
+/// One key store can be pending. Its id is outside the check, install and pull ranges.
+pub const STORE_JOB: JobId = JobId(u32::MAX);
 
 /// Hermes providers that run a model on this machine. `custom` is an endpoint the user typed in,
 /// usually a local server; waiting longer for it costs nothing when it is not.
@@ -34,6 +36,8 @@ pub enum Step {
     Methods,
     Hint,
     Entry(&'static [&'static str]),
+    Storing,
+    Cancelling,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,14 +248,19 @@ pub fn overlay_text(s: &State, c: &Connect, ascii: bool) -> (String, Vec<String>
             let bullet = if ascii { '*' } else { '•' };
             vec![
                 format!(
-                    "Paste your key. It goes to `{}` and nowhere else.",
+                    "Paste your key. IGris sends it on stdin to `{}`.",
                     argv.join(" ")
                 ),
                 format!("Key: {}_", s.tools.key.shown(bullet)),
                 String::new(),
-                "Enter stores it. Esc goes back.".into(),
+                "Enter submits. Esc clears the field and goes back.".into(),
             ]
         }
+        (Step::Storing, _) => vec![
+            format!("Waiting for {} to store the key…", t.name),
+            "Esc cancels. Ctrl+C quits.".into(),
+        ],
+        (Step::Cancelling, _) => vec!["Cancelling key storage…".into()],
         _ => {
             let mut v = vec![format!("How should {} connect?", t.name), String::new()];
             v.extend(rows.iter().enumerate().map(|(i, r)| {
@@ -442,9 +451,16 @@ fn connect_key(s: &mut State, mut c: Connect, a: Action) -> Effect {
                 s.toast = Some("Paste the key first, or press Esc.".into());
                 return Effect::None;
             }
-            s.tools.storing = Some(c.tool);
-            s.overlay = None;
+            c.step = Step::Storing;
+            s.tools.storing = Some(c.clone());
+            s.overlay = Some(Overlay::Connect(c));
             return Effect::StoreKey(argv);
+        }
+        (Step::Storing, Action::Cancel | Action::No) => {
+            c.step = Step::Cancelling;
+            s.tools.storing = Some(c.clone());
+            s.overlay = Some(Overlay::Connect(c));
+            return Effect::CancelStore;
         }
         _ => return Effect::None,
     }
@@ -509,6 +525,11 @@ pub fn entering(s: &State) -> bool {
     matches!(&s.overlay, Some(Overlay::Connect(c)) if matches!(c.step, Step::Entry(_)))
 }
 
+/// The guided setup uses the shared overlay while entering or storing a key.
+pub fn key_overlay(s: &State) -> bool {
+    matches!(&s.overlay, Some(Overlay::Connect(c)) if matches!(c.step, Step::Entry(_) | Step::Storing | Step::Cancelling))
+}
+
 /// A key typed in the entry step. Enter and Esc become actions.
 pub fn entry_key(s: &mut State, key: KeyEvent) -> Option<Action> {
     match s.tools.key.handle(key) {
@@ -525,43 +546,63 @@ pub fn paste(s: &mut State, text: &str) {
     }
 }
 
-/// Hand the typed key to the stdin of `argv` (the loop calls this for `Effect::StoreKey`). The input
-/// is emptied first, so no path leaves the key in the state. Returns the tool to check when the
-/// store command succeeded.
-pub fn store_key(
+/// Move the key straight from the input to the worker. The result contains status only.
+pub fn spawn_store(
+    jobs: &mut JobSet,
+    tx: &Sender<Msg>,
+    log: &Arc<Mutex<Activity>>,
     s: &mut State,
     argv: &'static [&'static str],
-    log: &Mutex<Activity>,
-) -> Option<&'static str> {
-    let key = s.tools.key.take_secret();
-    let id = s.tools.storing.take()?;
-    let name = tool(id).map_or(id, |t| t.name);
-    let out = {
-        let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
-        secret::run_with_stdin(argv, key, &mut log)
+) {
+    jobs.spawn_store(
+        tx.clone(),
+        STORE_JOB,
+        argv,
+        STORE_TIMEOUT,
+        log.clone(),
+        s.tools.key.take_secret(),
+    );
+}
+
+pub fn on_store(s: &mut State, end: JobEnd) {
+    let Some(store) = s.tools.storing.take() else {
+        return;
     };
-    if out.code == Some(0) {
-        s.toast = Some(format!("{name}: key stored. Checking."));
-        return Some(id);
+    if matches!(&s.overlay, Some(Overlay::Connect(c)) if *c == store) {
+        s.overlay = None;
     }
-    let code = out
-        .code
-        .map_or_else(|| "no exit code".to_string(), |c| format!("exit {c}"));
+    let id = store.tool;
+    let name = tool(id).map_or(id, |t| t.name);
+    let cancelled = store.step == Step::Cancelling;
+    let message = match end.code {
+        Some(0) => {
+            s.verify.queue.push(id);
+            format!("{name}: key stored. Checking.")
+        }
+        Some(code) => format!("{name} did not store the key (exit {code})."),
+        None if end.started => {
+            // Codex may already have saved the key. A new scan runs its login status command.
+            if s.tools.checks.get(id) != Some(&CheckState::Running) {
+                s.tools.checks.remove(id);
+            }
+            s.rescan_wanted = true;
+            let reason = if cancelled {
+                "Key storage cancelled."
+            } else if end.timed_out {
+                "Key storage timed out."
+            } else {
+                "Key storage status unknown."
+            };
+            format!("{name}: {reason} Rechecking login.")
+        }
+        None if cancelled => "Key storage cancelled.".into(),
+        None => format!("Could not start {name}'s key store."),
+    };
     if let Some(c) = &mut s.chain {
-        // The command may echo or abbreviate the key. Only its status enters the chain.
-        c.hint = Some(format!("{name} did not store the key ({code})."));
-        return None;
+        c.hint = Some(message);
+    } else {
+        s.toast = Some(message);
     }
-    let why = out
-        .tail
-        .iter()
-        .rev()
-        .map(|l| clean(l))
-        .find(|l| !l.is_empty())
-        .map(|l| format!(": {l}"))
-        .unwrap_or_default();
-    s.toast = Some(format!("{name} did not store the key ({code}){why}"));
-    None
 }
 
 /// Start the live check of `id` as a background job (the loop calls this for `Effect::Check`).
@@ -753,50 +794,105 @@ mod tests {
             step(&mut s, Action::Activate),
             Effect::StoreKey(&["codex", "login", "--with-api-key"])
         );
-        assert_eq!((s.overlay.clone(), s.tools.storing), (None, Some("codex")));
+        assert_eq!(s.overlay, s.tools.storing.clone().map(Overlay::Connect));
+    }
+
+    #[test]
+    fn a_pending_store_is_visible_and_esc_can_cancel_in_both_flows() {
+        use super::super::event_key;
+        for guided in [false, true] {
+            let mut s = app(both(), None);
+            if guided {
+                s.chain = Some(super::super::chain::model::ChainUi::new());
+            }
+            open_entry(&mut s, "codex", 0, &["codex", "login", "--with-api-key"]);
+            s.tools.key.insert('k');
+            assert!(matches!(
+                step(&mut s, Action::Activate),
+                Effect::StoreKey(_)
+            ));
+            assert!(key_overlay(&s), "the pending store must stay visible");
+            let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+            assert_eq!(event_key(&mut s, esc), Some(Action::Cancel));
+            assert_eq!(step(&mut s, Action::Cancel), Effect::CancelStore);
+            let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+            assert_eq!(event_key(&mut s, ctrl_c), Some(Action::Quit));
+            assert_eq!(step(&mut s, Action::Quit), Effect::Quit);
+        }
+    }
+
+    #[cfg(unix)]
+    fn run_store(s: &mut State, argv: &'static [&'static str]) -> Arc<Mutex<Activity>> {
+        let log = Arc::new(Mutex::new(Activity::default()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut jobs = JobSet::default();
+        open_entry(s, "codex", 0, argv);
+        s.tools.key.paste("sample-input");
+        assert_eq!(step(s, Action::Activate), Effect::StoreKey(argv));
+        spawn_store(&mut jobs, &tx, &log, s, argv);
+        assert!(
+            s.tools.key.value().is_empty(),
+            "the input is emptied before the result"
+        );
+        s.apply(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert!(!key_overlay(s));
+        assert!(s.tools.storing.is_none());
+        log
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_key_goes_to_the_stores_stdin_and_the_input_is_emptied() {
-        static OK: &[&str] = &[
+    fn a_store_without_an_exit_status_requests_a_fresh_login_scan() {
+        const NO_STATUS: &[&str] = &[
             "sh",
             "-c",
-            "read k && [ \"$k\" = \"sk-test-$((120 + 3))\" ]",
+            r#"IFS= read -r k && [ "$k" = sample-input ] && kill -TERM $$"#,
         ];
-        static BAD: &[&str] = &["sh", "-c", "cat > /dev/null; echo bad key >&2; exit 3"];
-        let mut s = app(both(), None);
-        let log = Mutex::new(Activity::default());
-        for c in "sk-test-123".chars() {
-            s.tools.key.insert(c);
+        for guided in [false, true] {
+            let mut s = app(both(), None);
+            if guided {
+                s.chain = Some(super::super::chain::model::ChainUi::new());
+            }
+            run_store(&mut s, NO_STATUS);
+            assert!(s.rescan_wanted);
+            assert!(s.verify.queue.is_empty());
+            let message = s.chain.and_then(|c| c.hint).or(s.toast).unwrap();
+            assert!(message.contains("Key storage status unknown. Rechecking login."));
         }
-        s.tools.storing = Some("codex");
-        assert_eq!(store_key(&mut s, OK, &log), Some("codex"));
-        assert!(s.tools.key.value().is_empty(), "the input is emptied");
-        let seen = format!("{:?} {:?}", log.lock().unwrap(), s.toast);
-        assert!(!seen.contains("sk-test-123"), "{seen}");
-        assert_eq!(log.lock().unwrap().entries().len(), 1);
-        for c in "sk-test-123".chars() {
-            s.tools.key.insert(c);
-        }
-        s.tools.storing = Some("codex");
-        assert_eq!(store_key(&mut s, BAD, &log), None);
-        let toast = s.toast.clone().unwrap();
-        assert!(toast.contains("Codex") && toast.contains("exit 3") && toast.contains("bad key"));
-        assert!(s.tools.key.value().is_empty());
+    }
 
-        s.chain = Some(super::super::chain::model::ChainUi::new());
-        s.toast = None;
-        s.tools.key.paste("sk-test-123");
-        s.tools.storing = Some("codex");
-        assert_eq!(store_key(&mut s, BAD, &log), None);
-        assert_eq!(
-            s.chain.as_ref().unwrap().hint.as_deref(),
-            Some("Codex CLI did not store the key (exit 3).")
-        );
-        assert!(s.toast.is_none());
-        assert!(s.tools.key.value().is_empty());
-        assert!(!format!("{:?}", log.lock().unwrap()).contains("sk-test-123"));
+    #[cfg(unix)]
+    #[test]
+    fn the_key_goes_to_stdin_and_only_the_status_is_used() {
+        const OK: &[&str] = &["sh", "-c", r#"IFS= read -r k && [ "$k" = sample-input ]"#];
+        const BAD: &[&str] = &[
+            "sh",
+            "-c",
+            r#"IFS= read -r k; printf '%s' "$k"; printf '%s' "${k#sample-}" >&2; exit 3"#,
+        ];
+        let mut s = app(both(), None);
+        let log = run_store(&mut s, OK);
+        assert_eq!(s.verify.queue, ["codex"]);
+        assert_eq!(log.lock().unwrap().entries().len(), 1);
+        s.verify.queue.clear();
+
+        for guided in [false, true] {
+            if guided {
+                s.chain = Some(super::super::chain::model::ChainUi::new());
+            }
+            s.toast = None;
+            let log = run_store(&mut s, BAD);
+            let message = s
+                .chain
+                .as_ref()
+                .and_then(|c| c.hint.as_deref())
+                .or(s.toast.as_deref());
+            assert_eq!(message, Some("Codex CLI did not store the key (exit 3)."));
+            assert!(s.verify.queue.is_empty() && !s.rescan_wanted);
+            let log = log.lock().unwrap();
+            assert_eq!(log.entries()[0].code, Some(3));
+            assert!(!format!("{:?}", log.entries()).contains("sample-input"));
+        }
     }
 
     #[test]

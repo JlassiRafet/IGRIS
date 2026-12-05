@@ -25,7 +25,6 @@ mod doctor;
 mod job;
 mod log;
 mod merge;
-mod secret;
 mod tui;
 
 use clap::{Parser, Subcommand};
