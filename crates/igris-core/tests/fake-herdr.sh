@@ -2,6 +2,7 @@
 # Fake `herdr` for tests. Records each call and replays recorded output.
 #   $dir/calls/NNNNNN   one file per call, arguments separated by NUL
 #   $dir/<key>.out      stdout, exit 0   (key = first two non-flag args joined by '-')
+#   Visible agent reads use the separate key agent-read-visible.
 #   $dir/<key>.err      stderr, exit 1
 #   $dir/queue/<key>.NNNN.(out|err)   served once, in order, before the plain file
 # No fixture for a command: message on stderr, exit 97, so a test never passes by accident.
@@ -20,6 +21,11 @@ for a in "$@"; do
     *) key=${key:+$key-}$a; count=$((count + 1)); [ "$count" = 2 ] && break ;;
   esac
 done
+if [ "$key" = agent-read ]; then
+  case " $* " in
+    *" --source visible "*) key=agent-read-visible ;;
+  esac
+fi
 
 serve() { # $1 = file
   case "$1" in

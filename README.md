@@ -149,6 +149,10 @@ While a task runs, `igris log <id> --follow` prints its steps as they happen, on
 
 **Blocked.** An agent sometimes asks a question in its pane, for example whether to trust a folder. IGris reports `blocked`. Answer in Herdr, then run `igris continue <id>`. With `--yes`, IGris answers the known folder-trust dialogs for you; any other question is always yours. Codex in its default mode can ask before it runs its own commit, which ends the task as `blocked` near the end: answer in its pane and run `igris continue <id>`. `--yes` does not answer that question. IGris never changes an agent's permission mode.
 
+**Stalled prompts.** If Herdr accepts a prompt but sees no activity within five seconds, IGris reports a stall. Check the pane, then run `igris continue <id>`. It waits for the agent to settle and looks for the current request's completion marker before retrying a build or fix. If a stalled build changed the worktree without a completion reply, add the requested tagged `DONE` reply in the builder's pane before continuing. For an older report without a build marker or baseline, commit or discard worktree changes and continue; committed work proceeds to review, while a clean worktree at the base retries the build. Before retrying a fix, IGris repeats the review if the commit or worktree changed, and reruns failed checks. A recovered review verdict must match the request and the same commit.
+
+**Codex startup.** If the agent running in the pane still shows “Waiting for startup” after a short wait, IGris blocks before sending a new prompt. Wait for its input box, then run `igris continue <id>`. Before delivering a queued fix, IGris reuses review findings only for the same clean commit and reruns failed checks to get a fresh result. A discarded fix uses no round.
+
 **A reviewer that cannot review.** If the reviewer cannot read the work at all (a usage limit, a folder that does not exist, commands it is not allowed to run), it answers `CANNOT` with its reason. That is not a request for changes: no fix round is spent, the builder is not asked to fix anything, and the task is `blocked` with the reviewer's reason in `reason`. Fix the cause, then run `igris continue <id>` to ask the reviewer again.
 
 ## Chat assistants
@@ -171,7 +175,7 @@ Results are JSON on stdout, and the exit code says what happened.
 | `igris run --task "…"` | Runs one task: build, review, check. |
 | `igris status [id]` | Lists task history with agents, duration and reason, or shows one full report. |
 | `igris log <id> [--follow]` | Prints the events of one run. |
-| `igris continue <id>` | Continues a task that was waiting for you. |
+| `igris continue <id>` | Continues a blocked or interrupted task. |
 | `igris merge <id>` | Merges a finished task into its base branch (fast-forward only). |
 
 The history measures `seconds` between the first and last valid events. It shows `null` if timing is unavailable, including when the report ID disagrees with its filename or the event file exceeds 1 MiB. `igris log <id>` can still print the full event log.

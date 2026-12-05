@@ -72,6 +72,7 @@ fn world(commit_change: bool) -> World {
     fake.on("agent-start", "agent-start-ok.json");
     fake.on("agent-prompt", "agent-prompt-ok.json");
     fake.on("agent-wait", "agent-wait-ok.json");
+    fake.on_raw("agent-read-visible", "");
     fake.on("pane-run", "pane-run.json");
     fake.on("pane-wait-output", "pane-wait-output.json"); // exit 0
     fake.on("pane-read", "pane-read.txt");
@@ -208,6 +209,7 @@ fn a_folder_trust_prompt_at_startup_is_reported_not_crashed() {
     let w = world(true);
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let c = cfg();
     let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
     assert_eq!((r.status, r.stage), (Status::Blocked, Stage::Build));
@@ -234,11 +236,8 @@ fn a_prompt_herdr_reports_as_stalled_blocks_the_task_instead_of_leaving_it_runni
     assert_eq!((r.status, r.stage), (Status::Blocked, Stage::Build));
     assert!(r.reason.contains("did not start working"), "{}", r.reason);
     assert!(r.reason.contains("usage limit"), "{}", r.reason);
-    assert_eq!(
-        r.pending, None,
-        "the prompt is not pending: it is sent again"
-    );
-    assert!(r.next.contains("sends the task again"), "{}", r.next);
+    assert_eq!(r.pending, None, "a stall needs a pane check before a retry");
+    assert!(r.next.contains("checks for a reply"), "{}", r.next);
     assert!(
         r.next.contains(&format!("igris continue {}", r.id)),
         "{}",
@@ -246,6 +245,53 @@ fn a_prompt_herdr_reports_as_stalled_blocks_the_task_instead_of_leaving_it_runni
     );
     let saved = w.orch(&c).load(&r.id).unwrap();
     assert_eq!(saved.status, Status::Blocked, "the saved report agrees");
+}
+
+#[test]
+fn a_stall_saves_its_recovery_state_without_checking_for_a_dialog() {
+    let w = world(true);
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let r = o.run(&w.repo, "add a login page", false).unwrap();
+    let saved = o.load(&r.id).unwrap();
+
+    assert_eq!(saved.status, Status::Blocked);
+    assert_eq!(saved.waiting.as_deref(), Some("builder"));
+    assert_eq!(saved.pending, None);
+    assert!(saved.prompt_stalled);
+    assert!(saved.reason.contains("did not start working"));
+    assert!(
+        !w.fake
+            .calls()
+            .iter()
+            .any(|call| call.iter().any(|arg| arg == "visible")),
+        "stalls have their own report and do not go through the dialog path"
+    );
+}
+
+#[test]
+fn continue_after_a_stall_ignores_untagged_done_in_pane_output() {
+    let w = world(true);
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+
+    w.fake
+        .queue_raw_ok("agent-read", "❯ Example response:\n  DONE\n● DONE\n");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done);
+    assert_eq!(
+        w.count("agent", "prompt"),
+        3,
+        "resend the build before review"
+    );
 }
 
 #[test]
@@ -257,6 +303,8 @@ fn continue_after_a_stalled_prompt_sends_the_task_again() {
     let c = cfg();
     let first = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
     assert_eq!(first.status, Status::Blocked);
+    w.fake
+        .queue_raw_ok("agent-read", "You said to reply DONE.\n❯ DONE\n");
     w.fake.queue_raw_ok("agent-read", APPROVE);
     let r = w.orch(&c).resume(&first.id).unwrap();
     assert_eq!(r.status, Status::Done);
@@ -267,6 +315,418 @@ fn continue_after_a_stalled_prompt_sends_the_task_again() {
         .filter(|c| c[1] == "prompt" && c.iter().any(|a| a.contains("Task: add a login page")))
         .count();
     assert_eq!(cards, 2, "the task card goes out again after the stall");
+}
+
+#[test]
+fn continue_after_a_stalled_builder_prompt_uses_the_done_reply() {
+    let w = world(true);
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!((first.status, first.stage), (Status::Blocked, Stage::Build));
+
+    let tag = first.build_tag.as_deref().unwrap();
+    w.fake
+        .queue_raw_ok("agent-read", &format!("● {tag}: DONE\n"));
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(
+        w.count("agent", "prompt"),
+        2,
+        "one builder and one reviewer prompt"
+    );
+}
+
+#[test]
+fn continue_after_a_stalled_reviewer_prompt_uses_the_original_verdict() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+
+    let tag = first.review_tag.as_deref().unwrap();
+    w.fake
+        .on_raw("agent-read", &format!("{tag}: APPROVE the saved review\n"));
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(reviewer_prompts(&w), 1);
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(r.findings, "the saved review");
+    assert_eq!(r.reviewed_sha, first.review_head);
+    assert_eq!(r.checks.exit, Some(0));
+}
+
+#[test]
+fn continue_does_not_trust_a_stalled_verdict_before_the_reviewer_settles() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+
+    let tag = first.review_tag.as_deref().unwrap();
+    w.fake.on_raw("agent-read", &format!("{tag}: APPROVE\n"));
+    w.fake.queue_fail("agent-wait", "error-wait-timeout.txt");
+    let still_working = o.resume(&first.id).unwrap();
+    assert_eq!(
+        (still_working.status, still_working.stage),
+        (Status::Blocked, Stage::Review)
+    );
+    assert_eq!(still_working.reviewed_sha, None);
+    assert_eq!(w.count("pane", "run"), 0);
+    assert_eq!(reviewer_prompts(&w), 1);
+
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+    assert_eq!(reviewer_prompts(&w), 1);
+}
+
+#[test]
+fn continue_after_a_stalled_reviewer_prompt_resends_if_the_head_moved() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+
+    git(&w.wt, &["commit", "--allow-empty", "-qm", "new head"]);
+    w.fake.on_raw("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(reviewer_prompts(&w), 2);
+    assert_ne!(r.review_tag, first.review_tag);
+    assert_ne!(r.reviewed_sha, first.review_head);
+    assert_eq!(r.rounds.review, 0);
+}
+
+#[test]
+fn continue_resends_a_stalled_review_when_the_recovery_read_fails() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert!(first.prompt_stalled);
+
+    w.fake.queue_fail("agent-read", "error-agent-missing.txt");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done);
+    assert_eq!(reviewer_prompts(&w), 2);
+    assert_ne!(r.review_tag, first.review_tag);
+}
+
+#[test]
+fn a_pane_read_failure_after_a_fresh_review_prompt_is_reported() {
+    let w = world(true);
+    w.fake.queue_fail("agent-read", "error-agent-missing.txt");
+    let err = w
+        .orch(&cfg())
+        .run(&w.repo, "add a login page", false)
+        .unwrap_err();
+    assert!(
+        matches!(err, igris_core::orchestrate::OrchError::Herdr(e) if e.code == "agent_not_found")
+    );
+    assert_eq!(reviewer_prompts(&w), 1);
+}
+
+const CODEX_STARTING: &str = "GPT-6-Astra default\nWaiting for startup  · esc cancel\n";
+
+#[test]
+fn codex_startup_settles_before_the_review_prompt() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read-visible", CODEX_STARTING);
+    w.fake.on_raw("agent-read-visible", "› ");
+    w.fake.on_raw("agent-read", APPROVE);
+    let c = cfg();
+    let start = std::time::Instant::now();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(reviewer_prompts(&w), 1);
+    assert!(start.elapsed() >= std::time::Duration::from_millis(2500));
+}
+
+#[test]
+fn codex_startup_that_has_not_settled_blocks_without_sending_the_review_prompt() {
+    let w = world(true);
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    w.fake.on_raw("agent-read", APPROVE);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+    assert!(
+        first.reason.contains("Waiting for startup"),
+        "{}",
+        first.reason
+    );
+    assert_eq!(reviewer_prompts(&w), 0);
+    let events = igris_core::events::read(&w.home, &first.id).unwrap();
+    let blocked: serde_json::Value = events
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|event| event["event"] == "blocked")
+        .unwrap();
+    assert_eq!(blocked["reason"], first.reason);
+
+    w.fake.on_raw("agent-read-visible", "› ");
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(reviewer_prompts(&w), 1);
+}
+
+#[test]
+fn continue_checks_the_codex_reviewer_pane_after_config_changes_to_claude() {
+    let w = world(true);
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    let started = cfg();
+    let first = w
+        .orch(&started)
+        .run(&w.repo, "add a login page", false)
+        .unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+
+    w.fake.on_raw(
+        "agent-get",
+        &format!(
+            r#"{{"result":{{"agent":{{"agent":"codex","cwd":{},"pane_id":"w2:p2"}}}}}}"#,
+            serde_json::to_string(&w.wt).unwrap()
+        ),
+    );
+    let mut changed = cfg();
+    changed.agents.reviewer = "claude".into();
+    w.fake.on_raw("agent-read", APPROVE);
+    let o = w.orch(&changed);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.stage), (Status::Blocked, Stage::Review));
+    assert!(r.reason.contains("Waiting for startup"));
+    assert_eq!(reviewer_prompts(&w), 0);
+
+    w.fake.on_raw("agent-read-visible", "› ");
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+    assert_eq!(reviewer_prompts(&w), 1);
+}
+
+#[test]
+fn continue_delivers_a_review_fix_that_builder_startup_blocked() {
+    let w = world(true);
+    let mut c = cfg();
+    c.agents.builder = "codex".into();
+    c.agents.reviewer = "claude".into();
+    c.policy.max_review_rounds = 1;
+    w.fake.queue_raw_ok("agent-read-visible", "› ");
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    const FINDING: &str = "Handle an empty cart.";
+    w.fake
+        .queue_raw_ok("agent-read", &format!("@TAG@: CHANGES\n{FINDING}\n"));
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+    assert_eq!(w.count("agent", "prompt"), 2);
+
+    w.fake.on_raw("agent-read-visible", "› ");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.rounds.review), (Status::Done, 1));
+    let prompts: Vec<_> = w
+        .fake
+        .calls()
+        .into_iter()
+        .filter(|call| call[1] == "prompt")
+        .collect();
+    assert!(
+        prompts[2][2].starts_with("ib-") && prompts[2][3].contains(FINDING),
+        "deliver the original fix before asking for another review"
+    );
+}
+
+#[test]
+fn continue_uses_a_late_tagged_fix_reply_without_resending() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nHandle an empty cart.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert!(first.prompt_stalled);
+    assert!(first.fix_prompt.is_some());
+
+    let calls = w.fake.calls();
+    let request = calls.iter().rfind(|call| call[1] == "prompt").unwrap();
+    let tag = request[3]
+        .split_whitespace()
+        .find_map(|word| word.strip_suffix(':').filter(|tag| tag.starts_with("FIX-")))
+        .unwrap();
+    w.fake
+        .queue_raw_ok("agent-read", &format!("● {tag}: DONE\n"));
+    w.fake.on_raw("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.rounds.review), (Status::Done, 1));
+    assert_eq!(r.fix_prompt, None);
+    assert_eq!(w.count("agent", "prompt"), 4, "one fix prompt total");
+}
+
+#[test]
+fn continue_repeats_review_when_an_unsent_fix_targets_an_old_head() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-not-ready.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nOld finding.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+    assert_eq!(first.pending, None);
+    assert!(!first.prompt_stalled);
+
+    git(&w.wt, &["commit", "--allow-empty", "-qm", "new head"]);
+    w.fake.on_raw("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.rounds.review), (Status::Done, 0));
+    assert_eq!(reviewer_prompts(&w), 2);
+    assert_eq!(w.count("agent", "prompt"), 4, "no stale fix was delivered");
+    assert_ne!(r.reviewed_sha, first.review_head);
+}
+
+#[test]
+fn continue_rechecks_an_unsent_fix_and_skips_it_if_checks_now_pass() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-not-ready.txt");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    w.fake.queue_raw_ok("pane-wait-output", RED);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Checks)
+    );
+    assert_eq!(first.pending, None);
+    assert!(!first.prompt_stalled);
+
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.rounds.fix), (Status::Done, 0));
+    assert_eq!(w.count("pane", "run"), 2);
+    assert_eq!(w.count("agent", "prompt"), 3, "no stale fix was delivered");
+}
+
+#[test]
+fn continue_delivers_a_check_fix_that_builder_startup_blocked() {
+    let w = world(true);
+    let mut c = cfg();
+    c.agents.builder = "codex".into();
+    c.agents.reviewer = "claude".into();
+    c.policy.max_fix_rounds = 1;
+    w.fake.queue_raw_ok("agent-read-visible", "› ");
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake
+        .queue_raw_ok("pane-wait-output", RED)
+        .queue_raw_ok("pane-wait-output", RED)
+        .queue_raw_ok("pane-wait-output", RED);
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Checks)
+    );
+    assert_eq!(w.count("agent", "prompt"), 2);
+
+    w.fake.on_raw("agent-read-visible", "› ");
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.rounds.fix), (Status::Failed, 1));
+    let calls = w.fake.calls();
+    let prompts: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| call[1] == "prompt")
+        .collect();
+    assert_eq!(prompts.len(), 3);
+    let (fix_index, fix) = prompts[2];
+    assert!(fix[2].starts_with("ib-") && fix[3].contains("failed with exit 1"));
+    assert_eq!(
+        calls[..fix_index]
+            .iter()
+            .filter(|call| call[1] == "run")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn codex_startup_on_continue_keeps_the_stalled_review_tag() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "add a login page", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    let still_starting = o.resume(&first.id).unwrap();
+    assert_eq!(still_starting.status, Status::Blocked);
+    assert_eq!(still_starting.review_tag, first.review_tag);
+
+    w.fake.on_raw("agent-read-visible", "› ");
+    let tag = first.review_tag.as_deref().unwrap();
+    w.fake.on_raw("agent-read", &format!("{tag}: APPROVE\n"));
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!(r.status, Status::Done, "{}", r.reason);
+    assert_eq!(reviewer_prompts(&w), 1);
 }
 
 fn blocked_run(w: &World, c: &Config, config: Option<&str>) -> igris_core::orchestrate::Report {
@@ -297,6 +757,7 @@ fn the_yes_sentence_repeats_the_config_path_before_the_flag() {
     let w = world(true);
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let r = w
         .orch_with(&cfg(), Some(PathBuf::from("/cfg/solo.toml")))
         .run(&w.repo, "add a login page", false)
@@ -363,6 +824,7 @@ fn resume_picks_up_a_blocked_run_without_creating_a_second_worktree() {
     let w = world(true);
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let c = cfg();
     let o = w.orch(&c);
     let r = o.run(&w.repo, "add a login page", false).unwrap();
@@ -595,6 +1057,7 @@ fn a_claude_trust_prompt_names_claude_and_quotes_the_dialog() {
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on("agent-get", "agent-get-blocked.json");
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let r = w
         .orch(&cfg())
         .run(&w.repo, "add a login page", false)
@@ -608,7 +1071,9 @@ fn a_claude_trust_prompt_names_claude_and_quotes_the_dialog() {
 fn the_configured_agent_is_named_when_herdr_cannot_say() {
     let w = world(true);
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
-    w.fake.on("agent-read", "agent-read-blocked.txt"); // no agent-get fixture: the call fails
+    // No agent-get fixture: the call fails.
+    w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let r = w
         .orch(&cfg())
         .run(&w.repo, "add a login page", false)
@@ -674,6 +1139,7 @@ fn a_resume_with_a_changed_config_keeps_the_reviewer_that_started() {
     w.fake
         .queue_fail("agent-start", "error-agent-not-ready.txt"); // the codex reviewer is blocked
     w.fake.on("agent-read", "agent-read-blocked.txt");
+    w.fake.on("agent-read-visible", "agent-read-blocked.txt");
     let started = cfg(); // builder claude, reviewer codex
     let r = w
         .orch(&started)
@@ -727,6 +1193,7 @@ fn keys_sent(w: &World) -> Vec<String> {
 fn builder_blocked(w: &World, screen: &str, same_folder: bool) -> igris_core::orchestrate::Report {
     w.fake.fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on_raw("agent-read", screen);
+    w.fake.on_raw("agent-read-visible", screen);
     agent_get(w, "agent-get-blocked.json", same_folder);
     let r = w
         .orch(&cfg())
@@ -745,6 +1212,7 @@ fn reviewer_blocked(w: &World, screen: &str) -> igris_core::orchestrate::Report 
     w.fake
         .queue_fail("agent-start", "error-agent-not-ready.txt");
     w.fake.on_raw("agent-read", screen);
+    w.fake.on_raw("agent-read-visible", screen);
     agent_get(w, "agent-get-codex-blocked.json", true);
     let r = w
         .orch(&cfg())
@@ -760,8 +1228,9 @@ fn reviewer_blocked(w: &World, screen: &str) -> igris_core::orchestrate::Report 
 fn dialog_then_ready(w: &World, dialog: &str) {
     w.fake.on("agent-start", "agent-start-ok.json");
     w.fake.on_raw("agent-send-keys", KEYS_OK);
-    w.fake.queue_raw_ok("agent-read", dialog); // the screen before the keys
-    w.fake.on_raw("agent-read", APPROVE); // after the keys, and the reviewer's answer
+    w.fake.queue_raw_ok("agent-read-visible", dialog); // the screen before the keys
+    w.fake.on_raw("agent-read-visible", ""); // after the keys
+    w.fake.on_raw("agent-read", APPROVE);
 }
 
 #[test]
@@ -887,7 +1356,7 @@ fn yes_reports_a_dialog_that_is_still_on_screen_after_the_keys_and_does_not_retr
     let r = builder_blocked(&w, &claude, true);
     w.fake.on("agent-start", "agent-start-ok.json");
     w.fake.on_raw("agent-send-keys", KEYS_OK);
-    w.fake.on_raw("agent-read", &claude); // the dialog never goes away
+    w.fake.on_raw("agent-read-visible", &claude); // the dialog never goes away
     let r = w.orch(&cfg()).resume_with(&r.id, true).unwrap();
     assert_eq!(r.status, Status::Blocked);
     assert!(r.reason.contains("still on screen"), "{}", r.reason);
@@ -1564,4 +2033,346 @@ fn a_write_torn_inside_a_multibyte_character_hides_no_other_event() {
         .map(|v| v["event"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(good, ["decided", "needs_approval", "failed"]);
+}
+
+#[test]
+fn stalled_build_waits_before_reading_or_retrying() {
+    let w = world(true);
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    let before = w.fake.calls().len();
+    w.fake.queue_fail("agent-wait", "error-wait-timeout.txt");
+    let blocked = o.resume(&first.id).unwrap();
+    assert_eq!(blocked.status, Status::Blocked);
+    assert_eq!(w.count("agent", "prompt"), 1);
+    let calls = w.fake.calls();
+    let resumed = &calls[before..];
+    let wait = resumed
+        .iter()
+        .position(|call| call[0] == "agent" && call[1] == "wait")
+        .expect("wait for the stalled builder");
+    assert!(
+        !resumed[..wait]
+            .iter()
+            .any(|call| call[0] == "agent" && call[1] == "read" && call[2].starts_with("ib-"))
+    );
+}
+
+#[test]
+fn stalled_build_accepts_done_with_details_but_not_an_echo_or_partial_word() {
+    for (reply, expected) in [
+        ("● {tag}: DONE committed abc123", 2),
+        ("● {tag}:\tDONE committed abc123", 2),
+        ("● {tag}:   DONE committed abc123", 2),
+        ("❯ Finish with {tag}: DONE", 3),
+        ("{tag}: DONEWORK", 3),
+    ] {
+        let w = world(true);
+        w.fake
+            .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+        w.fake.on_raw("agent-read", LIMIT_SCREEN);
+        let c = cfg();
+        let o = w.orch(&c);
+        let first = o.run(&w.repo, "fix the cart", false).unwrap();
+        w.fake.queue_raw_ok(
+            "agent-read",
+            &reply.replace("{tag}", first.build_tag.as_deref().unwrap()),
+        );
+        w.fake.queue_raw_ok("agent-read", APPROVE);
+        assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+        assert_eq!(w.count("agent", "prompt"), expected, "{reply}");
+    }
+}
+
+#[test]
+fn legacy_stalled_build_resumes_after_cleaning_worktree() {
+    for committed in [false, true] {
+        let w = world(false);
+        w.fake
+            .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+        w.fake.on_raw("agent-read", LIMIT_SCREEN);
+        let c = cfg();
+        let o = w.orch(&c);
+        let mut first = o.run(&w.repo, "fix the cart", false).unwrap();
+        first.build_tag = None;
+        first.build_head = None;
+        igris_core::orchestrate::save_report(&w.home, &first).unwrap();
+        fs::write(w.wt.join("new.txt"), "work").unwrap();
+        let blocked = o.resume(&first.id).unwrap();
+        assert_eq!(blocked.status, Status::Blocked);
+        assert!(blocked.next.contains("commit") && blocked.next.contains("discard"));
+        if committed {
+            git(&w.wt, &["add", "."]);
+            git(&w.wt, &["commit", "-qm", "finish"]);
+        } else {
+            fs::remove_file(w.wt.join("new.txt")).unwrap();
+        }
+        w.fake.on_raw("agent-read", APPROVE);
+        let result = o.resume(&first.id).unwrap();
+        assert_ne!(result.status, Status::Blocked, "{}", result.reason);
+        assert_eq!(w.count("agent", "prompt"), 2);
+    }
+}
+
+#[test]
+fn legacy_stalled_build_blocks_once_for_a_clean_moved_head() {
+    let w = world(true);
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let mut first = o.run(&w.repo, "fix the cart", false).unwrap();
+    first.build_tag = None;
+    first.build_head = None;
+    igris_core::orchestrate::save_report(&w.home, &first).unwrap();
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Blocked);
+    w.fake.on_raw("agent-read", APPROVE);
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+    assert_eq!(w.count("agent", "prompt"), 2);
+}
+
+#[test]
+fn legacy_build_retry_records_a_baseline_if_it_stalls_again() {
+    let w = world(false);
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let mut first = o.run(&w.repo, "fix the cart", false).unwrap();
+    first.build_tag = None;
+    first.build_head = None;
+    igris_core::orchestrate::save_report(&w.home, &first).unwrap();
+    let retried = o.resume(&first.id).unwrap();
+    assert!(retried.prompt_stalled && retried.build_head.is_some());
+    let again = o.resume(&first.id).unwrap();
+    assert_eq!(again.status, Status::Failed, "{}", again.reason);
+    assert_eq!(w.count("agent", "prompt"), 3);
+}
+
+#[test]
+fn build_baseline_is_taken_after_startup() {
+    let w = world(true);
+    let mut c = cfg();
+    c.agents.builder = "codex".into();
+    c.agents.reviewer = "claude".into();
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert_eq!(first.status, Status::Blocked);
+    git(
+        &w.wt,
+        &["commit", "--allow-empty", "-qm", "before delivery"],
+    );
+    w.fake.on_raw("agent-read-visible", "› ");
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let stalled = o.resume(&first.id).unwrap();
+    assert!(stalled.prompt_stalled);
+    w.fake.on_raw("agent-read", APPROVE);
+    let result = o.resume(&first.id).unwrap();
+    assert_eq!(result.status, Status::Done, "{}", result.reason);
+}
+
+#[test]
+fn clean_commit_checkpoint_survives_an_interrupted_transition() {
+    let w = world(true);
+    fs::write(w.wt.join("dirty.txt"), "unfinished").unwrap();
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let mut first = o.run(&w.repo, "fix the cart", false).unwrap();
+    git(&w.wt, &["add", "."]);
+    git(&w.wt, &["commit", "-qm", "finish"]);
+    first.base = "missing-branch".into();
+    igris_core::orchestrate::save_report(&w.home, &first).unwrap();
+    assert!(o.resume(&first.id).is_err());
+    let saved: igris_core::orchestrate::Report = serde_json::from_slice(
+        &fs::read(w.home.join("tasks").join(format!("{}.json", first.id))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved.stage, Stage::Build);
+    assert!(saved.commit_tag.is_some());
+}
+
+#[test]
+fn resumed_review_fix_rechecks_head_after_startup_wait() {
+    let w = world(true);
+    let mut c = cfg();
+    c.agents.builder = "codex".into();
+    c.agents.reviewer = "claude".into();
+    w.fake.queue_raw_ok("agent-read-visible", "› ");
+    w.fake.on_raw("agent-read-visible", CODEX_STARTING);
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nOld finding.\n");
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert_eq!(first.status, Status::Blocked);
+    w.fake.queue_raw_ok("agent-read-visible", CODEX_STARTING);
+    w.fake.on_raw("agent-read-visible", "› ");
+    w.fake.on_raw("agent-read", APPROVE);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            git(&w.wt, &["commit", "--allow-empty", "-qm", "during startup"]);
+        });
+        let result = o.resume(&first.id).unwrap();
+        assert_eq!(result.status, Status::Done, "{}", result.reason);
+        assert_eq!(result.rounds.review, 0);
+    });
+    assert_eq!(reviewer_prompts(&w), 2);
+    assert!(
+        !w.fake
+            .calls()
+            .iter()
+            .filter(|call| call[1] == "prompt")
+            .skip(2)
+            .any(|call| call[3].contains("Old finding"))
+    );
+}
+
+#[test]
+fn stalled_review_fix_rechecks_changed_head_even_if_pane_read_fails() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nOld finding.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    git(&w.wt, &["commit", "--allow-empty", "-qm", "new head"]);
+    w.fake.queue_fail("agent-read", "error-agent-missing.txt");
+    w.fake.on_raw("agent-read", APPROVE);
+    let result = o.resume(&first.id).unwrap();
+    assert_eq!((result.status, result.rounds.review), (Status::Done, 0));
+    assert_eq!(reviewer_prompts(&w), 2);
+    assert_eq!(w.count("agent", "prompt"), 4);
+}
+
+#[test]
+fn stalled_check_fix_reruns_checks_before_retrying() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    w.fake.queue_raw_ok("pane-wait-output", RED);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    let result = o.resume(&first.id).unwrap();
+    assert_eq!((result.status, result.rounds.fix), (Status::Done, 0));
+    assert_eq!(w.count("pane", "run"), 2);
+    assert_eq!(w.count("agent", "prompt"), 3);
+}
+
+#[test]
+fn stalled_commit_reminder_waits_and_does_not_resend_the_build() {
+    let w = world(true);
+    fs::write(w.wt.join("dirty.txt"), "unfinished").unwrap();
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    w.fake.queue_fail("agent-wait", "error-wait-timeout.txt");
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Blocked);
+    assert_eq!(w.count("agent", "prompt"), 2);
+    git(&w.wt, &["add", "."]);
+    git(&w.wt, &["commit", "-qm", "finish"]);
+    w.fake.on_raw("agent-read", APPROVE);
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+    assert_eq!(w.count("agent", "prompt"), 3);
+}
+
+#[test]
+fn stalled_fix_accepts_done_with_details() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nFinding.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    w.fake.queue_raw_ok(
+        "agent-read",
+        &format!(
+            "● {}: DONE committed abc123",
+            first.fix_tag.as_deref().unwrap()
+        ),
+    );
+    w.fake.on_raw("agent-read", APPROVE);
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+    assert_eq!(w.count("agent", "prompt"), 4);
+}
+
+#[test]
+fn stalled_review_fix_with_dirty_worktree_repeats_review() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nOld finding.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    fs::write(w.wt.join("dirty.txt"), "unfinished").unwrap();
+    w.fake.on_raw("agent-read", APPROVE);
+    let result = o.resume(&first.id).unwrap();
+    assert_eq!(result.status, Status::Failed);
+    assert_eq!(result.rounds.review, 0);
+    let calls = w.fake.calls();
+    assert!(
+        !calls
+            .iter()
+            .filter(|call| call[1] == "prompt")
+            .skip(3)
+            .any(|call| call[3].contains("Old finding"))
+    );
+}
+
+#[test]
+fn stalled_build_does_not_retry_after_the_worktree_changes() {
+    for dirty in [false, true] {
+        let w = world(true);
+        w.fake
+            .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+        w.fake.on_raw("agent-read", LIMIT_SCREEN);
+        let c = cfg();
+        let o = w.orch(&c);
+        let first = o.run(&w.repo, "fix the cart", false).unwrap();
+        if dirty {
+            fs::write(w.wt.join("unfinished.txt"), "unfinished").unwrap();
+        } else {
+            git(&w.wt, &["commit", "--allow-empty", "-qm", "new head"]);
+        }
+        let result = o.resume(&first.id).unwrap();
+        assert_eq!(result.status, Status::Blocked);
+        assert_eq!(w.count("agent", "prompt"), 1);
+    }
 }
