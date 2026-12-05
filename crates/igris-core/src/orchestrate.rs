@@ -738,6 +738,7 @@ impl Orchestrator<'_> {
                 return Ok(());
             }
             r.stage = Stage::Review;
+            r.commit_tag = None;
             self.save(r)?;
         }
         if r.stage != Stage::Build && !self.resume_fix(r)? {
@@ -785,10 +786,27 @@ impl Orchestrator<'_> {
         if !resuming && who == "builder" && !self.ready_to_prompt(r, who)? {
             return Ok(false);
         }
+        if !resuming
+            && who == "builder"
+            && r.fix_prompt.is_some()
+            && r.stage == Stage::Review
+            && (r.review_head.as_deref() != Some(git_head(&r.worktree)?.as_str())
+                || !dirty_files(&r.worktree)?.is_empty())
+        {
+            self.discard_fix(r)?;
+            return Ok(true);
+        }
         let stalled = r.prompt_stalled && r.waiting.as_deref() == Some(who);
         let res = if resuming {
             self.herdr.wait(&name, ms)
         } else {
+            if who == "builder"
+                && r.stage == Stage::Build
+                && r.commit_tag.is_none()
+                && (!stalled || r.build_head.is_none())
+            {
+                r.build_head = Some(git_head(&r.worktree)?);
+            }
             if stalled {
                 r.prompt_stalled = false;
             }
@@ -907,11 +925,7 @@ impl Orchestrator<'_> {
         {
             return Ok(true);
         }
-        self.blocked(r, who)?;
-        r.reason = format!("the {who} (Codex) showed Waiting for startup");
-        r.next = format!("wait for the input box, then run `{}`", continue_command(r));
-        self.save(r)?;
-        Ok(false)
+        self.blocked_with_startup(r, who, true)
     }
 
     fn agent_kind(&self, r: &Report, who: &str) -> String {
@@ -930,6 +944,15 @@ impl Orchestrator<'_> {
     }
 
     fn blocked(&self, r: &mut Report, who: &str) -> Result<bool, OrchError> {
+        self.blocked_with_startup(r, who, false)
+    }
+
+    fn blocked_with_startup(
+        &self,
+        r: &mut Report,
+        who: &str,
+        startup: bool,
+    ) -> Result<bool, OrchError> {
         let name = Self::agent_name(r, who);
         let screen = self.herdr.read(&name, 40).unwrap_or_default();
         let kind = self.agent_kind(r, who);
@@ -965,6 +988,10 @@ impl Orchestrator<'_> {
                 continue_command(r)
             ),
         };
+        if startup {
+            r.reason = format!("the {who} (Codex) showed Waiting for startup");
+            r.next = format!("wait for the input box, then run `{}`", continue_command(r));
+        }
         self.save(r)?;
         Ok(false)
     }
@@ -1048,30 +1075,55 @@ impl Orchestrator<'_> {
         if stalled && !self.wait_for_stalled(r, "builder")? {
             return Ok(false);
         }
-        let late_done = stalled
-            && r.build_tag
-                .as_deref()
-                .is_some_and(|tag| self.builder_replied_done(r, tag));
+        let legacy = stalled && r.build_tag.is_none();
+        let base_head = if legacy {
+            Some(
+                crate::git::run(&r.worktree, &["rev-parse", "--verify", &r.base])
+                    .map_err(OrchError::Git)?
+                    .trim()
+                    .to_string(),
+            )
+        } else {
+            None
+        };
+        let head = git_head(&r.worktree)?;
+        let legacy_committed = legacy
+            && r.build_head.is_some()
+            && dirty_files(&r.worktree)?.is_empty()
+            && Some(&head) != base_head.as_ref();
+        let late_done = legacy_committed
+            || stalled
+                && r.build_tag
+                    .as_deref()
+                    .is_some_and(|tag| self.builder_replied_done(r, tag));
         if stalled
             && !late_done
-            && (r.build_head.as_deref() != Some(git_head(&r.worktree)?.as_str())
+            && ((legacy && r.build_head.is_none() && Some(&head) != base_head.as_ref())
+                || (!legacy && r.build_head.as_deref() != Some(head.as_str()))
                 || !dirty_files(&r.worktree)?.is_empty())
         {
+            if legacy {
+                r.build_head = base_head;
+            }
             r.status = Status::Blocked;
             r.reason =
                 "the worktree changed or its original state is unavailable, and the build completion reply is missing"
                     .into();
-            r.next = format!(
-                "check the builder's work and completion reply in Herdr, then run `{}`",
-                continue_command(r)
-            );
+            r.next = if legacy {
+                format!(
+                    "commit or discard the worktree changes, then run `{}`",
+                    continue_command(r)
+                )
+            } else {
+                format!(
+                    "check the builder's work and add its completion reply in Herdr, then run `{}`",
+                    continue_command(r)
+                )
+            };
             self.save(r)?;
             return Ok(false);
         }
         if !late_done {
-            if r.build_tag.is_none() {
-                r.build_head = Some(git_head(&r.worktree)?);
-            }
             let tag = r
                 .build_tag
                 .get_or_insert_with(|| format!("BUILD-{}", hex4()));
@@ -1094,12 +1146,13 @@ impl Orchestrator<'_> {
             return self.fail(r, "the builder made no changes".into());
         }
         r.stage = Stage::Review;
+        r.commit_tag = None;
         self.save(r)?;
         Ok(true)
     }
 
     fn builder_replied_done(&self, r: &Report, tag: &str) -> bool {
-        let done = format!("{tag}: DONE");
+        let prefix = format!("{tag}:");
         self.herdr
             .read(&Self::agent_name(r, "builder"), 300)
             .is_ok_and(|out| {
@@ -1108,11 +1161,17 @@ impl Orchestrator<'_> {
                         .trim_start()
                         .trim_start_matches(['●', '•', '⏺'])
                         .trim_start();
-                    line.strip_prefix(&done).is_some_and(|tail| {
-                        tail.chars()
-                            .next()
-                            .is_none_or(|c| !c.is_alphanumeric() && c != '_')
-                    })
+                    line.strip_prefix(&prefix)
+                        .and_then(|tail| {
+                            let trimmed = tail.trim_start();
+                            (trimmed.len() < tail.len()).then_some(trimmed)
+                        })
+                        .and_then(|tail| tail.strip_prefix("DONE"))
+                        .is_some_and(|tail| {
+                            tail.chars()
+                                .next()
+                                .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+                        })
                 })
             })
     }
@@ -1125,7 +1184,9 @@ impl Orchestrator<'_> {
             if !self.ask(r, "builder", "", timeout)? {
                 return Ok(Some(false));
             }
-            r.commit_tag = None;
+            if r.stage != Stage::Build {
+                r.commit_tag = None;
+            }
         } else if r.commit_tag.is_some()
             && r.prompt_stalled
             && r.waiting.as_deref() == Some("builder")
@@ -1137,14 +1198,16 @@ impl Orchestrator<'_> {
                 .commit_tag
                 .as_deref()
                 .is_some_and(|tag| self.builder_replied_done(r, tag));
-            if replied {
+            if replied && r.stage != Stage::Build {
                 r.commit_tag = None;
             }
             r.prompt_stalled = false;
         }
         let dirty = dirty_files(&r.worktree)?;
         if dirty.is_empty() {
-            r.commit_tag = None;
+            if r.stage != Stage::Build {
+                r.commit_tag = None;
+            }
             self.save(r)?;
             return Ok(None);
         }
@@ -1158,7 +1221,9 @@ impl Orchestrator<'_> {
         if !self.ask(r, "builder", &nudge, timeout)? {
             return Ok(Some(false));
         }
-        r.commit_tag = None;
+        if r.stage != Stage::Build {
+            r.commit_tag = None;
+        }
         let still = dirty_files(&r.worktree)?;
         if still.is_empty() {
             return Ok(None);
@@ -1428,6 +1493,11 @@ impl Orchestrator<'_> {
 
         // The check result can change even at the same HEAD. Run the stage again to get fresh
         // findings or check output, and release the round reserved for the discarded prompt.
+        self.discard_fix(r)?;
+        Ok(true)
+    }
+
+    fn discard_fix(&self, r: &mut Report) -> Result<(), OrchError> {
         if r.stage == Stage::Review {
             r.rounds.review = r.rounds.review.saturating_sub(1);
             r.verdict = None;
@@ -1439,7 +1509,7 @@ impl Orchestrator<'_> {
         r.fix_tag = None;
         r.prompt_stalled = false;
         self.save(r)?;
-        Ok(true)
+        Ok(())
     }
 
     fn send_fix(&self, r: &mut Report) -> Result<bool, OrchError> {
