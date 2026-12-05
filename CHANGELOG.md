@@ -4,9 +4,13 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+- `igris status` lists each task with its builder and reviewer agents, how long it ran (from its events) and why it stopped, without any agent screen text. The list shows `seconds` as `null` when timing is unavailable, including when the report ID disagrees with its filename or the event file exceeds 1 MiB. `igris status <id>` shows the full report (#120).
+- A run writes its steps to `~/.igris/runs/<id>/events.jsonl` as it goes (decided, build started, files changed, review verdict, checks result, needs approval, blocked, done, failed, merged), and `igris log <id>` prints them; `--follow` keeps printing until the run ends or waits for you. The events never hold an agent's screen text. A task from an older build has no events (#184).
+
 ### Fixed
-- After Herdr reports a stalled prompt, `igris continue` uses a build reply with the current request's completion marker or a matching review verdict for the same commit. If the pane read fails or there is no matching reply, it retries the request. The blocked report saves the recovery state in one write (#216, #225).
-- The startup check follows the agent running in the pane even if the config changes. If Codex is still starting, a queued review or check fix carries over on `continue` in the same round (#225).
+- After Herdr reports a stalled prompt, `igris continue` checks for a matching build or fix completion marker before retrying. For a review or fix it waits for Herdr to report that the agent has settled. A recovered review verdict must match the request and the commit. The blocked report saves the recovery state in one write (#216, #225).
+- The startup check follows the agent running in the pane even if the config changes. On `continue`, IGris reuses queued review findings only when the worktree is clean and still at the reviewed commit. It reruns checks before sending a queued check fix. Discarded fixes use no round (#225).
 - On Windows, Log in, the login check, the API-key store and live checks start `claude` and `codex` by their `.cmd` files, which npm installs. Before, they reported "program not found" (#206).
 - A reviewer that never answers (for example one stopped by a usage limit) ends the task as `failed` with what its pane shows, not only "the reviewer gave no verdict". IGris quotes the screen and does not guess the cause (#75).
 - On Windows the app shows the violet truecolor theme of the README instead of 16 colours: Windows Terminal and the Windows console draw 24-bit colour but never set `COLORTERM`. `NO_COLOR` still turns colour off (#205).

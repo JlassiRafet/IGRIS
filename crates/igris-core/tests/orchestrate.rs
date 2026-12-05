@@ -368,6 +368,33 @@ fn continue_after_a_stalled_reviewer_prompt_uses_the_original_verdict() {
 }
 
 #[test]
+fn continue_does_not_trust_a_stalled_verdict_before_the_reviewer_settles() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+
+    let tag = first.review_tag.as_deref().unwrap();
+    w.fake.on_raw("agent-read", &format!("{tag}: APPROVE\n"));
+    w.fake.queue_fail("agent-wait", "error-wait-timeout.txt");
+    let still_working = o.resume(&first.id).unwrap();
+    assert_eq!(
+        (still_working.status, still_working.stage),
+        (Status::Blocked, Stage::Review)
+    );
+    assert_eq!(still_working.reviewed_sha, None);
+    assert_eq!(w.count("pane", "run"), 0);
+    assert_eq!(reviewer_prompts(&w), 1);
+
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+    assert_eq!(reviewer_prompts(&w), 1);
+}
+
+#[test]
 fn continue_after_a_stalled_reviewer_prompt_resends_if_the_head_moved() {
     let w = world(true);
     w.fake
@@ -539,6 +566,92 @@ fn continue_delivers_a_review_fix_that_builder_startup_blocked() {
 }
 
 #[test]
+fn continue_uses_a_late_tagged_fix_reply_without_resending() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nHandle an empty cart.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert!(first.prompt_stalled);
+    assert!(first.fix_prompt.is_some());
+
+    let calls = w.fake.calls();
+    let request = calls.iter().rfind(|call| call[1] == "prompt").unwrap();
+    let tag = request[3]
+        .split_whitespace()
+        .find_map(|word| word.strip_suffix(':').filter(|tag| tag.starts_with("FIX-")))
+        .unwrap();
+    w.fake
+        .queue_raw_ok("agent-read", &format!("● {tag}: DONE\n"));
+    w.fake.on_raw("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.rounds.review), (Status::Done, 1));
+    assert_eq!(r.fix_prompt, None);
+    assert_eq!(w.count("agent", "prompt"), 4, "one fix prompt total");
+}
+
+#[test]
+fn continue_repeats_review_when_an_unsent_fix_targets_an_old_head() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-not-ready.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nOld finding.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Review)
+    );
+    assert_eq!(first.pending, None);
+    assert!(!first.prompt_stalled);
+
+    git(&w.wt, &["commit", "--allow-empty", "-qm", "new head"]);
+    w.fake.on_raw("agent-read", APPROVE);
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.rounds.review), (Status::Done, 0));
+    assert_eq!(reviewer_prompts(&w), 2);
+    assert_eq!(w.count("agent", "prompt"), 4, "no stale fix was delivered");
+    assert_ne!(r.reviewed_sha, first.review_head);
+}
+
+#[test]
+fn continue_rechecks_an_unsent_fix_and_skips_it_if_checks_now_pass() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-not-ready.txt");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    w.fake.queue_raw_ok("pane-wait-output", RED);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    assert_eq!(
+        (first.status, first.stage),
+        (Status::Blocked, Stage::Checks)
+    );
+    assert_eq!(first.pending, None);
+    assert!(!first.prompt_stalled);
+
+    let r = o.resume(&first.id).unwrap();
+    assert_eq!((r.status, r.rounds.fix), (Status::Done, 0));
+    assert_eq!(w.count("pane", "run"), 2);
+    assert_eq!(w.count("agent", "prompt"), 3, "no stale fix was delivered");
+}
+
+#[test]
 fn continue_delivers_a_check_fix_that_builder_startup_blocked() {
     let w = world(true);
     let mut c = cfg();
@@ -549,6 +662,7 @@ fn continue_delivers_a_check_fix_that_builder_startup_blocked() {
     w.fake.on_raw("agent-read-visible", CODEX_STARTING);
     w.fake.queue_raw_ok("agent-read", APPROVE);
     w.fake
+        .queue_raw_ok("pane-wait-output", RED)
         .queue_raw_ok("pane-wait-output", RED)
         .queue_raw_ok("pane-wait-output", RED);
     let o = w.orch(&c);
@@ -562,18 +676,22 @@ fn continue_delivers_a_check_fix_that_builder_startup_blocked() {
     w.fake.on_raw("agent-read-visible", "› ");
     let r = o.resume(&first.id).unwrap();
     assert_eq!((r.status, r.rounds.fix), (Status::Failed, 1));
-    let prompts: Vec<_> = w
-        .fake
-        .calls()
-        .into_iter()
-        .filter(|call| call[1] == "prompt")
+    let calls = w.fake.calls();
+    let prompts: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| call[1] == "prompt")
         .collect();
+    assert_eq!(prompts.len(), 3);
+    let (fix_index, fix) = prompts[2];
+    assert!(fix[2].starts_with("ib-") && fix[3].contains("failed with exit 1"));
     assert_eq!(
-        prompts.len(),
-        3,
-        "deliver the original fix before repeating the checks"
+        calls[..fix_index]
+            .iter()
+            .filter(|call| call[1] == "run")
+            .count(),
+        2
     );
-    assert!(prompts[2][2].starts_with("ib-") && prompts[2][3].contains("failed with exit 1"));
 }
 
 #[test]
@@ -1743,4 +1861,169 @@ fn the_reviewer_prompt_offers_cannot() {
         .find(|c| c[1] == "prompt" && c[2].starts_with("ir-"))
         .unwrap();
     assert!(asked[3].contains("CANNOT"), "{}", asked[3]);
+}
+
+/// The lines of a run's event file as JSON, in the order written.
+fn events(w: &World, id: &str) -> Vec<serde_json::Value> {
+    let path = w.home.join("runs").join(id).join("events.jsonl");
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn names(events: &[serde_json::Value]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|e| e["event"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_run_writes_its_steps_in_order_and_ends_with_done() {
+    let w = world(true);
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    let c = cfg();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    let ev = events(&w, &r.id);
+    assert_eq!(
+        names(&ev),
+        [
+            "decided",
+            "build_started",
+            "files_changed",
+            "review_verdict",
+            "checks_result",
+            "done"
+        ]
+    );
+    assert_eq!(ev[0]["run"], r.id.as_str());
+    assert!(ev[0]["decisions"]["needs_approval"].is_string());
+    assert_eq!(ev[2]["files"][0], "a.txt");
+    assert_eq!(ev[3]["verdict"], "approve");
+    assert_eq!(ev[4]["exit"], 0);
+    assert!(ev.iter().all(|e| e["ts"].as_u64().is_some()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: PathBuf| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode(w.home.join("runs").join(&r.id).join("events.jsonl")),
+            0o600
+        );
+        assert_eq!(mode(w.home.join("runs").join(&r.id)), 0o700);
+    }
+}
+
+#[test]
+fn a_failed_run_ends_with_a_failure_event_that_holds_no_screen_text() {
+    let w = world(true);
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let r = w.orch(&c).run(&w.repo, "add a login page", false).unwrap();
+    assert!(
+        r.reason.contains("usage limit"),
+        "the report keeps the screen"
+    );
+    let ev = events(&w, &r.id);
+    let last = ev.last().unwrap();
+    assert_eq!(last["event"], "failed");
+    let reason = last["reason"].as_str().unwrap();
+    assert!(reason.contains("no verdict"), "{reason}");
+    assert!(
+        !reason.contains("usage limit"),
+        "screen text leaked: {reason}"
+    );
+}
+
+#[test]
+fn a_risky_task_that_waits_for_a_yes_says_so_in_its_events() {
+    let w = world(true);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "rotate the auth token in the migration", false)
+        .unwrap();
+    assert_eq!(r.status, Status::NeedsApproval);
+    let ev = events(&w, &r.id);
+    assert_eq!(names(&ev), ["decided", "needs_approval"]);
+    assert!(ev[1]["reason"].as_str().unwrap().contains("risky"));
+}
+
+#[test]
+fn a_second_round_of_changes_is_an_event_although_the_verdict_stays() {
+    let w = world(true);
+    let c = cfg();
+    let mut b = w
+        .orch(&c)
+        .run(&w.repo, "rotate the auth token in the migration", false)
+        .unwrap();
+    b.verdict = Some("changes".into());
+    b.rounds.review = 1;
+    let mut a = b.clone();
+    a.rounds.review = 2;
+    let v = igris_core::events::derive(Some(&b), &a);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(
+        (v[0].0, v[0].1["round"].clone()),
+        ("review_verdict", 2.into())
+    );
+}
+
+#[test]
+fn an_event_after_a_failed_half_write_starts_on_its_own_line() {
+    use std::io::Write;
+    let w = world(true);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "rotate the auth token in the migration", false)
+        .unwrap();
+    let file = w.home.join("runs").join(&r.id).join("events.jsonl");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap()
+        .write_all(b"{\"ev")
+        .unwrap();
+    let mut later = r.clone();
+    later.status = Status::Failed;
+    igris_core::events::record(&w.home, Some(&r), &later);
+    let text = fs::read_to_string(&file).unwrap();
+    let last = text.lines().last().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(last).unwrap()["event"],
+        "failed",
+        "{text}"
+    );
+}
+
+#[test]
+fn a_write_torn_inside_a_multibyte_character_hides_no_other_event() {
+    use std::io::Write;
+    let w = world(true);
+    let c = cfg();
+    let r = w
+        .orch(&c)
+        .run(&w.repo, "rotate the auth token in the migration", false)
+        .unwrap();
+    let file = w.home.join("runs").join(&r.id).join("events.jsonl");
+    // The first byte of a two-byte character, then nothing: invalid UTF-8.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .unwrap()
+        .write_all(b"{\"reason\":\"caf\xC3")
+        .unwrap();
+    let mut later = r.clone();
+    later.status = Status::Failed;
+    igris_core::events::record(&w.home, Some(&r), &later);
+    let text = igris_core::events::read(&w.home, &r.id).expect("the file is still readable");
+    let good: Vec<String> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .map(|v| v["event"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(good, ["decided", "needs_approval", "failed"]);
 }

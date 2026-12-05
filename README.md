@@ -139,15 +139,17 @@ IGris decides how risky the task is, starts the builder in its own worktree, has
 | `1` | The command could not run. |
 | `2` | Wrong use. |
 
+While a task runs, `igris log <id> --follow` prints its steps as they happen, one JSON object per line (decided, build started, files changed, review verdict, checks result, and how it ended). Without `--follow` it prints what is there. The events never hold an agent's screen text; they are written to `~/.igris/runs/<id>/events.jsonl`, readable by you alone on Linux and macOS, and the format is in `crates/igris-core/src/events.rs`. A task from an older build has none.
+
 <p align="center"><img src="preview/how-it-runs.gif" alt="One task from request to report: decide, build, review, check"></p>
 
 **Risky work asks first.** Words like migration, auth, token, SQL or release stop a task before any work and ask. A finished task that touches risky files (`.env`, SQL, migrations, auth, `igris.toml`, `.github`) ends as `needs_approval`, and `igris merge <id> --approved` is your yes. The lists live in `igris.toml`, so you can change them for your project. A config that sets its own lists keeps them, so add the newer words and paths to an existing config.
 
 **Blocked.** An agent sometimes asks a question in its pane, for example whether to trust a folder. IGris reports `blocked`. Answer in Herdr, then run `igris continue <id>`. With `--yes`, IGris answers the known folder-trust dialogs for you; any other question is always yours. Codex in its default mode can ask before it runs its own commit, which ends the task as `blocked` near the end: answer in its pane and run `igris continue <id>`. `--yes` does not answer that question. IGris never changes an agent's permission mode.
 
-**Stalled prompts.** If Herdr accepts a prompt but sees no activity within five seconds, IGris reports a stall. Check the pane, then run `igris continue <id>`. It uses the build reply with the current request's completion marker, or the matching review verdict for the same commit, if it can read one from the pane. Otherwise it sends a fresh prompt.
+**Stalled prompts.** If Herdr accepts a prompt but sees no activity within five seconds, IGris reports a stall. Check the pane, then run `igris continue <id>`. It looks for the current request's completion marker before retrying a build or fix. For a stalled review or fix, it waits for Herdr to report that the agent has settled. A recovered review verdict must match the request and the same commit.
 
-**Codex startup.** If the agent running in the pane still shows “Waiting for startup” after a short wait, IGris blocks before sending a new prompt. Wait for its input box, then run `igris continue <id>`. A review or check fix that was blocked before delivery carries over in the same round.
+**Codex startup.** If the agent running in the pane still shows “Waiting for startup” after a short wait, IGris blocks before sending a new prompt. Wait for its input box, then run `igris continue <id>`. Before delivering a queued fix, IGris reuses review findings only for the same clean commit and reruns failed checks to get a fresh result. A discarded fix uses no round.
 
 **A reviewer that cannot review.** If the reviewer cannot read the work at all (a usage limit, a folder that does not exist, commands it is not allowed to run), it answers `CANNOT` with its reason. That is not a request for changes: no fix round is spent, the builder is not asked to fix anything, and the task is `blocked` with the reviewer's reason in `reason`. Fix the cause, then run `igris continue <id>` to ask the reviewer again.
 
@@ -169,9 +171,12 @@ Results are JSON on stdout, and the exit code says what happened.
 | `igris` | The guided setup. |
 | `igris doctor` | Checks the config, Herdr, the agents and the repository. |
 | `igris run --task "…"` | Runs one task: build, review, check. |
-| `igris status [id]` | Lists tasks, or shows one. |
+| `igris status [id]` | Lists task history with agents, duration and reason, or shows one full report. |
+| `igris log <id> [--follow]` | Prints the events of one run. |
 | `igris continue <id>` | Continues a blocked or interrupted task. |
 | `igris merge <id>` | Merges a finished task into its base branch (fast-forward only). |
+
+The history measures `seconds` between the first and last valid events. It shows `null` if timing is unavailable, including when the report ID disagrees with its filename or the event file exceeds 1 MiB. `igris log <id>` can still print the full event log.
 
 `igris --no-mouse` keeps your terminal's own text selection. Press `?` in the app to see every key.
 

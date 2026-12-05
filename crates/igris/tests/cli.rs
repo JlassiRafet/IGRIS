@@ -935,3 +935,279 @@ fn a_config_flag_on_continue_still_wins_and_no_saved_path_is_announced() {
     assert!(said.contains("has not started"), "{said}");
     assert!(!said.contains("started with"), "{said}");
 }
+
+#[test]
+fn log_prints_the_events_of_a_run_and_follow_returns_at_a_pause() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let o = e.igris(&["log", &id]);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let lines: Vec<Value> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let names: Vec<_> = lines.iter().map(|l| l["event"].as_str().unwrap()).collect();
+    assert_eq!(names, ["decided", "needs_approval"]);
+    // The run waits for a yes: nothing more will come, so following ends at once.
+    let f = e.igris(&["log", &id, "--follow"]);
+    assert_eq!(f.stdout, o.stdout);
+}
+
+#[test]
+fn log_of_a_run_from_before_events_says_so_and_a_bad_id_is_refused() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    fs::remove_dir_all(e.home.join("runs")).unwrap();
+    for follow in [false, true] {
+        let mut args = vec!["log", id.as_str()];
+        if follow {
+            args.push("--follow");
+        }
+        let o = e.igris(&args);
+        assert_eq!(o.status.code(), Some(0));
+        assert!(o.stdout.is_empty());
+        assert!(stderr(&o).contains("no event file"), "{}", stderr(&o));
+    }
+    assert_eq!(e.igris(&["log", "t0-dead"]).status.code(), Some(1));
+    assert_eq!(e.igris(&["log", "../../etc/passwd"]).status.code(), Some(1));
+}
+
+#[test]
+fn log_follow_waits_for_a_running_run_and_stops_when_it_has_ended() {
+    use std::io::Write;
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    edit_report(&e, &id, |r| r["status"] = json!("running"));
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    // An old pause: the run was blocked, then continued, and is running again.
+    fs::write(&file, "{\"event\":\"decided\"}\n{\"event\":\"blocked\"}\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .args(["log", &id, "--follow"])
+        .env("IGRIS_HOME", &e.home)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "an old blocked event ended the follow while the run was running"
+    );
+    let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+    f.write_all(b"{\"event\":\"done\"}\n{\"event\":\"merged\"}\n")
+        .unwrap();
+    edit_report(&e, &id, |r| r["status"] = json!("done"));
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text.lines().count(),
+        4,
+        "every stored line is printed: {text}"
+    );
+}
+
+#[test]
+fn log_follow_waits_for_the_end_event_of_a_report_saved_just_before_it() {
+    use std::io::Write;
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    // The report already says done; the file still ends at an old blocked and `done` is coming.
+    edit_report(&e, &id, |r| r["status"] = json!("done"));
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(&file, "{\"event\":\"decided\"}\n{\"event\":\"blocked\"}\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .args(["log", &id, "--follow"])
+        .env("IGRIS_HOME", &e.home)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "it ended on the old blocked before `done` was written"
+    );
+    let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+    f.write_all(b"{\"event\":\"done\"}\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"done\""));
+}
+
+#[test]
+fn log_follow_gives_up_on_an_end_event_that_was_never_written() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    // The report says failed; the event file stops at the build.
+    edit_report(&e, &id, |r| r["status"] = json!("failed"));
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(&file, "{\"event\":\"build_started\"}\n").unwrap();
+    let t = std::time::Instant::now();
+    let o = e.igris(&["log", &id, "--follow"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        t.elapsed()
+    );
+}
+
+#[test]
+fn log_without_follow_prints_every_line_even_after_an_end_event() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(&file, "{\"event\":\"done\"}\n{\"event\":\"merged\"}\n").unwrap();
+    let o = e.igris(&["log", &id]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 2);
+}
+
+#[test]
+fn log_follow_ends_when_the_reader_of_its_output_goes_away() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    edit_report(&e, &id, |r| r["status"] = json!("running"));
+    let file = e.home.join("runs").join(&id).join("events.jsonl");
+    fs::write(
+        &file,
+        "{\"event\":\"decided\"}\n{\"event\":\"build_started\"}\n",
+    )
+    .unwrap();
+    // The binary runs directly: a path with a space would break a shell pipeline.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_igris"))
+        .args(["log", &id, "--follow"])
+        .env("IGRIS_HOME", &e.home)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The reader takes one line and goes away; the next event is the write that finds the pipe
+    // closed.
+    let mut first = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(child.stdout.take().unwrap()),
+        &mut first,
+    )
+    .unwrap();
+    assert!(first.contains("decided"), "{first}");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    {
+        use std::io::Write;
+        let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+        f.write_all(b"{\"event\":\"review_verdict\"}\n").unwrap();
+    }
+    let t = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if t.elapsed() > std::time::Duration::from_secs(8) {
+            let _ = child.kill();
+            panic!("the follow kept polling after its reader closed the pipe");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn the_status_list_is_a_history_with_agents_duration_and_a_reason_free_of_screen_text() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let row = json_of(&e.igris(&["status"]))[0].clone();
+    assert_eq!(row["builder"], "claude");
+    assert!(row["seconds"].is_u64(), "{row}");
+    assert!(
+        row["reason"].as_str().unwrap().contains("risky"),
+        "a task that waits for a yes says why: {row}"
+    );
+    edit_report(&e, &id, |r| {
+        r["status"] = json!("failed");
+        r["reviewed_by"] = json!("codex");
+        r["reason"] = json!("the reviewer gave no verdict; on screen: sk-secret-pane-text");
+    });
+    let row = json_of(&e.igris(&["status"]))[0].clone();
+    assert_eq!(row["reviewer"], "codex");
+    assert_eq!(row["reason"], "the reviewer gave no verdict");
+    assert!(
+        !row.to_string().contains("sk-secret-pane-text"),
+        "the list holds no screen text"
+    );
+    // The one-task view is the full report and keeps what the pane showed.
+    assert!(
+        json_of(&e.igris(&["status", &id]))["reason"]
+            .as_str()
+            .unwrap()
+            .contains("sk-secret-pane-text")
+    );
+}
+
+#[test]
+fn status_list_leaves_timing_unavailable_when_the_report_id_disagrees_with_its_filename() {
+    let e = env();
+    let report = json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]));
+    let id = report["id"].as_str().unwrap();
+    let mut durations = Vec::new();
+    for wrong_id in ["t0-other", "../x"] {
+        let file = e.home.join("runs").join(wrong_id).join("events.jsonl");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"{\"ts\":100}\n{\"ts\":160}\n").unwrap();
+        edit_report(&e, id, |r| r["id"] = json!(wrong_id));
+
+        let output = e.igris(&["status"]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let rows = json_of(&output);
+        assert_eq!(rows[0]["task"], report["task"]);
+        durations.push(rows[0]["seconds"].clone());
+    }
+    assert_eq!(durations, [Value::Null, Value::Null]);
+}
+
+#[test]
+fn status_list_caps_event_reads_but_explicit_log_prints_the_whole_file() {
+    let e = env();
+    let report = json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]));
+    let id = report["id"].as_str().unwrap();
+    let file = e.home.join("runs").join(id).join("events.jsonl");
+    let first = "{\"ts\":100,\"event\":\"decided\"}";
+    let last = "{\"ts\":160,\"event\":\"done\"}";
+    let padding = " ".repeat(2 * 1024 * 1024);
+    fs::write(file, format!("{first}\n{padding}\n{last}\n")).unwrap();
+
+    let output = e.igris(&["status"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rows = json_of(&output);
+    assert_eq!(rows[0]["id"], id);
+    assert_eq!(rows[0]["seconds"], Value::Null);
+
+    let log = e.igris(&["log", id]);
+    assert!(log.status.success(), "{}", stderr(&log));
+    assert_eq!(
+        String::from_utf8(log.stdout).unwrap(),
+        format!("{first}\n{last}\n")
+    );
+}

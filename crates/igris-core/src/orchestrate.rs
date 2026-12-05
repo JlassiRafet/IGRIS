@@ -111,6 +111,9 @@ pub struct Report {
     /// A review or check fix to deliver or wait for before resuming that stage.
     #[serde(default)]
     pub fix_prompt: Option<String>,
+    /// The queued fix request's completion marker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_tag: Option<String>,
     pub review_tag: Option<String>,
     /// The `--config` file the run was started with, so the printed next step can repeat it.
     #[serde(default)]
@@ -140,6 +143,10 @@ pub struct Report {
     /// The commit the task ended on when it was done: `igris merge` lands this one or nothing.
     #[serde(default)]
     pub head_sha: Option<String>,
+    /// The builder agent's kind, as configured when the task started (`reviewed_by` is the
+    /// reviewer's).
+    #[serde(default)]
+    pub builder: Option<String>,
 }
 
 /// Agent screen text made safe to put in a report: terminal escape sequences and other control
@@ -350,6 +357,7 @@ fn task_path(home: &Path, id: &str) -> PathBuf {
 /// Write the report atomically (temp file, then rename).
 pub fn save_report(home: &Path, r: &Report) -> Result<(), OrchError> {
     let path = task_path(home, &r.id);
+    let before = load_report(home, &r.id).ok();
     crate::private::create_dir_all(path.parent().expect("task path has a parent"))?;
     let tmp = path.with_extension("json.tmp");
     crate::private::file_options()
@@ -357,7 +365,9 @@ pub fn save_report(home: &Path, r: &Report) -> Result<(), OrchError> {
         .truncate(true)
         .open(&tmp)?
         .write_all(serde_json::to_string_pretty(r)?.as_bytes())?;
-    Ok(std::fs::rename(tmp, path)?)
+    std::fs::rename(tmp, path)?;
+    crate::events::record(home, before.as_ref(), r);
+    Ok(())
 }
 
 /// Ids are checked so a crafted id cannot leave the tasks folder.
@@ -377,6 +387,14 @@ pub fn load_report(home: &Path, id: &str) -> Result<Report, OrchError> {
 
 /// Every saved report, oldest first (ids start with the start time).
 pub fn list_reports(home: &Path) -> Result<Vec<Report>, OrchError> {
+    Ok(list_reports_with_ids(home)?
+        .into_iter()
+        .map(|(_, report)| report)
+        .collect())
+}
+
+/// Every saved report with its validated filename stem, oldest first.
+pub fn list_reports_with_ids(home: &Path) -> Result<Vec<(String, Report)>, OrchError> {
     let dir = home.join("tasks");
     let mut ids: Vec<String> = match std::fs::read_dir(&dir) {
         Ok(rd) => rd
@@ -392,7 +410,9 @@ pub fn list_reports(home: &Path) -> Result<Vec<Report>, OrchError> {
         Err(e) => return Err(e.into()),
     };
     ids.sort();
-    ids.iter().map(|id| load_report(home, id)).collect()
+    ids.into_iter()
+        .map(|id| load_report(home, &id).map(|report| (id, report)))
+        .collect()
 }
 
 pub struct Orchestrator<'a> {
@@ -544,6 +564,7 @@ impl Orchestrator<'_> {
             prompt_stalled: false,
             build_tag: None,
             fix_prompt: None,
+            fix_tag: None,
             review_tag: None,
             config: self.config_path.clone(),
             waiting: None,
@@ -553,6 +574,7 @@ impl Orchestrator<'_> {
             review_head: None,
             approved,
             head_sha: None,
+            builder: Some(self.cfg.agents.builder.clone()),
         };
         if needs_approval == "yes" && !approved {
             r.status = Status::NeedsApproval;
@@ -693,11 +715,7 @@ impl Orchestrator<'_> {
         r.status = Status::Running;
         r.reason.clear();
         self.save(r)?;
-        // Finish any recorded fix before repeating the review or checks that requested it.
-        if r.stage != Stage::Build
-            && (r.fix_prompt.is_some() || r.pending.as_deref() == Some("builder"))
-            && !self.send_fix(r)?
-        {
+        if r.stage != Stage::Build && !self.resume_fix(r)? {
             return Ok(());
         }
         loop {
@@ -762,6 +780,7 @@ impl Orchestrator<'_> {
                 r.pending = None;
                 if who == "builder" {
                     r.fix_prompt = None;
+                    r.fix_tag = None;
                 }
                 self.save(r)?;
                 Ok(true)
@@ -790,7 +809,7 @@ impl Orchestrator<'_> {
                     "look at the pane in Herdr, then run `{}`",
                     continue_command(r)
                 );
-                if who == "reviewer" || r.build_tag.is_some() {
+                if who == "reviewer" || r.build_tag.is_some() || r.fix_tag.is_some() {
                     r.next.push_str(": it checks for a reply before retrying");
                 }
                 self.save(r)?;
@@ -806,6 +825,25 @@ impl Orchestrator<'_> {
             }
             Err(e) => Err(e.into()),
         }
+    }
+
+    fn wait_for_stalled(&self, r: &mut Report, who: &str) -> Result<bool, OrchError> {
+        let name = Self::agent_name(r, who);
+        match self
+            .herdr
+            .wait(&name, self.cfg.policy.build_timeout_s * 1000)
+        {
+            Ok(AgentState::Idle | AgentState::Done) => return Ok(true),
+            Ok(AgentState::Blocked) => return self.blocked(r, who),
+            Ok(AgentState::Working | AgentState::Unknown) => {}
+            Err(e) if e.code == "timeout" => {}
+            Err(e) => return Err(e.into()),
+        }
+        r.status = Status::Blocked;
+        r.reason = format!("Herdr has not reported the {who} settled after the prompt stalled");
+        r.next = format!("check the pane, then run `{}`", continue_command(r));
+        self.save(r)?;
+        Ok(false)
     }
 
     fn ready_to_prompt(&self, r: &mut Report, who: &str) -> Result<bool, OrchError> {
@@ -976,16 +1014,9 @@ impl Orchestrator<'_> {
         }
         let late_done = r.prompt_stalled
             && r.waiting.as_deref() == Some("builder")
-            && r.build_tag.as_ref().is_some_and(|tag| {
-                let done = format!("{tag}: DONE");
-                self.herdr
-                    .read(&Self::agent_name(r, "builder"), 300)
-                    .is_ok_and(|out| {
-                        out.lines().any(|line| {
-                            line.trim_start().trim_start_matches(['●', '•', '⏺']).trim() == done
-                        })
-                    })
-            });
+            && r.build_tag
+                .as_deref()
+                .is_some_and(|tag| self.builder_replied_done(r, tag));
         if !late_done {
             let tag = r
                 .build_tag
@@ -1010,6 +1041,17 @@ impl Orchestrator<'_> {
         r.stage = Stage::Review;
         self.save(r)?;
         Ok(true)
+    }
+
+    fn builder_replied_done(&self, r: &Report, tag: &str) -> bool {
+        let done = format!("{tag}: DONE");
+        self.herdr
+            .read(&Self::agent_name(r, "builder"), 300)
+            .is_ok_and(|out| {
+                out.lines().any(|line| {
+                    line.trim_start().trim_start_matches(['●', '•', '⏺']).trim() == done
+                })
+            })
     }
 
     /// The builder's work must be committed before anything reads it: one reminder, then the task
@@ -1065,12 +1107,15 @@ impl Orchestrator<'_> {
             }
             // Keep the tag and commit from the stalled request when that review arrived late.
             let (mut verdict, mut findings) = (None, String::new());
-            if r.prompt_stalled
-                && r.waiting.as_deref() == Some("reviewer")
-                && let (Some(tag), Some(head)) = (&r.review_tag, &r.review_head)
-                && *head == git_head(&r.worktree)?
-            {
-                (verdict, findings) = self.verdict(r, tag).unwrap_or_default();
+            if r.prompt_stalled && r.waiting.as_deref() == Some("reviewer") {
+                if !self.wait_for_stalled(r, "reviewer")? {
+                    return Ok(false);
+                }
+                if let (Some(tag), Some(head)) = (&r.review_tag, &r.review_head)
+                    && *head == git_head(&r.worktree)?
+                {
+                    (verdict, findings) = self.verdict(r, tag).unwrap_or_default();
+                }
             }
             if verdict.is_none() {
                 let tag = match (r.pending.as_deref(), &r.review_tag) {
@@ -1155,7 +1200,7 @@ impl Orchestrator<'_> {
             }
             r.rounds.review += 1;
             r.fix_prompt = Some(format!(
-                "A reviewer asked for changes. Fix these findings, commit your work, then reply DONE.\n\n{}",
+                "A reviewer asked for changes. Fix these findings and commit your work.\n\n{}",
                 r.findings
             ));
             self.save(r)?;
@@ -1246,7 +1291,7 @@ impl Orchestrator<'_> {
                     }
                     r.rounds.fix += 1;
                     r.fix_prompt = Some(format!(
-                        "The check `{}` failed with exit {n}. Last output:\n{}\n\nFix it, commit your work, then reply DONE.",
+                        "The check `{}` failed with exit {n}. Last output:\n{}\n\nFix it and commit your work.",
                         self.cfg.checks.command,
                         last_lines(&tail, 60)
                     ));
@@ -1259,8 +1304,57 @@ impl Orchestrator<'_> {
         }
     }
 
+    fn resume_fix(&self, r: &mut Report) -> Result<bool, OrchError> {
+        if r.pending.as_deref() == Some("builder") {
+            return self.ask(r, "builder", "", self.cfg.policy.build_timeout_s);
+        }
+        if r.fix_prompt.is_none() {
+            return Ok(true);
+        }
+        if r.prompt_stalled && r.waiting.as_deref() == Some("builder") {
+            if !self.wait_for_stalled(r, "builder")? {
+                return Ok(false);
+            }
+            if let Some(tag) = &r.fix_tag {
+                if !self.builder_replied_done(r, tag) {
+                    return self.send_fix(r);
+                }
+                r.fix_prompt = None;
+                r.fix_tag = None;
+                r.prompt_stalled = false;
+                self.save(r)?;
+                return Ok(true);
+            }
+            // Older stalled fixes had no tag. Re-evaluate the failure before asking again.
+        } else if r.stage == Stage::Review
+            && r.review_head.as_deref() == Some(git_head(&r.worktree)?.as_str())
+            && dirty_files(&r.worktree)?.is_empty()
+        {
+            return self.send_fix(r);
+        }
+
+        // The check result can change even at the same HEAD. Run the stage again to get fresh
+        // findings or check output, and release the round reserved for the discarded prompt.
+        if r.stage == Stage::Review {
+            r.rounds.review = r.rounds.review.saturating_sub(1);
+            r.verdict = None;
+            r.findings.clear();
+        } else {
+            r.rounds.fix = r.rounds.fix.saturating_sub(1);
+        }
+        r.fix_prompt = None;
+        r.fix_tag = None;
+        r.prompt_stalled = false;
+        self.save(r)?;
+        Ok(true)
+    }
+
     fn send_fix(&self, r: &mut Report) -> Result<bool, OrchError> {
-        let prompt = r.fix_prompt.clone().unwrap_or_default();
+        let body = r.fix_prompt.as_deref().expect("a fix is queued");
+        let tag = r.fix_tag.get_or_insert_with(|| format!("FIX-{}", hex4()));
+        let prompt = format!(
+            "{body}\n\nFinish your reply with a line that starts with {tag}: and then the word DONE."
+        );
         self.ask(r, "builder", &prompt, self.cfg.policy.build_timeout_s)
     }
 
