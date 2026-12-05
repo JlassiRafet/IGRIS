@@ -87,7 +87,10 @@ enum Cmd {
         #[arg(long)]
         config: Option<PathBuf>,
     },
-    /// Continue a blocked task after you resolved the prompt in Herdr.
+    /// Continue a blocked or interrupted task.
+    ///
+    /// After a stall, reuse a matching build reply or review verdict from the pane when available,
+    /// or retry the prompt. If Codex is still starting, wait for its input box before continuing.
     Continue {
         id: String,
         #[arg(long)]

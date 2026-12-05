@@ -140,7 +140,7 @@ pub fn next_steps(assistant: Option<&str>) -> Vec<String> {
         "Next steps".to_string(),
         "  igris run --task \"<your task>\"   start a task".to_string(),
         "  igris doctor                     check this machine again".to_string(),
-        "  igris continue <id>              carry on after you answer in Herdr".to_string(),
+        "  igris continue <id>              resume a blocked or interrupted task".to_string(),
     ];
     match assistant {
         Some("cli") => v.extend([

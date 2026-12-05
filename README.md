@@ -145,6 +145,10 @@ IGris decides how risky the task is, starts the builder in its own worktree, has
 
 **Blocked.** An agent sometimes asks a question in its pane, for example whether to trust a folder. IGris reports `blocked`. Answer in Herdr, then run `igris continue <id>`. With `--yes`, IGris answers the known folder-trust dialogs for you; any other question is always yours. Codex in its default mode can ask before it runs its own commit, which ends the task as `blocked` near the end: answer in its pane and run `igris continue <id>`. `--yes` does not answer that question. IGris never changes an agent's permission mode.
 
+**Stalled prompts.** If Herdr accepts a prompt but sees no activity within five seconds, IGris reports a stall. Check the pane, then run `igris continue <id>`. It uses the build reply with the current request's completion marker, or the matching review verdict for the same commit, if it can read one from the pane. Otherwise it sends a fresh prompt.
+
+**Codex startup.** If the agent running in the pane still shows “Waiting for startup” after a short wait, IGris blocks before sending a new prompt. Wait for its input box, then run `igris continue <id>`. A review or check fix that was blocked before delivery carries over in the same round.
+
 **A reviewer that cannot review.** If the reviewer cannot read the work at all (a usage limit, a folder that does not exist, commands it is not allowed to run), it answers `CANNOT` with its reason. That is not a request for changes: no fix round is spent, the builder is not asked to fix anything, and the task is `blocked` with the reviewer's reason in `reason`. Fix the cause, then run `igris continue <id>` to ask the reviewer again.
 
 ## Chat assistants
@@ -166,7 +170,7 @@ Results are JSON on stdout, and the exit code says what happened.
 | `igris doctor` | Checks the config, Herdr, the agents and the repository. |
 | `igris run --task "…"` | Runs one task: build, review, check. |
 | `igris status [id]` | Lists tasks, or shows one. |
-| `igris continue <id>` | Continues a task that was waiting for you. |
+| `igris continue <id>` | Continues a blocked or interrupted task. |
 | `igris merge <id>` | Merges a finished task into its base branch (fast-forward only). |
 
 `igris --no-mouse` keeps your terminal's own text selection. Press `?` in the app to see every key.

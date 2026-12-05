@@ -1,9 +1,9 @@
 //! The loop: decide, build, review, check, report.
 //!
 //! Every step is saved to `<home>/tasks/<id>.json` before and after it runs, so a blocked or
-//! interrupted run can be continued with `resume` without creating a second worktree or sending
-//! the same prompt twice. The shell, not an agent, decides when the work is done: a task is `Done`
-//! only when the reviewer approved and the check command exited 0.
+//! interrupted run can be continued with `resume` in the same worktree. It waits for pending
+//! prompts and checks for matching replies to stalled requests before retrying. A task is `Done`
+//! once the reviewer approves and the check command exits 0.
 
 use crate::config::Config;
 use crate::decide::{self, Decision};
@@ -105,6 +105,12 @@ pub struct Report {
     /// Herdr took the prompt for the agent in `waiting` but reported it as stalled.
     #[serde(default)]
     pub prompt_stalled: bool,
+    /// The initial build request's completion marker.
+    #[serde(default)]
+    pub build_tag: Option<String>,
+    /// A review or check fix to deliver or wait for before resuming that stage.
+    #[serde(default)]
+    pub fix_prompt: Option<String>,
     pub review_tag: Option<String>,
     /// The `--config` file the run was started with, so the printed next step can repeat it.
     #[serde(default)]
@@ -536,6 +542,8 @@ impl Orchestrator<'_> {
             reviewer_started: false,
             pending: None,
             prompt_stalled: false,
+            build_tag: None,
+            fix_prompt: None,
             review_tag: None,
             config: self.config_path.clone(),
             waiting: None,
@@ -685,10 +693,10 @@ impl Orchestrator<'_> {
         r.status = Status::Running;
         r.reason.clear();
         self.save(r)?;
-        // A fix prompt was sent before we stopped: wait for it instead of sending it again.
-        if r.pending.as_deref() == Some("builder")
-            && r.stage != Stage::Build
-            && !self.ask(r, "builder", "", self.cfg.policy.build_timeout_s)?
+        // Finish any recorded fix before repeating the review or checks that requested it.
+        if r.stage != Stage::Build
+            && (r.fix_prompt.is_some() || r.pending.as_deref() == Some("builder"))
+            && !self.send_fix(r)?
         {
             return Ok(());
         }
@@ -735,20 +743,6 @@ impl Orchestrator<'_> {
             return Ok(false);
         }
         let stalled = r.prompt_stalled && r.waiting.as_deref() == Some(who);
-        if stalled
-            && who == "builder"
-            && r.stage == Stage::Build
-            && self
-                .herdr
-                .read(&name, 300)
-                .unwrap_or_default()
-                .lines()
-                .any(|line| line.trim_start().trim_start_matches(['●', '•', '⏺']).trim() == "DONE")
-        {
-            r.prompt_stalled = false;
-            self.save(r)?;
-            return Ok(true);
-        }
         let res = if resuming {
             self.herdr.wait(&name, ms)
         } else {
@@ -766,6 +760,9 @@ impl Orchestrator<'_> {
             }
             Ok(_) => {
                 r.pending = None;
+                if who == "builder" {
+                    r.fix_prompt = None;
+                }
                 self.save(r)?;
                 Ok(true)
             }
@@ -780,7 +777,9 @@ impl Orchestrator<'_> {
             // Herdr took the prompt but saw no work within 5 s. It may still produce an answer.
             Err(e) if !resuming && e.code == "agent_prompt_stalled" => {
                 r.pending = None;
-                self.blocked(r, who)?;
+                r.checks.tail = self.herdr.read(&name, 40).unwrap_or_default();
+                r.status = Status::Blocked;
+                r.waiting = Some(who.into());
                 r.prompt_stalled = true;
                 let seen = sanitize(&r.checks.tail);
                 r.reason = stalled_reason(who);
@@ -788,9 +787,12 @@ impl Orchestrator<'_> {
                     r.reason.push_str(&format!("; on screen: {seen}"));
                 }
                 r.next = format!(
-                    "look at the pane in Herdr, then run `{}`: it checks for a reply before sending the task again",
+                    "look at the pane in Herdr, then run `{}`",
                     continue_command(r)
                 );
+                if who == "reviewer" || r.build_tag.is_some() {
+                    r.next.push_str(": it checks for a reply before retrying");
+                }
                 self.save(r)?;
                 Ok(false)
             }
@@ -807,12 +809,7 @@ impl Orchestrator<'_> {
     }
 
     fn ready_to_prompt(&self, r: &mut Report, who: &str) -> Result<bool, OrchError> {
-        let kind = if who == "builder" {
-            &self.cfg.agents.builder
-        } else {
-            &self.cfg.agents.reviewer
-        };
-        if kind != "codex" {
+        if self.agent_kind(r, who) != "codex" {
             return Ok(true);
         }
         let name = Self::agent_name(r, who);
@@ -847,22 +844,25 @@ impl Orchestrator<'_> {
         Ok(false)
     }
 
-    fn blocked(&self, r: &mut Report, who: &str) -> Result<bool, OrchError> {
-        let name = Self::agent_name(r, who);
-        let screen = self.herdr.read(&name, 40).unwrap_or_default();
+    fn agent_kind(&self, r: &Report, who: &str) -> String {
         let configured = if who == "builder" {
             &self.cfg.agents.builder
         } else {
             &self.cfg.agents.reviewer
         };
         // Herdr knows which agent is in the pane; the configured kind is the fallback.
-        let kind = self
-            .herdr
-            .agent_info(&name)
+        self.herdr
+            .agent_info(&Self::agent_name(r, who))
             .map(|i| i.kind)
             .ok()
             .filter(|k| !k.is_empty())
-            .unwrap_or_else(|| configured.clone());
+            .unwrap_or_else(|| configured.clone())
+    }
+
+    fn blocked(&self, r: &mut Report, who: &str) -> Result<bool, OrchError> {
+        let name = Self::agent_name(r, who);
+        let screen = self.herdr.read(&name, 40).unwrap_or_default();
+        let kind = self.agent_kind(r, who);
         let seen = sanitize(&screen);
         let visible = self.herdr.read_visible(&name, 40).unwrap_or_default();
         r.checks.tail = screen;
@@ -974,13 +974,32 @@ impl Orchestrator<'_> {
         if !r.builder_started && !self.start(r, "builder")? {
             return Ok(false);
         }
-        let card = format!(
-            "Task: {}\n\nWork only in this worktree (branch {}). Make the change, commit it on this branch (do not push), then reply DONE.",
-            r.task, r.branch
-        );
-        if !self.ask(r, "builder", &card, timeout)? {
-            return Ok(false);
+        let late_done = r.prompt_stalled
+            && r.waiting.as_deref() == Some("builder")
+            && r.build_tag.as_ref().is_some_and(|tag| {
+                let done = format!("{tag}: DONE");
+                self.herdr
+                    .read(&Self::agent_name(r, "builder"), 300)
+                    .is_ok_and(|out| {
+                        out.lines().any(|line| {
+                            line.trim_start().trim_start_matches(['●', '•', '⏺']).trim() == done
+                        })
+                    })
+            });
+        if !late_done {
+            let tag = r
+                .build_tag
+                .get_or_insert_with(|| format!("BUILD-{}", hex4()));
+            let card = format!(
+                "Task: {}\n\nWork only in this worktree (branch {}). Make the change and commit it on this branch (do not push). Finish your reply with a line that starts with {tag}: and then the word DONE.",
+                r.task, r.branch
+            );
+            if !self.ask(r, "builder", &card, timeout)? {
+                return Ok(false);
+            }
         }
+        r.build_tag = None;
+        r.prompt_stalled = false;
         if let Some(stop) = self.ensure_committed(r, timeout)? {
             return Ok(stop);
         }
@@ -1051,7 +1070,7 @@ impl Orchestrator<'_> {
                 && let (Some(tag), Some(head)) = (&r.review_tag, &r.review_head)
                 && *head == git_head(&r.worktree)?
             {
-                (verdict, findings) = self.verdict(r, tag)?;
+                (verdict, findings) = self.verdict(r, tag).unwrap_or_default();
             }
             if verdict.is_none() {
                 let tag = match (r.pending.as_deref(), &r.review_tag) {
@@ -1135,12 +1154,12 @@ impl Orchestrator<'_> {
                 return self.fail(r, why);
             }
             r.rounds.review += 1;
-            self.save(r)?;
-            let fix = format!(
+            r.fix_prompt = Some(format!(
                 "A reviewer asked for changes. Fix these findings, commit your work, then reply DONE.\n\n{}",
                 r.findings
-            );
-            if !self.ask(r, "builder", &fix, timeout)? {
+            ));
+            self.save(r)?;
+            if !self.send_fix(r)? {
                 return Ok(false);
             }
             r.files_changed = changed_files(&r.worktree, &r.base)?;
@@ -1226,18 +1245,23 @@ impl Orchestrator<'_> {
                         return self.fail(r, why);
                     }
                     r.rounds.fix += 1;
-                    self.save(r)?;
-                    let fix = format!(
+                    r.fix_prompt = Some(format!(
                         "The check `{}` failed with exit {n}. Last output:\n{}\n\nFix it, commit your work, then reply DONE.",
                         self.cfg.checks.command,
                         last_lines(&tail, 60)
-                    );
-                    if !self.ask(r, "builder", &fix, self.cfg.policy.build_timeout_s)? {
+                    ));
+                    self.save(r)?;
+                    if !self.send_fix(r)? {
                         return Ok(false);
                     }
                 }
             }
         }
+    }
+
+    fn send_fix(&self, r: &mut Report) -> Result<bool, OrchError> {
+        let prompt = r.fix_prompt.clone().unwrap_or_default();
+        self.ask(r, "builder", &prompt, self.cfg.policy.build_timeout_s)
     }
 
     fn finish(&self, r: &mut Report) -> Result<(), OrchError> {
