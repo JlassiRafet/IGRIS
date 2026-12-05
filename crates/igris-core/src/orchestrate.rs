@@ -108,6 +108,12 @@ pub struct Report {
     /// The initial build request's completion marker.
     #[serde(default)]
     pub build_tag: Option<String>,
+    /// Worktree HEAD when the build was first requested, for safe stall recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_head: Option<String>,
+    /// An outstanding reminder to commit dirty work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_tag: Option<String>,
     /// A review or check fix to deliver or wait for before resuming that stage.
     #[serde(default)]
     pub fix_prompt: Option<String>,
@@ -563,6 +569,8 @@ impl Orchestrator<'_> {
             pending: None,
             prompt_stalled: false,
             build_tag: None,
+            build_head: None,
+            commit_tag: None,
             fix_prompt: None,
             fix_tag: None,
             review_tag: None,
@@ -715,6 +723,23 @@ impl Orchestrator<'_> {
         r.status = Status::Running;
         r.reason.clear();
         self.save(r)?;
+        let resuming_build_commit = r.stage == Stage::Build && r.commit_tag.is_some();
+        if r.commit_tag.is_some()
+            && self
+                .ensure_committed(r, self.cfg.policy.build_timeout_s)?
+                .is_some()
+        {
+            return Ok(());
+        }
+        if resuming_build_commit {
+            r.files_changed = changed_files(&r.worktree, &r.base)?;
+            if r.files_changed.is_empty() {
+                self.fail(r, "the builder made no changes".into())?;
+                return Ok(());
+            }
+            r.stage = Stage::Review;
+            self.save(r)?;
+        }
         if r.stage != Stage::Build && !self.resume_fix(r)? {
             return Ok(());
         }
@@ -774,6 +799,13 @@ impl Orchestrator<'_> {
         match res {
             Ok(AgentState::Blocked) => {
                 self.blocked(r, who)?;
+                Ok(false)
+            }
+            Ok(AgentState::Working | AgentState::Unknown) if resuming => {
+                r.status = Status::Blocked;
+                r.reason = format!("Herdr has not reported the {who} settled");
+                r.next = format!("check the pane, then run `{}`", continue_command(r));
+                self.save(r)?;
                 Ok(false)
             }
             Ok(_) => {
@@ -1012,12 +1044,34 @@ impl Orchestrator<'_> {
         if !r.builder_started && !self.start(r, "builder")? {
             return Ok(false);
         }
-        let late_done = r.prompt_stalled
-            && r.waiting.as_deref() == Some("builder")
+        let stalled = r.prompt_stalled && r.waiting.as_deref() == Some("builder");
+        if stalled && !self.wait_for_stalled(r, "builder")? {
+            return Ok(false);
+        }
+        let late_done = stalled
             && r.build_tag
                 .as_deref()
                 .is_some_and(|tag| self.builder_replied_done(r, tag));
+        if stalled
+            && !late_done
+            && (r.build_head.as_deref() != Some(git_head(&r.worktree)?.as_str())
+                || !dirty_files(&r.worktree)?.is_empty())
+        {
+            r.status = Status::Blocked;
+            r.reason =
+                "the worktree changed or its original state is unavailable, and the build completion reply is missing"
+                    .into();
+            r.next = format!(
+                "check the builder's work and completion reply in Herdr, then run `{}`",
+                continue_command(r)
+            );
+            self.save(r)?;
+            return Ok(false);
+        }
         if !late_done {
+            if r.build_tag.is_none() {
+                r.build_head = Some(git_head(&r.worktree)?);
+            }
             let tag = r
                 .build_tag
                 .get_or_insert_with(|| format!("BUILD-{}", hex4()));
@@ -1030,6 +1084,7 @@ impl Orchestrator<'_> {
             }
         }
         r.build_tag = None;
+        r.build_head = None;
         r.prompt_stalled = false;
         if let Some(stop) = self.ensure_committed(r, timeout)? {
             return Ok(stop);
@@ -1049,7 +1104,15 @@ impl Orchestrator<'_> {
             .read(&Self::agent_name(r, "builder"), 300)
             .is_ok_and(|out| {
                 out.lines().any(|line| {
-                    line.trim_start().trim_start_matches(['●', '•', '⏺']).trim() == done
+                    let line = line
+                        .trim_start()
+                        .trim_start_matches(['●', '•', '⏺'])
+                        .trim_start();
+                    line.strip_prefix(&done).is_some_and(|tail| {
+                        tail.chars()
+                            .next()
+                            .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+                    })
                 })
             })
     }
@@ -1058,17 +1121,44 @@ impl Orchestrator<'_> {
     /// fails. `Some(v)` is the answer the caller returns (blocked or failed); `None` means clean.
     /// Run before every review and every check, so a fix round cannot slip past it.
     fn ensure_committed(&self, r: &mut Report, timeout: u64) -> Result<Option<bool>, OrchError> {
+        if r.commit_tag.is_some() && r.pending.as_deref() == Some("builder") {
+            if !self.ask(r, "builder", "", timeout)? {
+                return Ok(Some(false));
+            }
+            r.commit_tag = None;
+        } else if r.commit_tag.is_some()
+            && r.prompt_stalled
+            && r.waiting.as_deref() == Some("builder")
+        {
+            if !self.wait_for_stalled(r, "builder")? {
+                return Ok(Some(false));
+            }
+            let replied = r
+                .commit_tag
+                .as_deref()
+                .is_some_and(|tag| self.builder_replied_done(r, tag));
+            if replied {
+                r.commit_tag = None;
+            }
+            r.prompt_stalled = false;
+        }
         let dirty = dirty_files(&r.worktree)?;
         if dirty.is_empty() {
+            r.commit_tag = None;
+            self.save(r)?;
             return Ok(None);
         }
+        let tag = r
+            .commit_tag
+            .get_or_insert_with(|| format!("COMMIT-{}", hex4()));
         let nudge = format!(
-            "You left uncommitted changes: {}. Commit your work with git commit (do not push), or add generated files to .gitignore, then reply DONE.",
+            "You left uncommitted changes: {}. Commit your work with git commit (do not push), or add generated files to .gitignore. Finish your reply with a line that starts with {tag}: and then the word DONE.",
             leftovers(&dirty)
         );
         if !self.ask(r, "builder", &nudge, timeout)? {
             return Ok(Some(false));
         }
+        r.commit_tag = None;
         let still = dirty_files(&r.worktree)?;
         if still.is_empty() {
             return Ok(None);
@@ -1096,6 +1186,12 @@ impl Orchestrator<'_> {
             return Ok(false);
         }
         loop {
+            if r.prompt_stalled
+                && r.waiting.as_deref() == Some("reviewer")
+                && !self.wait_for_stalled(r, "reviewer")?
+            {
+                return Ok(false);
+            }
             // A fix round may have left work uncommitted: the reviewer reads what is committed.
             if r.pending.as_deref() != Some("reviewer")
                 && let Some(stop) = self.ensure_committed(r, timeout)?
@@ -1107,15 +1203,12 @@ impl Orchestrator<'_> {
             }
             // Keep the tag and commit from the stalled request when that review arrived late.
             let (mut verdict, mut findings) = (None, String::new());
-            if r.prompt_stalled && r.waiting.as_deref() == Some("reviewer") {
-                if !self.wait_for_stalled(r, "reviewer")? {
-                    return Ok(false);
-                }
-                if let (Some(tag), Some(head)) = (&r.review_tag, &r.review_head)
-                    && *head == git_head(&r.worktree)?
-                {
-                    (verdict, findings) = self.verdict(r, tag).unwrap_or_default();
-                }
+            if r.prompt_stalled
+                && r.waiting.as_deref() == Some("reviewer")
+                && let (Some(tag), Some(head)) = (&r.review_tag, &r.review_head)
+                && *head == git_head(&r.worktree)?
+            {
+                (verdict, findings) = self.verdict(r, tag).unwrap_or_default();
             }
             if verdict.is_none() {
                 let tag = match (r.pending.as_deref(), &r.review_tag) {
@@ -1315,18 +1408,18 @@ impl Orchestrator<'_> {
             if !self.wait_for_stalled(r, "builder")? {
                 return Ok(false);
             }
-            if let Some(tag) = &r.fix_tag {
-                if !self.builder_replied_done(r, tag) {
-                    return self.send_fix(r);
-                }
+            if let Some(tag) = &r.fix_tag
+                && self.builder_replied_done(r, tag)
+            {
                 r.fix_prompt = None;
                 r.fix_tag = None;
                 r.prompt_stalled = false;
                 self.save(r)?;
                 return Ok(true);
             }
-            // Older stalled fixes had no tag. Re-evaluate the failure before asking again.
-        } else if r.stage == Stage::Review
+            // A missing reply (including a failed read or an older untagged fix) needs fresh evidence.
+        }
+        if r.stage == Stage::Review
             && r.review_head.as_deref() == Some(git_head(&r.worktree)?.as_str())
             && dirty_files(&r.worktree)?.is_empty()
         {

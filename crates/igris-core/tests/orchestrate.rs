@@ -2027,3 +2027,178 @@ fn a_write_torn_inside_a_multibyte_character_hides_no_other_event() {
         .collect();
     assert_eq!(good, ["decided", "needs_approval", "failed"]);
 }
+
+#[test]
+fn stalled_build_waits_before_reading_or_retrying() {
+    let w = world(true);
+    w.fake
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    w.fake.queue_fail("agent-wait", "error-wait-timeout.txt");
+    let blocked = o.resume(&first.id).unwrap();
+    assert_eq!(blocked.status, Status::Blocked);
+    assert_eq!(w.count("agent", "prompt"), 1);
+}
+
+#[test]
+fn stalled_build_accepts_done_with_details_but_not_an_echo_or_partial_word() {
+    for (reply, expected) in [
+        ("● {tag}: DONE committed abc123", 2),
+        ("❯ Finish with {tag}: DONE", 3),
+        ("{tag}: DONEWORK", 3),
+    ] {
+        let w = world(true);
+        w.fake
+            .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+        w.fake.on_raw("agent-read", LIMIT_SCREEN);
+        let c = cfg();
+        let o = w.orch(&c);
+        let first = o.run(&w.repo, "fix the cart", false).unwrap();
+        w.fake.queue_raw_ok(
+            "agent-read",
+            &reply.replace("{tag}", first.build_tag.as_deref().unwrap()),
+        );
+        w.fake.queue_raw_ok("agent-read", APPROVE);
+        assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+        assert_eq!(w.count("agent", "prompt"), expected, "{reply}");
+    }
+}
+
+#[test]
+fn stalled_review_fix_rechecks_changed_head_even_if_pane_read_fails() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nOld finding.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    git(&w.wt, &["commit", "--allow-empty", "-qm", "new head"]);
+    w.fake.queue_fail("agent-read", "error-agent-missing.txt");
+    w.fake.on_raw("agent-read", APPROVE);
+    let result = o.resume(&first.id).unwrap();
+    assert_eq!((result.status, result.rounds.review), (Status::Done, 0));
+    assert_eq!(reviewer_prompts(&w), 2);
+    assert_eq!(w.count("agent", "prompt"), 4);
+}
+
+#[test]
+fn stalled_check_fix_reruns_checks_before_retrying() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.queue_raw_ok("agent-read", APPROVE);
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    w.fake.queue_raw_ok("pane-wait-output", RED);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    let result = o.resume(&first.id).unwrap();
+    assert_eq!((result.status, result.rounds.fix), (Status::Done, 0));
+    assert_eq!(w.count("pane", "run"), 2);
+    assert_eq!(w.count("agent", "prompt"), 3);
+}
+
+#[test]
+fn stalled_commit_reminder_waits_and_does_not_resend_the_build() {
+    let w = world(true);
+    fs::write(w.wt.join("dirty.txt"), "unfinished").unwrap();
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    w.fake.queue_fail("agent-wait", "error-wait-timeout.txt");
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Blocked);
+    assert_eq!(w.count("agent", "prompt"), 2);
+    git(&w.wt, &["add", "."]);
+    git(&w.wt, &["commit", "-qm", "finish"]);
+    w.fake.on_raw("agent-read", APPROVE);
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+    assert_eq!(w.count("agent", "prompt"), 3);
+}
+
+#[test]
+fn stalled_fix_accepts_done_with_details() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nFinding.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    w.fake.queue_raw_ok(
+        "agent-read",
+        &format!(
+            "● {}: DONE committed abc123",
+            first.fix_tag.as_deref().unwrap()
+        ),
+    );
+    w.fake.on_raw("agent-read", APPROVE);
+    assert_eq!(o.resume(&first.id).unwrap().status, Status::Done);
+    assert_eq!(w.count("agent", "prompt"), 4);
+}
+
+#[test]
+fn stalled_review_fix_with_dirty_worktree_repeats_review() {
+    let w = world(true);
+    w.fake
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_ok("agent-prompt", "agent-prompt-ok.json")
+        .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+    w.fake
+        .queue_raw_ok("agent-read", "@TAG@: CHANGES\nOld finding.\n");
+    w.fake.on_raw("agent-read", LIMIT_SCREEN);
+    let c = cfg();
+    let o = w.orch(&c);
+    let first = o.run(&w.repo, "fix the cart", false).unwrap();
+    fs::write(w.wt.join("dirty.txt"), "unfinished").unwrap();
+    w.fake.on_raw("agent-read", APPROVE);
+    let result = o.resume(&first.id).unwrap();
+    assert_eq!(result.status, Status::Failed);
+    assert_eq!(result.rounds.review, 0);
+    let calls = w.fake.calls();
+    assert!(
+        !calls
+            .iter()
+            .filter(|call| call[1] == "prompt")
+            .skip(3)
+            .any(|call| call[3].contains("Old finding"))
+    );
+}
+
+#[test]
+fn stalled_build_does_not_retry_after_the_worktree_changes() {
+    for dirty in [false, true] {
+        let w = world(true);
+        w.fake
+            .queue_fail("agent-prompt", "error-agent-prompt-stalled.txt");
+        w.fake.on_raw("agent-read", LIMIT_SCREEN);
+        let c = cfg();
+        let o = w.orch(&c);
+        let first = o.run(&w.repo, "fix the cart", false).unwrap();
+        if dirty {
+            fs::write(w.wt.join("unfinished.txt"), "unfinished").unwrap();
+        } else {
+            git(&w.wt, &["commit", "--allow-empty", "-qm", "new head"]);
+        }
+        let result = o.resume(&first.id).unwrap();
+        assert_eq!(result.status, Status::Blocked);
+        assert_eq!(w.count("agent", "prompt"), 1);
+    }
+}

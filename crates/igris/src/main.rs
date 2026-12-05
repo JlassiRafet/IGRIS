@@ -91,8 +91,9 @@ enum Cmd {
     },
     /// Continue a blocked or interrupted task.
     ///
-    /// After a stall, check for a matching reply before retrying. For a review or fix, wait for
-    /// Herdr to report the agent settled. Revalidate queued fixes before sending them.
+    /// After a stall, wait for the agent to settle and check for a matching reply before retrying.
+    /// A changed worktree blocks a build retry without a completion reply. Recheck the commit
+    /// and worktree for review fixes, and rerun checks for check fixes.
     /// If Codex is still starting, wait for its input box before continuing.
     Continue {
         id: String,
