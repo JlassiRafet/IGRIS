@@ -5,6 +5,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 ## [Unreleased]
 
 ### Fixed
+- The dashboard keeps the Review lock notice visible while live checks finish and updates it with the tools still waiting for verification.
 - On Windows, Log in, the login check, the API-key store and live checks start `claude` and `codex` by their `.cmd` files, which npm installs. Before, they reported "program not found" (#206).
 - A reviewer that never answers (for example one stopped by a usage limit) ends the task as `failed` with what its pane shows, not only "the reviewer gave no verdict". IGris quotes the screen and does not guess the cause (#75).
 - A task that stops for your yes now says why: a risky word from `policy.risky_words`, a decision model that judged it risky (with the question and score), or a model that was only unsure (with the score). It used to say "risk is high" for all three (#175).
@@ -16,7 +17,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 - `igris merge <id> | head -1` (and any command whose output pipe closes early) no longer ends with exit 101 and a panic; the command's own exit code stands (#160).
 
 ### Changed
-- Setup refreshes tool status in the background after an agent choice, a successful install, or a login session. Press `r` to refresh manually (#180).
+- Setup refreshes tool status in the background after an agent choice, a successful install, or a login session. The dashboard's Verify screen uses the latest scan when it opens. Press `r` to refresh manually or to refresh and rerun all live checks from Verify (#180).
 - Release archives are named `igris-<version>-<system>`: `linux-x64`, `linux-arm64`, `macos` (one build for both kinds of Mac) and `windows-x64`. Each release page lists what is new, what is in it, the known limits and how to verify the download, and no release is made without them. The install scripts still install 0.1.0 and its release candidates by their old names (#178).
 - The README says which check command setup proposes and that nothing runs before your yes. The README and the Hermes skill say that Codex can ask before its own commit and that `continue --yes` does not answer it (#177).
 - `igris --help` and the package description say what the README says: a decision layer judges risk, one agent builds, another reviews, your own tests decide. They named Hermes and said the decision layer "picks".

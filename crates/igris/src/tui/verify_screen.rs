@@ -526,9 +526,9 @@ mod tests {
         s.screen = Screen::Verify;
         step(&mut s, Action::Goto(Screen::Review));
         assert_eq!(s.screen, Screen::Verify, "locked: you stay where you were");
-        let toast = s.toast.clone().unwrap();
+        let notice = super::super::review::lock_notice(&s).unwrap();
         for name in ["Herdr", "Claude Code", "Codex", "OpenClaw"] {
-            assert!(toast.contains(name), "{toast}");
+            assert!(notice.contains(name), "{notice}");
         }
         for id in ["herdr", "claude", "codex"] {
             s.tools

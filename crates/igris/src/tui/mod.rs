@@ -118,8 +118,9 @@ pub fn draw(f: &mut Frame, s: &State, t: &Theme, hits: &mut HitMap) {
             Screen::Review => review::draw(f, body, s, t, hits, clickable),
             Screen::Test => test_screen::draw(f, body, s, t, hits, clickable),
         }
+        let lock_notice = review::lock_notice(s);
         let busy = install::progress_line(s, t.glyphs == theme::Glyphs::Ascii);
-        if let Some(msg) = s.toast.as_ref().or(busy.as_ref()) {
+        if let Some(msg) = lock_notice.as_ref().or(s.toast.as_ref()).or(busy.as_ref()) {
             let text = widgets::fit(t, msg, a.toast.width as usize);
             f.render_widget(Paragraph::new(text), a.toast);
         }
@@ -895,6 +896,54 @@ mod tests {
             text.contains("5  Review") && text.contains("6  Test"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn clicking_locked_review_keeps_the_notice_when_a_check_finishes() {
+        use crate::job::{JobEnd, JobId};
+        use crate::tui::tools_screen::tests::{app, both};
+
+        let mut s = app(both(), None);
+        update(&mut s, Action::Goto(Screen::Verify));
+        for id in std::mem::take(&mut s.verify.queue) {
+            assert_eq!(connect::start_check(&mut s, id), Effect::Check(id));
+        }
+
+        let (_, hits) = render(100, 30, &s);
+        let click_review = hits.at(9, 9).unwrap();
+        assert_eq!(click_review, Action::Goto(Screen::Review));
+        update(&mut s, click_review);
+        assert_eq!(s.screen, Screen::Verify);
+
+        let finish = |s: &mut State, id| {
+            let index = crate::catalog::TOOLS
+                .iter()
+                .position(|t| t.id == id)
+                .unwrap();
+            s.apply(detect_worker::Msg::Job(
+                JobId(index as u32),
+                JobEnd {
+                    code: Some(0),
+                    tail: vec![],
+                    timed_out: false,
+                    started: true,
+                },
+            ));
+        };
+        finish(&mut s, "herdr");
+        let (text, _) = render(100, 30, &s);
+        assert!(text.contains("Herdr answered in"), "{text}");
+        assert!(
+            text.contains("Review is locked until these pass or are skipped (key 4, Verify): Claude Code, Codex"),
+            "{text}"
+        );
+
+        finish(&mut s, "claude");
+        finish(&mut s, "codex");
+        let (text, _) = render(100, 30, &s);
+        assert!(!text.contains("Review is locked"), "{text}");
+        update(&mut s, click_review);
+        assert_eq!(s.screen, Screen::Review);
     }
 
     #[test]

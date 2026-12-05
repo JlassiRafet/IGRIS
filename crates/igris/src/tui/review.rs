@@ -26,6 +26,22 @@ pub struct ReviewUi {
     /// The last write: the words for a success, or why it failed. The chain shows it; a new
     /// target clears it.
     pub outcome: Option<Result<String, String>>,
+    /// The last action tried to open Review while tools still needed verification.
+    pub show_lock_notice: bool,
+}
+
+/// Keep the navigation feedback visible as background jobs complete and update the remaining list.
+pub fn lock_notice(s: &State) -> Option<String> {
+    if !s.review.show_lock_notice {
+        return None;
+    }
+    let pending = super::verify_screen::pending_names(s);
+    (!pending.is_empty()).then(|| {
+        format!(
+            "Review is locked until these pass or are skipped (key 4, Verify): {}.",
+            pending.join(", ")
+        )
+    })
 }
 
 fn user_config(s: &State) -> Option<PathBuf> {

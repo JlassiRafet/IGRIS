@@ -315,18 +315,16 @@ pub enum Effect {
 
 pub fn update(s: &mut State, a: Action) -> Effect {
     let before = s.screen;
+    s.review.show_lock_notice = false;
     let mut effect = update_inner(s, a);
     // Review opens only when every chosen tool is clear. One place, so a digit, `]`, `[` (Test
     // wraps back to Review), a click and the palette are all covered. Only Review is locked.
-    if s.screen == Screen::Review && before != Screen::Review {
-        let pending = super::verify_screen::pending_names(s);
-        if !pending.is_empty() {
-            s.screen = before;
-            s.toast = Some(format!(
-                "Review is locked until these pass or are skipped (key 4, Verify): {}.",
-                pending.join(", ")
-            ));
-        }
+    if s.screen == Screen::Review
+        && before != Screen::Review
+        && !super::verify_screen::verify_ready(s)
+    {
+        s.screen = before;
+        s.review.show_lock_notice = true;
     }
     if s.screen == Screen::Review {
         super::review::refresh(s);

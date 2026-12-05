@@ -33,11 +33,11 @@ pub fn filter<'a>(entries: &'a [HelpEntry], q: &str) -> Vec<&'a HelpEntry> {
 }
 
 const HOW: [&str; 6] = [
-    "1 Scan: see what this machine has and fix what is missing.",
+    "1 Scan: see tool status. Press r to refresh after changes outside setup.",
     "2 Tools: pick the workspace, builder, reviewer, decision layer and assistant.",
     "3 Pipeline: set the check command that proves a task is done.",
-    "4 Verify: one live check of each tool you chose; Review opens when they pass.",
-    "5 Review: see the exact change; Apply writes igris.toml.",
+    "4 Verify: checks chosen tools using the latest scan. r scans and rechecks.",
+    "5 Review: opens after verification. Apply writes igris.toml.",
     "6 Test: run the checks and, if you like, one sample task.",
 ];
 

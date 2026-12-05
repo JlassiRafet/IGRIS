@@ -122,7 +122,9 @@ igris
 
 **Which check command is proposed.** Proposing a command only reads files in your repository. `Cargo.toml` proposes `cargo test`, a `package.json` with a real `test` script proposes `npm test`, `pyproject.toml` proposes `pytest`, and `go.mod` proposes `go test ./...`. A repository with none of these gets no proposal and you type your own. It is one command per language, with no monorepo awareness. Setup never runs your check command: it is saved to `igris.toml` only after your yes on the diff, and it runs only inside a task, in its own pane.
 
-Later, `igris --home` opens a dashboard to change one tool without going through every question again.
+Setup scans this machine at startup and refreshes tool status in the background after an agent choice, a successful install in IGris, or a login session. Press `r` to scan again after changes you make outside IGris.
+
+Later, `igris --home` opens a dashboard to change one tool without going through every question again. Opening Verify uses the latest scan to check tools that still need a result. Press `r` on Verify to scan and check every chosen tool again. Review opens once the tools are verified or skipped where allowed.
 
 ## How a task runs
 
