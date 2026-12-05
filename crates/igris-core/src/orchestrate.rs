@@ -371,6 +371,14 @@ pub fn load_report(home: &Path, id: &str) -> Result<Report, OrchError> {
 
 /// Every saved report, oldest first (ids start with the start time).
 pub fn list_reports(home: &Path) -> Result<Vec<Report>, OrchError> {
+    Ok(list_reports_with_ids(home)?
+        .into_iter()
+        .map(|(_, report)| report)
+        .collect())
+}
+
+/// Every saved report with its validated filename stem, oldest first.
+pub fn list_reports_with_ids(home: &Path) -> Result<Vec<(String, Report)>, OrchError> {
     let dir = home.join("tasks");
     let mut ids: Vec<String> = match std::fs::read_dir(&dir) {
         Ok(rd) => rd
@@ -386,7 +394,9 @@ pub fn list_reports(home: &Path) -> Result<Vec<Report>, OrchError> {
         Err(e) => return Err(e.into()),
     };
     ids.sort();
-    ids.iter().map(|id| load_report(home, id)).collect()
+    ids.into_iter()
+        .map(|id| load_report(home, &id).map(|report| (id, report)))
+        .collect()
 }
 
 pub struct Orchestrator<'a> {

@@ -1165,3 +1165,49 @@ fn the_status_list_is_a_history_with_agents_duration_and_a_reason_free_of_screen
             .contains("sk-secret-pane-text")
     );
 }
+
+#[test]
+fn status_list_leaves_timing_unavailable_when_the_report_id_disagrees_with_its_filename() {
+    let e = env();
+    let report = json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]));
+    let id = report["id"].as_str().unwrap();
+    let mut durations = Vec::new();
+    for wrong_id in ["t0-other", "../x"] {
+        let file = e.home.join("runs").join(wrong_id).join("events.jsonl");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"{\"ts\":100}\n{\"ts\":160}\n").unwrap();
+        edit_report(&e, id, |r| r["id"] = json!(wrong_id));
+
+        let output = e.igris(&["status"]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let rows = json_of(&output);
+        assert_eq!(rows[0]["task"], report["task"]);
+        durations.push(rows[0]["seconds"].clone());
+    }
+    assert_eq!(durations, [Value::Null, Value::Null]);
+}
+
+#[test]
+fn status_list_caps_event_reads_but_explicit_log_prints_the_whole_file() {
+    let e = env();
+    let report = json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]));
+    let id = report["id"].as_str().unwrap();
+    let file = e.home.join("runs").join(id).join("events.jsonl");
+    let first = "{\"ts\":100,\"event\":\"decided\"}";
+    let last = "{\"ts\":160,\"event\":\"done\"}";
+    let padding = " ".repeat(2 * 1024 * 1024);
+    fs::write(file, format!("{first}\n{padding}\n{last}\n")).unwrap();
+
+    let output = e.igris(&["status"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rows = json_of(&output);
+    assert_eq!(rows[0]["id"], id);
+    assert_eq!(rows[0]["seconds"], Value::Null);
+
+    let log = e.igris(&["log", id]);
+    assert!(log.status.success(), "{}", stderr(&log));
+    assert_eq!(
+        String::from_utf8(log.stdout).unwrap(),
+        format!("{first}\n{last}\n")
+    );
+}

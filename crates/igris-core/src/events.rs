@@ -134,10 +134,28 @@ pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
     let _ = write();
 }
 
-/// How long a run took, from its first valid event to its last, when it has any. A torn line has
-/// no timestamp and is skipped.
+/// How long a run took, from its first valid event to its last. Skip torn lines and leave timing
+/// unavailable for event files over 1 MiB.
 pub fn seconds(home: &Path, id: &str) -> Option<u64> {
-    let text = read(home, id)?;
+    use std::io::Read;
+
+    const MAX_TIMING_BYTES: u64 = 1024 * 1024;
+    let file = path(home, id);
+    let metadata = std::fs::metadata(&file).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_TIMING_BYTES {
+        return None;
+    }
+    // The file can grow after the metadata check. Read at most one extra byte to detect that.
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(MAX_TIMING_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_TIMING_BYTES {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
     let mut times = text
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok()?["ts"].as_u64());
