@@ -46,9 +46,26 @@ fn is_executable(p: &Path) -> bool {
 }
 
 fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+    let dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH")?).collect();
+    which_in(&dirs, name)
+}
+
+fn which_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        // The file Windows starts, never the extensionless shell script npm puts beside it.
+        let pathext = std::env::var("PATHEXT").ok();
+        let p = igris_core::platform::program(
+            igris_core::platform::Os::Windows,
+            name,
+            dirs,
+            pathext.as_deref(),
+            Path::is_file,
+        );
+        // `program` hands the bare name back when nothing matched; a relative PATH entry still counts.
+        return (p != Path::new(name) && p.is_file()).then_some(p);
+    }
     let names = igris_core::platform::executable_names_here(name);
-    std::env::split_paths(&path)
+    dirs.iter()
         .flat_map(|d| names.iter().map(move |n| d.join(n)))
         .find(|p| is_executable(p))
 }
@@ -184,4 +201,22 @@ pub fn run(repo: &Path, config: Option<&Path>, detect: bool) -> Out {
             .extend(snapshot.as_object().cloned().expect("an object"));
     }
     Ok((v, if all { 0 } else { 1 }))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_windows_an_agent_is_shown_by_the_file_that_runs() {
+        // npm puts `claude` (a shell script Windows cannot start) beside `claude.cmd`.
+        let d = igris_core::testdir::make("doctor-which");
+        std::fs::write(d.join("claude"), "#!/bin/sh").unwrap();
+        std::fs::write(d.join("claude.cmd"), "@echo off").unwrap();
+        assert_eq!(
+            which_in(std::slice::from_ref(&d), "claude"),
+            Some(d.join("claude.cmd"))
+        );
+        assert_eq!(which_in(&[d], "nope"), None);
+    }
 }

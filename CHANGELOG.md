@@ -9,7 +9,9 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 - A run writes its steps to `~/.igris/runs/<id>/events.jsonl` as it goes (decided, build started, files changed, review verdict, checks result, needs approval, blocked, done, failed, merged), and `igris log <id>` prints them; `--follow` keeps printing until the run ends or waits for you. The events never hold an agent's screen text. A task from an older build has no events (#184).
 
 ### Fixed
-- `igris status` opens an event file without blocking on Unix and checks the opened file, not the path, so a FIFO put in its place cannot stall the list (#226).
+- On Windows `igris doctor` names the file that runs (`claude.cmd`), not the shell script npm puts beside it, and paths no longer mix `/` and `\` (`C:/…/repo\igris.toml`) (#218).
+- The help overlay wraps a long line instead of cutting it at the edge of the box (#219).
+- When Herdr cannot remove a finished task's worktree after `igris merge`, the message no longer lists the files of a repository around the leftover folder (on Windows, a home folder that is a git repository) as files to delete; it gives Herdr's own reason (#214).
 - After `r` on Verify, the dashboard keeps Review locked through the requested rescan and live checks. The lock notice shows when a rescan is pending and which tools still need verification once the scan finishes.
 - On Windows, Log in, the login check, the API-key store and live checks start `claude` and `codex` by their `.cmd` files, which npm installs. Before, they reported "program not found" (#206).
 - A reviewer that never answers (for example one stopped by a usage limit) ends the task as `failed` with what its pane shows, not only "the reviewer gave no verdict". IGris quotes the screen and does not guess the cause (#75).
