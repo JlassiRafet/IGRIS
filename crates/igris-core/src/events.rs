@@ -140,16 +140,14 @@ pub fn seconds(home: &Path, id: &str) -> Option<u64> {
     use std::io::Read;
 
     const MAX_TIMING_BYTES: u64 = 1024 * 1024;
-    let file = path(home, id);
-    let metadata = std::fs::metadata(&file).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_TIMING_BYTES {
+    // Check the opened handle, not the path: a file swapped in after a path check would escape it.
+    let file = open_regular(&path(home, id))?;
+    if file.metadata().ok()?.len() > MAX_TIMING_BYTES {
         return None;
     }
-    // The file can grow after the metadata check. Read at most one extra byte to detect that.
+    // The file can grow after the size check. Read at most one extra byte to detect that.
     let mut bytes = Vec::new();
-    std::fs::File::open(file)
-        .ok()?
-        .take(MAX_TIMING_BYTES + 1)
+    file.take(MAX_TIMING_BYTES + 1)
         .read_to_end(&mut bytes)
         .ok()?;
     if bytes.len() as u64 > MAX_TIMING_BYTES {
@@ -162,6 +160,17 @@ pub fn seconds(home: &Path, id: &str) -> Option<u64> {
     let first = times.next()?;
     let last = times.next_back().unwrap_or(first);
     Some(last.saturating_sub(first))
+}
+
+/// Open a regular file for reading, or `None` for anything else (a directory, a FIFO, a device).
+/// On Unix the open does not block, so a FIFO put in the event file's place cannot stall a caller.
+fn open_regular(path: &Path) -> Option<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
 }
 
 /// The event lines of a run, or `None` when it has none (a run from a build before events).
@@ -205,5 +214,30 @@ mod tests {
             "the reviewer cannot review"
         );
         assert_eq!(without_screen("the checks failed"), "the checks failed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_the_place_of_an_event_file_is_refused_without_blocking() {
+        let home = crate::testdir::make("fifo");
+        let fifo = home.join("events.jsonl");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send((open_regular(&fifo).is_none(), open_regular(&home).is_none()));
+        });
+        // Before the fix this open waits for a writer forever, so the answer never comes.
+        let answer = rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(
+            answer,
+            Ok((true, true)),
+            "a FIFO or a directory is not a regular file"
+        );
     }
 }
