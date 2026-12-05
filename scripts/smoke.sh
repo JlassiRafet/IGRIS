@@ -15,9 +15,8 @@
 #   ' scripts/smoke.sh
 set -eu
 IGRIS=${IGRIS:-igris}
-dir=${TMPDIR:-/tmp}/igris-smoke
-rm -rf "$dir"
-mkdir -p "$dir"
+dir=$(mktemp -d "${TMPDIR:-/tmp}/igris-smoke.XXXXXX")
+trap 'rm -rf "$dir"' EXIT
 cd "$dir"
 
 git init -q -b main
