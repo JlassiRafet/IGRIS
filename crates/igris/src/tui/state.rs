@@ -247,6 +247,12 @@ impl State {
             }
         }
         super::verify_screen::after_scan(self);
+        if !self.rescan_wanted {
+            if let Some((_, scanned)) = &mut self.tools.store_check {
+                *scanned = true;
+            }
+            super::connect::queue_store_check(self);
+        }
         self.blocker = self.check.view.as_ref().and_then(super::check::blocker);
         self.detecting = false;
     }

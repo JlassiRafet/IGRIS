@@ -368,7 +368,9 @@ pub fn start_check(s: &mut State, id: &'static str) -> Effect {
         s.toast = Some("This tool has no live check.".into());
         return Effect::None;
     }
-    if s.tools.checks.get(id) == Some(&CheckState::Running) {
+    if s.tools.checks.get(id) == Some(&CheckState::Running)
+        || s.tools.store_check.is_some_and(|(tool, _)| tool == id)
+    {
         return Effect::None;
     }
     s.tools.checks.insert(id.to_string(), CheckState::Running);
@@ -493,6 +495,12 @@ pub fn on_job(s: &mut State, id: JobId, end: JobEnd) {
     let Some(t) = TOOLS.get(id.0 as usize) else {
         return;
     };
+    if s.tools.store_check.is_some_and(|(id, _)| id == t.id) {
+        s.tools.started.remove(t.id);
+        s.tools.checks.remove(t.id);
+        queue_store_check(s);
+        return;
+    }
     let ms = s
         .tools
         .started
@@ -576,10 +584,8 @@ pub fn on_store(s: &mut State, end: JobEnd) {
                 s.tools.checks.remove(id);
             }
             s.rescan_wanted = true;
-            // The guided Connect step advances on a live check, independently of Verify.
-            if s.chain.is_some() && !s.verify.queue.contains(&id) {
-                s.verify.queue.push(id);
-            }
+            s.verify.queue.retain(|queued| *queued != id);
+            s.tools.store_check = Some((id, false));
             format!("{name}: key stored. Scanning again.")
         }
         Some(code) => format!("{name} did not store the key (exit {code})."),
@@ -606,6 +612,20 @@ pub fn on_store(s: &mut State, end: JobEnd) {
     } else {
         s.toast = Some(message);
     }
+}
+
+/// Queue the post-store check only once its requested scan and any older check have finished.
+pub fn queue_store_check(s: &mut State) {
+    let Some((id, true)) = s.tools.store_check else {
+        return;
+    };
+    s.verify.queue.retain(|queued| *queued != id);
+    if s.tools.checks.get(id) == Some(&CheckState::Running) {
+        return;
+    }
+    s.tools.checks.remove(id);
+    s.verify.queue.push(id);
+    s.tools.store_check = None;
 }
 
 /// Start the live check of `id` as a background job (the loop calls this for `Effect::Check`).

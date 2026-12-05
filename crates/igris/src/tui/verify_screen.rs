@@ -97,7 +97,10 @@ fn clear(s: &State, c: &Chosen) -> bool {
     let Some(t) = tool(c.id) else {
         return false;
     };
-    if (s.verify.recheck_all && has_check(t)) || s.verify.queue.contains(&c.id) {
+    if (s.verify.recheck_all && has_check(t))
+        || s.verify.queue.contains(&c.id)
+        || s.tools.store_check.is_some_and(|(id, _)| id == c.id)
+    {
         return false;
     }
     match s.tools.checks.get(c.id) {
@@ -516,6 +519,56 @@ mod tests {
         assert!(drain(&mut s).is_empty());
         step(&mut s, Action::Goto(Screen::Review));
         assert_eq!(s.screen, Screen::Review);
+    }
+
+    #[test]
+    fn store_check_survives_verify_rebuilding_the_queue() {
+        use super::super::connect::{Connect, STORE_JOB, Step};
+        let mut s = settled();
+        clear_all(&mut s);
+        assert_eq!(s.start_scan(), Effect::Rescan);
+        step(&mut s, Action::Goto(Screen::Verify));
+        step(&mut s, Action::Goto(Screen::Tools));
+        s.tools.storing = Some(Connect {
+            tool: "codex",
+            step: Step::Storing,
+            cursor: 0,
+        });
+        s.apply(Msg::Job(STORE_JOB, ended(Some(0), &[])));
+        s.apply(Msg::Detected(Box::new(both())));
+        assert!(drain(&mut s).is_empty());
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
+        s.apply(Msg::Job(job("codex"), ended(Some(1), &["failed"])));
+        s.apply(Msg::Detected(Box::new(both())));
+        assert_eq!(drain(&mut s), ["codex"]);
+        assert!(drain(&mut s).is_empty());
+    }
+
+    #[test]
+    fn store_check_waits_for_an_older_running_check() {
+        use super::super::connect::{Connect, STORE_JOB, Step};
+        let mut s = settled();
+        clear_all(&mut s);
+        assert_eq!(
+            super::super::connect::start_check(&mut s, "codex"),
+            Effect::Check("codex")
+        );
+        s.tools.storing = Some(Connect {
+            tool: "codex",
+            step: Step::Storing,
+            cursor: 0,
+        });
+        s.apply(Msg::Job(STORE_JOB, ended(Some(0), &[])));
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
+        s.apply(Msg::Detected(Box::new(both())));
+        assert!(drain(&mut s).is_empty());
+        assert!(!verify_ready(&s));
+        s.apply(Msg::Job(job("codex"), ended(Some(0), &[])));
+        assert_eq!(drain(&mut s), ["codex"]);
+        assert!(!verify_ready(&s));
+        s.apply(Msg::Job(job("codex"), ended(Some(0), &[])));
+        assert!(verify_ready(&s));
+        assert!(drain(&mut s).is_empty());
     }
 
     #[test]

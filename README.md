@@ -126,7 +126,7 @@ Setup scans this machine at startup and refreshes tool status in the background 
 
 Later, `igris --home` opens a dashboard to change one tool without going through every question again. Opening Verify uses the latest scan to check tools that still need a result. Press `r` on Verify to request a fresh scan and then rerun all live checks. If a scan is already running, the fresh scan starts when it finishes. Review stays locked through the requested scan and until the chosen tools are verified or skipped where allowed.
 
-To connect Codex with an API key, choose **Store a key** in guided setup or **API key** under Tools. Type or paste into the masked field and press Enter. IGris sends the key on stdin to `codex login --with-api-key`. Press Esc to clear the field or cancel a pending store. The store has a 30-second deadline. After a successful store, or if the command starts but its exit status is unavailable, IGris scans again using `codex login status`. Codex manages its own credentials.
+To connect Codex with an API key, choose **Store a key** in guided setup or **API key** under Tools. Type or paste into the masked field and press Enter. IGris sends the key on stdin to `codex login --with-api-key`. Press Esc to clear the field or cancel a pending store. The store has a 30-second deadline. After a successful store, or if the command starts but its exit status is unavailable, IGris scans again using `codex login status`. If you quit while storage is pending, IGris reports that the result is unknown; the next launch scans login status again. Codex manages its own credentials.
 
 ## How a task runs
 

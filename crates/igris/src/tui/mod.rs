@@ -460,7 +460,7 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
         chain::sync(&mut state);
         terminal.draw(|f| draw(f, &state, &theme, &mut hits))?;
         if stop.load(Ordering::Relaxed) {
-            return Ok(());
+            break;
         }
         if !event::poll(Duration::from_millis(100))? {
             continue;
@@ -495,7 +495,7 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
             state.toast = None;
         }
         match action.map(|a| update(&mut state, a)) {
-            Some(Effect::Quit) => return Ok(()),
+            Some(Effect::Quit) => break,
             Some(Effect::Rescan) => detect_worker::spawn_real(tx.clone()),
             Some(Effect::RunAttached(argv)) => {
                 let result = attached::run_attached(argv, mouse);
@@ -548,6 +548,11 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
         // After the key and its effect: the Link question shows the file as it is now.
         chain::plan(&mut state);
     }
+    drop(terminal);
+    drop(_jobs_guard);
+    drop(_guard);
+    write_store_interruption(&state, &mut std::io::stdout())?;
+    Ok(())
 }
 
 /// The toast after a copy. `then` (what the user does next, for an install: run it, then rescan)
@@ -558,6 +563,13 @@ fn copied_toast(text: &str, then: Option<&str>) -> String {
     format!("{next}Copied: {text}  (if your terminal blocks copying, run it yourself)")
 }
 
+fn write_store_interruption(state: &State, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    if state.tools.storing.is_some() {
+        writeln!(out, "Key storage was interrupted; its result is unknown.")?;
+    }
+    Ok(())
+}
+
 /// The repository the app works on: the top of the git work tree the folder is in, so the config
 /// it writes is the one `igris run` and `igris doctor` read. Outside a repository, the folder as given.
 fn resolve_repo(repo: &std::path::Path) -> PathBuf {
@@ -566,6 +578,24 @@ fn resolve_repo(repo: &std::path::Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quitting_with_a_pending_store_prints_an_unknown_result_notice() {
+        use super::connect::{Connect, Step};
+        let mut state = super::State::new((80, 24));
+        let mut output = Vec::new();
+        super::write_store_interruption(&state, &mut output).unwrap();
+        assert!(output.is_empty());
+        state.tools.storing = Some(Connect {
+            tool: "codex",
+            step: Step::Cancelling,
+            cursor: 0,
+        });
+        super::write_store_interruption(&state, &mut output).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "Key storage was interrupted; its result is unknown.\n"
+        );
+    }
     use super::*;
 
     #[test]

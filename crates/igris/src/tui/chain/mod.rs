@@ -672,13 +672,15 @@ mod tests {
             ended(Some(0), &[]),
         ));
         assert!(st.rescan_wanted);
+        assert!(st.verify.queue.is_empty(), "wait for the requested scan");
+        assert_eq!(st.start_requested_scan(), Effect::Rescan);
+        assert!(st.verify.queue.is_empty(), "the scan has not finished");
+        st.apply(Msg::Detected(Box::new(snap)));
         assert_eq!(std::mem::take(&mut st.verify.queue), ["codex"]);
         assert_eq!(
             super::super::connect::start_check(&mut st, "codex"),
             Effect::Check("codex")
         );
-        assert_eq!(st.start_requested_scan(), Effect::Rescan);
-        st.apply(Msg::Detected(Box::new(snap)));
         assert!(st.verify.queue.is_empty());
         st.apply(Msg::Job(job_of("codex"), ended(Some(0), &[])));
         assert_eq!(st.chain.as_ref().unwrap().step, Step::Decision);
