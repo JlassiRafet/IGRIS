@@ -1,6 +1,5 @@
-//! The Verify step: one live check for each tool you chose. Review stays locked
-//! until every one of them passes (or, where allowed, is skipped). A check only reads: nothing here
-//! changes a choice, and a tool that fails is never swapped for another.
+//! The Verify step: live checks for the tools you chose. Review waits for a rescan requested
+//! here and for the chosen tools to pass or be skipped where allowed. Checks leave choices intact.
 use super::action::Action;
 use super::connect::{passed_line, running_word};
 use super::hit::HitMap;
@@ -22,7 +21,7 @@ pub struct VerifyUi {
     pub cursor: usize,
     /// Checks are waiting for the requested scan to finish.
     pub pending: bool,
-    /// The scan was asked for by `r`: every check is due, not only the ones with no result yet.
+    /// A rescan requested by `r` must finish before every live check is queued.
     pub recheck_all: bool,
     /// Tools whose check starts now (the loop drains it: `apply` cannot start a job).
     pub queue: Vec<&'static str>,
@@ -98,6 +97,9 @@ fn clear(s: &State, c: &Chosen) -> bool {
     let Some(t) = tool(c.id) else {
         return false;
     };
+    if (s.verify.recheck_all && has_check(t)) || s.verify.queue.contains(&c.id) {
+        return false;
+    }
     match s.tools.checks.get(c.id) {
         Some(CheckState::Passed { .. }) => true,
         Some(CheckState::Skipped) if !c.required => true,
@@ -113,9 +115,9 @@ fn clear(s: &State, c: &Chosen) -> bool {
     }
 }
 
-/// Every chosen tool is clear: Review may open.
+/// Review may open once any Verify rescan has landed and every chosen tool is clear.
 pub fn verify_ready(s: &State) -> bool {
-    chosen(s).iter().all(|c| clear(s, c))
+    !s.verify.recheck_all && chosen(s).iter().all(|c| clear(s, c))
 }
 
 /// The names of the chosen tools that still hold Review back.
@@ -145,11 +147,11 @@ pub fn enter(s: &mut State) {
     }
 }
 
-/// `r`: scan again and check everything again.
+/// `r`: request a fresh scan, then rerun all live checks.
 pub fn recheck_all(s: &mut State) -> Effect {
     s.verify.pending = true;
     s.verify.recheck_all = true;
-    // Kept if a scan is running: that one started before `r`, so it cannot answer it.
+    // Leave the request queued if another scan is still running.
     s.rescan_wanted = true;
     s.start_scan()
 }
@@ -499,6 +501,44 @@ mod tests {
         assert_eq!(s.start_requested_scan(), Effect::Rescan);
         s.apply(Msg::Detected(Box::new(both())));
         assert_eq!(drain(&mut s), ["herdr", "claude", "codex"]);
+    }
+
+    #[test]
+    fn review_stays_locked_until_the_requested_rescan_and_checks_finish() {
+        let mut s = settled();
+        s.screen = Screen::Verify;
+        clear_all(&mut s);
+        assert_eq!(s.start_scan(), Effect::Rescan);
+        assert!(verify_ready(&s));
+        assert_eq!(step(&mut s, Action::Rescan), Effect::None);
+
+        let stays_on_verify = |s: &mut State, phase: &str| {
+            step(s, Action::Goto(Screen::Review));
+            assert_eq!(s.screen, Screen::Verify, "{phase}");
+        };
+        stays_on_verify(&mut s, "the earlier scan is still running");
+        s.apply(Msg::Detected(Box::new(both())));
+        stays_on_verify(&mut s, "the requested scan is still queued");
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
+        stays_on_verify(&mut s, "the requested scan is running");
+        assert_eq!(pending_names(&s), ["Herdr", "Claude Code", "Codex CLI"]);
+        assert!(
+            super::super::review::lock_notice(&s)
+                .unwrap()
+                .contains("rescan")
+        );
+
+        s.apply(Msg::Detected(Box::new(both())));
+        stays_on_verify(&mut s, "the new checks are queued");
+        let started = drain(&mut s);
+        assert_eq!(started, ["herdr", "claude", "codex"]);
+        for id in started {
+            stays_on_verify(&mut s, "a new check is still running");
+            s.apply(Msg::Job(job(id), ended(Some(0), &["ok"])));
+        }
+        assert!(pending_names(&s).is_empty());
+        step(&mut s, Action::Goto(Screen::Review));
+        assert_eq!(s.screen, Screen::Review);
     }
 
     #[test]

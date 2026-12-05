@@ -33,11 +33,11 @@ pub fn filter<'a>(entries: &'a [HelpEntry], q: &str) -> Vec<&'a HelpEntry> {
 }
 
 const HOW: [&str; 6] = [
-    "1 Scan: see tool status. Press r to refresh after changes outside setup.",
-    "2 Tools: pick the workspace, builder, reviewer, decision layer and assistant.",
+    "1 Scan: see tool status. Press r after changes outside setup.",
+    "2 Tools: pick a workspace, agents, decision layer and assistant.",
     "3 Pipeline: set the check command that proves a task is done.",
-    "4 Verify: checks chosen tools using the latest scan. r scans and rechecks.",
-    "5 Review: opens after verification. Apply writes igris.toml.",
+    "4 Verify: uses the latest scan. Press r to rescan, then recheck tools.",
+    "5 Review: waits for Verify's scan and checks. Apply writes igris.toml.",
     "6 Test: run the checks and, if you like, one sample task.",
 ];
 
@@ -92,6 +92,14 @@ pub fn lines(query: &str) -> Vec<Line<'static>> {
 mod tests {
     use super::*;
     use crate::tui::keymap::{BINDINGS, key_label};
+
+    #[test]
+    fn every_how_line_fits_at_80_columns() {
+        for line in HOW {
+            // The panel has 72 content columns, including the two-space indent.
+            assert!(Line::from(line).width() <= 70, "{line}");
+        }
+    }
 
     #[test]
     fn every_binding_appears_in_the_help() {

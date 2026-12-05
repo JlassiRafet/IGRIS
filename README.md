@@ -124,7 +124,7 @@ igris
 
 Setup scans this machine at startup and refreshes tool status in the background after an agent choice, a successful install in IGris, or a login session. Press `r` to scan again after changes you make outside IGris.
 
-Later, `igris --home` opens a dashboard to change one tool without going through every question again. Opening Verify uses the latest scan to check tools that still need a result. Press `r` on Verify to scan and check every chosen tool again. Review opens once the tools are verified or skipped where allowed.
+Later, `igris --home` opens a dashboard to change one tool without going through every question again. Opening Verify uses the latest scan to check tools that still need a result. Press `r` on Verify to request a fresh scan and then rerun all live checks. If a scan is already running, the fresh scan starts when it finishes. Review stays locked through the requested scan and until the chosen tools are verified or skipped where allowed.
 
 ## How a task runs
 

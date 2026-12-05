@@ -122,7 +122,7 @@ pub struct State {
     pub toast: Option<String>,
     /// Counts loop turns, for the spinner.
     pub tick: usize,
-    /// A choice changed or an action finished. Coalesce requests while a scan is running.
+    /// A scan was requested. Coalesce requests while another scan is running.
     pub rescan_wanted: bool,
     /// The guided chain; `None` is the dashboard (`igris --home`).
     pub chain: Option<super::chain::model::ChainUi>,
@@ -317,8 +317,7 @@ pub fn update(s: &mut State, a: Action) -> Effect {
     let before = s.screen;
     s.review.show_lock_notice = false;
     let mut effect = update_inner(s, a);
-    // Review opens only when every chosen tool is clear. One place, so a digit, `]`, `[` (Test
-    // wraps back to Review), a click and the palette are all covered. Only Review is locked.
+    // Gate every way into Review here so they all wait for Verify's rescan and checks.
     if s.screen == Screen::Review
         && before != Screen::Review
         && !super::verify_screen::verify_ready(s)
@@ -406,7 +405,7 @@ fn update_inner(s: &mut State, a: Action) -> Effect {
             s.screen = s.screen.step(Screen::ALL.len() - 1);
             Effect::None
         }
-        // On Verify, `r` also checks every tool again once the scan lands.
+        // On Verify, `r` requests a fresh scan, followed by all live checks.
         Action::Rescan if s.screen == Screen::Verify => super::verify_screen::recheck_all(s),
         Action::Rescan => s.start_scan(),
         Action::Up
