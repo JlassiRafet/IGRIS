@@ -4,10 +4,17 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+- `igris status` lists each task with its builder and reviewer agents, how long it ran (from its events) and why it stopped, without any agent screen text. The list shows `seconds` as `null` when timing is unavailable, including when the report ID disagrees with its filename or the event file exceeds 1 MiB. `igris status <id>` shows the full report (#120).
+- A run writes its steps to `~/.igris/runs/<id>/events.jsonl` as it goes (decided, build started, files changed, review verdict, checks result, needs approval, blocked, done, failed, merged), and `igris log <id>` prints them; `--follow` keeps printing until the run ends or waits for you. The events never hold an agent's screen text. A task from an older build has no events (#184).
+
 ### Fixed
 - The help overlay wraps a long line instead of cutting it at the edge of the box (#219).
+- When Herdr cannot remove a finished task's worktree after `igris merge`, the message no longer lists the files of a repository around the leftover folder (on Windows, a home folder that is a git repository) as files to delete; it gives Herdr's own reason (#214).
+- After `r` on Verify, the dashboard keeps Review locked through the requested rescan and live checks. The lock notice shows when a rescan is pending and which tools still need verification once the scan finishes.
 - On Windows, Log in, the login check, the API-key store and live checks start `claude` and `codex` by their `.cmd` files, which npm installs. Before, they reported "program not found" (#206).
 - A reviewer that never answers (for example one stopped by a usage limit) ends the task as `failed` with what its pane shows, not only "the reviewer gave no verdict". IGris quotes the screen and does not guess the cause (#75).
+- On Windows the app shows the violet truecolor theme of the README instead of 16 colours: Windows Terminal and the Windows console draw 24-bit colour but never set `COLORTERM`. `NO_COLOR` still turns colour off (#205).
 - A task that stops for your yes now says why: a risky word from `policy.risky_words`, a decision model that judged it risky (with the question and score), or a model that was only unsure (with the score). It used to say "risk is high" for all three (#175).
 - `decision.threshold` did nothing, so setup no longer writes it to a new `igris.toml` or shows it as a setting. A file that already has it still loads, whatever the value, and keeps it (#176).
 - When the sample task cannot remove its throwaway folder, the result now names the folder so you can delete it, instead of saying nothing, on the Test step and on Done, also when you finish while the sample is blocked. The sample still passes (#173).
@@ -17,6 +24,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 - `igris merge <id> | head -1` (and any command whose output pipe closes early) no longer ends with exit 101 and a panic; the command's own exit code stands (#160).
 
 ### Changed
+- Setup refreshes tool status in the background after an agent choice, a successful install, or a login session. The dashboard's Verify screen uses the latest scan when it opens. Press `r` to refresh manually. On Verify, `r` requests a fresh scan, queued behind any active scan, then reruns all live checks (#180).
 - Release archives are named `igris-<version>-<system>`: `linux-x64`, `linux-arm64`, `macos` (one build for both kinds of Mac) and `windows-x64`. Each release page lists what is new, what is in it, the known limits and how to verify the download, and no release is made without them. The install scripts still install 0.1.0 and its release candidates by their old names (#178).
 - The README says which check command setup proposes and that nothing runs before your yes. The README and the Hermes skill say that Codex can ask before its own commit and that `continue --yes` does not answer it (#177).
 - `igris --help` and the package description say what the README says: a decision layer judges risk, one agent builds, another reviews, your own tests decide. They named Hermes and said the decision layer "picks".

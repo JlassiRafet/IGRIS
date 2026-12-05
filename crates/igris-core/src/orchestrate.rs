@@ -131,6 +131,10 @@ pub struct Report {
     /// The commit the task ended on when it was done: `igris merge` lands this one or nothing.
     #[serde(default)]
     pub head_sha: Option<String>,
+    /// The builder agent's kind, as configured when the task started (`reviewed_by` is the
+    /// reviewer's).
+    #[serde(default)]
+    pub builder: Option<String>,
 }
 
 /// Agent screen text made safe to put in a report: terminal escape sequences and other control
@@ -337,6 +341,7 @@ fn task_path(home: &Path, id: &str) -> PathBuf {
 /// Write the report atomically (temp file, then rename).
 pub fn save_report(home: &Path, r: &Report) -> Result<(), OrchError> {
     let path = task_path(home, &r.id);
+    let before = load_report(home, &r.id).ok();
     crate::private::create_dir_all(path.parent().expect("task path has a parent"))?;
     let tmp = path.with_extension("json.tmp");
     crate::private::file_options()
@@ -344,7 +349,9 @@ pub fn save_report(home: &Path, r: &Report) -> Result<(), OrchError> {
         .truncate(true)
         .open(&tmp)?
         .write_all(serde_json::to_string_pretty(r)?.as_bytes())?;
-    Ok(std::fs::rename(tmp, path)?)
+    std::fs::rename(tmp, path)?;
+    crate::events::record(home, before.as_ref(), r);
+    Ok(())
 }
 
 /// Ids are checked so a crafted id cannot leave the tasks folder.
@@ -364,6 +371,14 @@ pub fn load_report(home: &Path, id: &str) -> Result<Report, OrchError> {
 
 /// Every saved report, oldest first (ids start with the start time).
 pub fn list_reports(home: &Path) -> Result<Vec<Report>, OrchError> {
+    Ok(list_reports_with_ids(home)?
+        .into_iter()
+        .map(|(_, report)| report)
+        .collect())
+}
+
+/// Every saved report with its validated filename stem, oldest first.
+pub fn list_reports_with_ids(home: &Path) -> Result<Vec<(String, Report)>, OrchError> {
     let dir = home.join("tasks");
     let mut ids: Vec<String> = match std::fs::read_dir(&dir) {
         Ok(rd) => rd
@@ -379,7 +394,9 @@ pub fn list_reports(home: &Path) -> Result<Vec<Report>, OrchError> {
         Err(e) => return Err(e.into()),
     };
     ids.sort();
-    ids.iter().map(|id| load_report(home, id)).collect()
+    ids.into_iter()
+        .map(|id| load_report(home, &id).map(|report| (id, report)))
+        .collect()
 }
 
 pub struct Orchestrator<'a> {
@@ -537,6 +554,7 @@ impl Orchestrator<'_> {
             review_head: None,
             approved,
             head_sha: None,
+            builder: Some(self.cfg.agents.builder.clone()),
         };
         if needs_approval == "yes" && !approved {
             r.status = Status::NeedsApproval;
