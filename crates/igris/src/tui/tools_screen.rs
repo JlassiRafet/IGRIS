@@ -130,7 +130,9 @@ pub struct ToolsUi {
     /// When each running check started, for its latency.
     pub started: BTreeMap<&'static str, Instant>,
     /// The tool whose key is being handed to its store command.
-    pub storing: Option<&'static str>,
+    pub storing: Option<super::connect::Connect>,
+    /// A successful store needs a check after its requested scan; the flag marks that scan done.
+    pub store_check: Option<(&'static str, bool)>,
     /// Which local models fit this machine, from the fit adapter (arrives after the scan).
     pub fit: Option<Report>,
     /// Installs, by tool id.
@@ -153,6 +155,7 @@ impl Default for ToolsUi {
             key: Input::masked(),
             started: BTreeMap::new(),
             storing: None,
+            store_check: None,
             fit: None,
             installs: BTreeMap::new(),
             pulls: BTreeMap::new(),

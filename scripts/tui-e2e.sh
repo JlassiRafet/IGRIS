@@ -319,6 +319,48 @@ tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
 tmux kill-session -t "$CH" 2>/dev/null || true
 rm -f "$REPO/igris.toml" "$REPO/igris.toml.bak"
 
+# Codex starts logged out. Its fake store succeeds only when given the exact test value on stdin.
+mkdir -p "$FAKES/key"
+cp "$FAKES/a/herdr" "$FAKES/key/herdr"
+cat > "$FAKES/key/codex" <<'FAKE'
+#!/bin/sh
+case "$*" in
+  'login status') echo "Not logged in" >&2 ;;
+  'login --with-api-key')
+    IFS= read -r key && [ "$key" = "sample-key-105" ] || exit 1
+    touch "$HOME/key-store-ok"
+    ;;
+  'exec '*) [ -f "$HOME/key-store-ok" ] ;;
+  *) exit 1 ;;
+esac
+FAKE
+chmod +x "$FAKES/key/codex"
+start_chain "$FAKES/key"
+chain_wait "Assistant: how do you send tasks" 60
+tmux send-keys -t "$CH" Enter; chain_wait "Builder: which agent" 5
+tmux send-keys -t "$CH" Enter; chain_wait "Reviewer: which agent reviews" 5
+tmux send-keys -t "$CH" Enter; chain_wait "Connect: make Codex CLI ready" 5
+tmux send-keys -t "$CH" Down; chain_wait "Enter  Store a key" 5
+tmux send-keys -t "$CH" Enter; chain_wait "Paste your key" 5
+printf 'sample-key-105\n' | tmux load-buffer -b "$CH-key" -
+tmux paste-buffer -p -d -b "$CH-key" -t "$CH"
+chain_wait "Key: ••••••••••••••_" 5
+key_absent() {
+  if tmux capture-pane -t "$CH" -S - -p | grep -Fq "sample-key-105"; then
+    echo "FAIL: chain: a key appeared in the terminal"
+    tmux kill-session -t "$CH" 2>/dev/null || true
+    exit 1
+  fi
+}
+key_absent
+tmux send-keys -t "$CH" Enter; chain_wait "Decision: what decides how risky a task is" 20
+[ -f "$HOME_DIR/key-store-ok" ] || chain_fail "the fake Codex did not receive the key on stdin"
+key_absent
+tmux capture-pane -t "$CH" -p | grep -q "Builder *Codex CLI *replied in" || chain_fail "no result in the Builder history"
+tmux send-keys -t "$CH" q; chain_wait "EXIT=0" 5
+tmux kill-session -t "$CH" 2>/dev/null || true
+echo "ok  chain: a pasted key is masked, reaches Codex on stdin, and stays out of the history"
+
 # C: Herdr is not on PATH: its install is the one a runnable catalog command exists for. A fake `sh`
 #    that only sleeps stands in for the installer (nothing is downloaded), so the install shows as
 #    running, and quitting must end it.

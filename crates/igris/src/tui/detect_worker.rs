@@ -17,7 +17,7 @@ pub enum Msg {
     SampleBlocked(String, String),
     /// Which local models fit this machine (the fit adapter's answer, after the scan).
     Fit(Box<igris_detect::fit::Report>),
-    /// A background job (an install or a live check) ended.
+    /// A background job (install, live check, or key store) ended.
     Job(crate::job::JobId, crate::job::JobEnd),
 }
 

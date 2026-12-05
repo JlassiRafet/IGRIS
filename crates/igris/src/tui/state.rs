@@ -199,7 +199,11 @@ impl State {
                 return;
             }
             Msg::Job(id, end) => {
-                super::install::dispatch(self, id, end);
+                if id == super::connect::STORE_JOB {
+                    super::connect::on_store(self, end);
+                } else {
+                    super::install::dispatch(self, id, end);
+                }
                 super::chain::sync(self);
                 return;
             }
@@ -243,6 +247,12 @@ impl State {
             }
         }
         super::verify_screen::after_scan(self);
+        if !self.rescan_wanted {
+            if let Some((_, scanned)) = &mut self.tools.store_check {
+                *scanned = true;
+            }
+            super::connect::queue_store_check(self);
+        }
         self.blocker = self.check.view.as_ref().and_then(super::check::blocker);
         self.detecting = false;
     }
@@ -307,6 +317,8 @@ pub enum Effect {
     Check(&'static str),
     /// Hand the typed key to the stdin of this fixed command (the loop takes it from the input).
     StoreKey(&'static [&'static str]),
+    /// Cancel the pending key store.
+    CancelStore,
     /// Run the install command of this tool as a background job.
     Install(&'static str),
     /// Pull this model (a place in the fit table) as a background job.
@@ -348,11 +360,18 @@ fn update_inner(s: &mut State, a: Action) -> Effect {
         }
         Action::Quit if s.overlay == discard => Effect::Quit,
         Action::Quit if s.dirty => {
+            if super::connect::entering(s) {
+                drop(s.tools.key.take_secret());
+            }
             s.overlay = discard;
             Effect::None
         }
         Action::Quit => Effect::Quit,
         Action::Yes if s.overlay == discard => Effect::Quit,
+        Action::Cancel | Action::No if s.overlay == discard && s.tools.storing.is_some() => {
+            s.overlay = s.tools.storing.clone().map(Overlay::Connect);
+            Effect::None
+        }
         Action::Yes if s.overlay == Some(Overlay::Confirm(Confirm::SampleTask)) => {
             s.overlay = None;
             super::test_screen::start_sample(s)

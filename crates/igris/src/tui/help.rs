@@ -1,5 +1,6 @@
 //! The help overlay: how setup works, every key (generated from the keymap), the mouse, the docs.
 use super::action::Action;
+use super::connect::STORE_TIMEOUT;
 use super::keymap::keys_for;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -80,6 +81,10 @@ pub fn lines(query: &str) -> Vec<Line<'static>> {
     out.push(Line::from(""));
     out.push(Line::from("About").bold());
     out.extend(ABOUT.iter().map(|l| Line::from(format!("  {l}"))));
+    out.push(Line::from(format!(
+        "  Codex key entry is masked. Enter submits on stdin, Esc cancels, and storage times out after {} seconds.",
+        STORE_TIMEOUT.as_secs()
+    )));
     out.push(Line::from(""));
     out.push(Line::from(format!("Docs: {}", env!("CARGO_PKG_HOMEPAGE"))));
     out.push(Line::from(

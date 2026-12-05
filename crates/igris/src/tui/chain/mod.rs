@@ -157,6 +157,13 @@ pub fn run(s: &mut State, w: Want) -> Effect {
             s.test.left_behind = super::sample::clear();
             Effect::None
         }
+        Want::EnterKey(id, argv) => {
+            if let Some(c) = &mut s.chain {
+                c.hint = None;
+            }
+            super::connect::open_entry(s, id, 0, argv);
+            Effect::None
+        }
         Want::Attach(argv) => {
             // The login may fix what the last check found: the next scan decides, not the old result.
             if let Some(k) = s.chain.as_ref().and_then(|c| c.subject.clone()) {
@@ -641,6 +648,43 @@ mod tests {
                 .iter()
                 .any(|h| h.2.starts_with("replied in"))
         );
+    }
+
+    #[test]
+    fn a_stored_key_runs_one_check_and_advances_to_decision() {
+        let snap = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedOut)]);
+        let mut st = app(snap.clone(), None);
+        let mut chain = ChainUi::new();
+        chain.assistant = Some("cli".into());
+        chain.builder = Some("codex".into());
+        chain.reviewer = Some("claude".into());
+        chain.step = Step::End;
+        st.chain = Some(chain);
+        st.apply(Msg::Detected(Box::new(snap.clone())));
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Connect);
+
+        let argv = &["codex", "login", "--with-api-key"];
+        update(&mut st, Action::Chain(Want::EnterKey("codex", argv)));
+        st.tools.key.insert('x');
+        assert_eq!(update(&mut st, Action::Activate), Effect::StoreKey(argv));
+        st.apply(Msg::Job(
+            super::super::connect::STORE_JOB,
+            ended(Some(0), &[]),
+        ));
+        assert!(st.rescan_wanted);
+        assert!(st.verify.queue.is_empty(), "wait for the requested scan");
+        assert_eq!(st.start_requested_scan(), Effect::Rescan);
+        assert!(st.verify.queue.is_empty(), "the scan has not finished");
+        st.apply(Msg::Detected(Box::new(snap)));
+        assert_eq!(std::mem::take(&mut st.verify.queue), ["codex"]);
+        assert_eq!(
+            super::super::connect::start_check(&mut st, "codex"),
+            Effect::Check("codex")
+        );
+        assert!(st.verify.queue.is_empty());
+        st.apply(Msg::Job(job_of("codex"), ended(Some(0), &[])));
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Decision);
+        assert!(st.verify.queue.is_empty());
     }
 
     #[test]
