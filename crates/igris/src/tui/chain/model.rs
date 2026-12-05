@@ -62,6 +62,8 @@ pub struct Choice {
 /// What a choice asks the app to run. The model never runs anything itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Want {
+    /// Refresh detection after a tool is chosen.
+    Rescan,
     /// The tool's verified install command, as a background job.
     Install(&'static str),
     /// Put the tool's install command on the clipboard (it needs administrator rights).
@@ -1028,6 +1030,7 @@ impl ChainUi {
                 let a = *v.get(self.cursor)?;
                 if a.found || self.installing(&a.kind) {
                     self.answer(&a.kind, snap);
+                    return a.found.then_some(Want::Rescan);
                 } else {
                     self.from = self.step;
                     self.step = Step::Install;
@@ -1094,14 +1097,16 @@ impl ChainUi {
                         self.subject = Some("hermes".to_string());
                         self.cursor = 0;
                     }
-                    ("hermes", _) => self.answer("hermes", snap),
+                    ("hermes" | "openclaw", mark) if mark != Mark::Dim => {
+                        self.answer(&c.id, snap);
+                        return Some(Want::Rescan);
+                    }
                     ("openclaw", Mark::Dim) => {
                         self.from = Step::Assistant;
                         self.step = Step::Install;
                         self.subject = Some("openclaw".to_string());
                         self.cursor = 0;
                     }
-                    ("openclaw", _) => self.answer("openclaw", snap),
                     _ => {}
                 }
                 None
@@ -2289,7 +2294,7 @@ mod tests {
         let c = &u.choices(&s)[o];
         assert!(c.note.starts_with("installed"), "{}", c.note);
         u.cursor = o;
-        assert_eq!(u.enter(&s), None);
+        assert_eq!(u.enter(&s), Some(Want::Rescan));
         assert_eq!(
             (u.step, u.assistant.as_deref()),
             (Step::Builder, Some("openclaw"))

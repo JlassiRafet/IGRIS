@@ -92,8 +92,7 @@ pub fn run(
     // The work is merged; cleanup problems are reported, not fatal.
     let cleanup = match herdr.remove_worktree(&r.workspace) {
         Err(e) => {
-            let left = git::run(&r.worktree, &["status", "--porcelain"]).unwrap_or_default();
-            let files: Vec<&str> = left.lines().filter_map(|l| l.get(3..)).collect();
+            let files = blocking_files(&r.worktree);
             if files.is_empty() {
                 format!("worktree left open: {e}")
             } else {
@@ -125,4 +124,65 @@ pub fn run(
     Ok(
         json!({"id": id, "status": "merged", "branch": r.branch, "base": r.base, "commit": commit, "cleanup": cleanup}),
     )
+}
+
+/// The files that keep Herdr from removing `worktree`. None when git no longer tracks the folder:
+/// git would answer for whatever repository encloses it.
+fn blocking_files(worktree: &Path) -> Vec<String> {
+    if !worktree.join(".git").exists() {
+        return Vec::new();
+    }
+    git::run(worktree, &["status", "--porcelain"])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.get(3..))
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn a_worktree_folder_git_dropped_never_lists_the_repository_around_it() {
+        // On Windows a folder a pane still uses stays after Herdr dropped the worktree; the home
+        // folder around it can be a repository of its own.
+        let outer = igris_core::testdir::make("merge-outer");
+        git(&outer, &["init", "-q"]);
+        std::fs::write(outer.join("home-file.txt"), "the user's own").unwrap();
+        let repo = outer.join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        let wt = outer.join("wt");
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "task", wt.to_str().unwrap()],
+        );
+        std::fs::write(wt.join("scratch.tmp"), "left by the task").unwrap();
+        assert_eq!(blocking_files(&wt), ["scratch.tmp"]);
+
+        git(
+            &repo,
+            &["worktree", "remove", "--force", wt.to_str().unwrap()],
+        );
+        std::fs::create_dir(&wt).unwrap();
+        assert!(
+            blocking_files(&wt).is_empty(),
+            "the files of the repository around it are not the worktree's"
+        );
+    }
 }

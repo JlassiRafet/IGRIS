@@ -132,8 +132,9 @@ pub fn draw(f: &mut Frame, s: &State, t: &Theme, hits: &mut HitMap) {
             Screen::Review => review::draw(f, body, s, t, hits, clickable),
             Screen::Test => test_screen::draw(f, body, s, t, hits, clickable),
         }
+        let lock_notice = review::lock_notice(s);
         let busy = install::progress_line(s, t.glyphs == theme::Glyphs::Ascii);
-        if let Some(msg) = s.toast.as_ref().or(busy.as_ref()) {
+        if let Some(msg) = lock_notice.as_ref().or(s.toast.as_ref()).or(busy.as_ref()) {
             let text = widgets::fit(t, msg, a.toast.width as usize);
             f.render_widget(Paragraph::new(text), a.toast);
         }
@@ -295,12 +296,16 @@ fn draw_overlay(f: &mut Frame, area: Rect, o: &Overlay, s: &State, t: &Theme, hi
     } else {
         0
     };
-    f.render_widget(
-        Paragraph::new(lines)
-            .scroll((scroll, 0))
-            .block(widgets::panel(t, &title, true)),
-        r,
-    );
+    let p = Paragraph::new(lines)
+        .scroll((scroll, 0))
+        .block(widgets::panel(t, &title, true));
+    // Only the help wraps: the other overlays map clicks to fixed rows.
+    let p = if matches!(o, Overlay::Help) {
+        p.wrap(Wrap { trim: false })
+    } else {
+        p
+    };
+    f.render_widget(p, r);
 }
 
 /// Stop every background command and what it started (the one place the loop's exits share).
@@ -436,8 +441,10 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
         while let Ok(m) = rx.try_recv() {
             state.apply(m);
         }
-        // An install or a download finished: scan again once no scan is running.
-        // Checks the Verify step queued after its scan: start them all.
+        if state.start_requested_scan() == Effect::Rescan {
+            detect_worker::spawn_real(tx.clone());
+        }
+        // Start the live checks the Verify step queued.
         for id in std::mem::take(&mut state.verify.queue) {
             if let Effect::Check(id) = connect::start_check(&mut state, id) {
                 let mut set = jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -447,11 +454,6 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
         // The chain's Test question opens with the doctor's checks.
         if chain::start_due(&mut state) {
             detect_worker::spawn_checks(tx.clone(), state.repo.clone());
-        }
-        if state.rescan_wanted && !state.detecting {
-            state.rescan_wanted = false;
-            state.detecting = true;
-            detect_worker::spawn_real(tx.clone());
         }
         // Time, not loop turns: mouse movement must not speed the animation up.
         state.tick = (started.elapsed().as_millis() / 100) as usize;
@@ -498,13 +500,7 @@ pub fn run(opts: Opts) -> Result<(), Box<dyn Error>> {
             Some(Effect::RunAttached(argv)) => {
                 let result = attached::run_attached(argv, mouse);
                 terminal.clear()?; // the screen was the child's meanwhile
-                state.toast = Some(match result {
-                    Ok(st) if st.success() => format!("{} finished. Scanning again.", argv[0]),
-                    Ok(st) => format!("{} ended with {st}. Scanning again.", argv[0]),
-                    Err(e) => format!("Could not start {}: {e}", argv[0]),
-                });
-                state.detecting = true;
-                detect_worker::spawn_real(tx.clone());
+                state.finish_attached(argv[0], result);
             }
             Some(Effect::Check(id)) => {
                 let mut set = jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -984,6 +980,54 @@ mod tests {
     }
 
     #[test]
+    fn clicking_locked_review_keeps_the_notice_when_a_check_finishes() {
+        use crate::job::{JobEnd, JobId};
+        use crate::tui::tools_screen::tests::{app, both};
+
+        let mut s = app(both(), None);
+        update(&mut s, Action::Goto(Screen::Verify));
+        for id in std::mem::take(&mut s.verify.queue) {
+            assert_eq!(connect::start_check(&mut s, id), Effect::Check(id));
+        }
+
+        let (_, hits) = render(100, 30, &s);
+        let click_review = hits.at(9, 9).unwrap();
+        assert_eq!(click_review, Action::Goto(Screen::Review));
+        update(&mut s, click_review);
+        assert_eq!(s.screen, Screen::Verify);
+
+        let finish = |s: &mut State, id| {
+            let index = crate::catalog::TOOLS
+                .iter()
+                .position(|t| t.id == id)
+                .unwrap();
+            s.apply(detect_worker::Msg::Job(
+                JobId(index as u32),
+                JobEnd {
+                    code: Some(0),
+                    tail: vec![],
+                    timed_out: false,
+                    started: true,
+                },
+            ));
+        };
+        finish(&mut s, "herdr");
+        let (text, _) = render(100, 30, &s);
+        assert!(text.contains("Herdr answered in"), "{text}");
+        assert!(
+            text.contains("Review is locked until these pass or are skipped (key 4, Verify): Claude Code, Codex"),
+            "{text}"
+        );
+
+        finish(&mut s, "claude");
+        finish(&mut s, "codex");
+        let (text, _) = render(100, 30, &s);
+        assert!(!text.contains("Review is locked"), "{text}");
+        update(&mut s, click_review);
+        assert_eq!(s.screen, Screen::Review);
+    }
+
+    #[test]
     fn at_100x24_the_six_steps_and_the_progress_all_fit_in_the_rail() {
         let (text, _) = render(100, 24, &scanned((100, 24)));
         for want in [
@@ -1152,6 +1196,37 @@ mod tests {
                 "{w}x{h}"
             );
         }
+    }
+
+    #[test]
+    fn the_help_wraps_a_long_line_instead_of_cutting_it() {
+        let mut s = scanned((110, 80));
+        update(&mut s, Action::Help);
+        let (text, _) = render(110, 80, &s);
+        for end in ["decision layer and", "assistant.", "and the checks."] {
+            assert!(text.contains(end), "{end:?} is cut:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_fix_detail_never_moves_a_fix_off_its_click_target() {
+        let mut s = scanned((100, 30));
+        s.overlay = Some(Overlay::Fix(state::FixDialog {
+            title: "Fix".into(),
+            detail: "a long detail with a path ".repeat(8),
+            fixes: vec![
+                fix::Fix::Docs("https://first"),
+                fix::Fix::Docs("https://second"),
+            ],
+        }));
+        let (text, hits) = render(100, 30, &s);
+        let row = text
+            .lines()
+            .position(|l| l.contains("Docs: https://second"))
+            .unwrap() as u16;
+        let line = text.lines().nth(row as usize).unwrap();
+        let col = line[..line.find("Docs").unwrap()].chars().count() as u16;
+        assert_eq!(hits.at(col, row), Some(Action::Select(1)), "\n{text}");
     }
 
     #[test]

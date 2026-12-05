@@ -45,6 +45,10 @@ pub fn click(s: &mut State, a: Action) -> Effect {
 
 pub fn run(s: &mut State, w: Want) -> Effect {
     match w {
+        Want::Rescan => {
+            s.rescan_wanted = true;
+            Effect::None
+        }
         Want::Install(id) => {
             if tool(id).and_then(|t| t.install).is_none()
                 || matches!(
@@ -428,7 +432,10 @@ mod tests {
         assert_eq!(u.cursor, n - 1);
         key(&mut u, Some(&s), k(KeyCode::Down));
         assert_eq!(u.cursor, 0);
-        assert_eq!(key(&mut u, Some(&s), k(KeyCode::Enter)), None);
+        assert_eq!(
+            key(&mut u, Some(&s), k(KeyCode::Enter)),
+            Some(Action::Chain(Want::Rescan))
+        );
         assert_eq!(u.step, Step::Reviewer);
     }
 
@@ -440,6 +447,21 @@ mod tests {
         assert_eq!(u.step, Step::Reviewer);
         key(&mut u, Some(&s), k(KeyCode::Left));
         assert_eq!(u.step, Step::Builder);
+    }
+
+    #[test]
+    fn choosing_an_agent_requests_a_scan_but_moving_the_cursor_does_not() {
+        let mut st = at_builder_app();
+        let snap = st.snapshot.clone().unwrap();
+        let action = key(st.chain.as_mut().unwrap(), Some(&snap), k(KeyCode::Down));
+        assert_eq!(action, None);
+        assert!(!st.rescan_wanted);
+
+        let action = key(st.chain.as_mut().unwrap(), Some(&snap), k(KeyCode::Enter));
+        if let Some(action) = action {
+            update(&mut st, action);
+        }
+        assert!(st.rescan_wanted, "choosing the builder requests a scan");
     }
 
     /// The app on the Builder question (the Assistant answered with its default).
@@ -464,6 +486,10 @@ mod tests {
         // The action row is Enter.
         update(&mut st, Action::ChainConfirm);
         assert_eq!(st.chain.as_ref().unwrap().step, Step::Reviewer);
+        assert!(
+            st.rescan_wanted,
+            "confirming an agent by mouse requests a scan"
+        );
         // An answered line goes back to its question.
         update(&mut st, Action::ChainTo(2));
         assert_eq!(st.chain.as_ref().unwrap().step, Step::Builder);
@@ -622,6 +648,41 @@ mod tests {
                 .iter()
                 .any(|h| h.2.starts_with("replied in"))
         );
+    }
+
+    #[test]
+    fn a_stored_key_runs_one_check_and_advances_to_decision() {
+        let snap = snap(&[("claude", true, LoggedIn), ("codex", true, LoggedOut)]);
+        let mut st = app(snap.clone(), None);
+        let mut chain = ChainUi::new();
+        chain.assistant = Some("cli".into());
+        chain.builder = Some("codex".into());
+        chain.reviewer = Some("claude".into());
+        chain.step = Step::End;
+        st.chain = Some(chain);
+        st.apply(Msg::Detected(Box::new(snap.clone())));
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Connect);
+
+        let argv = &["codex", "login", "--with-api-key"];
+        update(&mut st, Action::Chain(Want::EnterKey("codex", argv)));
+        st.tools.key.insert('x');
+        assert_eq!(update(&mut st, Action::Activate), Effect::StoreKey(argv));
+        st.apply(Msg::Job(
+            super::super::connect::STORE_JOB,
+            ended(Some(0), &[]),
+        ));
+        assert!(st.rescan_wanted);
+        assert_eq!(std::mem::take(&mut st.verify.queue), ["codex"]);
+        assert_eq!(
+            super::super::connect::start_check(&mut st, "codex"),
+            Effect::Check("codex")
+        );
+        assert_eq!(st.start_requested_scan(), Effect::Rescan);
+        st.apply(Msg::Detected(Box::new(snap)));
+        assert!(st.verify.queue.is_empty());
+        st.apply(Msg::Job(job_of("codex"), ended(Some(0), &[])));
+        assert_eq!(st.chain.as_ref().unwrap().step, Step::Decision);
+        assert!(st.verify.queue.is_empty());
     }
 
     #[test]

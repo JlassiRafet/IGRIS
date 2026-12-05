@@ -483,6 +483,7 @@ fn activate(s: &mut State) -> Effect {
         } else {
             AssistantChoice::Tool(row.id)
         };
+        s.rescan_wanted |= row.id != CLI_ONLY && !row.chosen;
         return connect_if_needed(s, &row);
     }
     let Some(form) = s.pipeline.form.as_mut() else {
@@ -519,6 +520,7 @@ fn activate(s: &mut State) -> Effect {
     if g == Group::Decision && row.id == "jev" {
         s.toast = Some("Jev sends your task text to api.typesafe.ai on every run.".into());
     }
+    s.rescan_wanted |= matches!(g, Group::Builder | Group::Reviewer) && !row.chosen;
     super::pipeline_screen::refresh(s);
     connect_if_needed(s, &row)
 }
@@ -1020,6 +1022,20 @@ pub(crate) mod tests {
             !tools_done(ui, form, &gone),
             "the chosen agents must be installed"
         );
+    }
+
+    #[test]
+    fn a_new_agent_choice_refreshes_the_scan_but_the_same_choice_does_not() {
+        let mut s = app(both(), None);
+        go(&mut s, Group::Assistant, CLI_ONLY);
+        update(&mut s, Action::Activate);
+        assert_eq!(s.start_requested_scan(), Effect::None);
+        go(&mut s, Group::Builder, "claude");
+        update(&mut s, Action::Activate);
+        assert_eq!(s.start_requested_scan(), Effect::None);
+        go(&mut s, Group::Builder, "codex");
+        update(&mut s, Action::Activate);
+        assert_eq!(s.start_requested_scan(), Effect::Rescan);
     }
 
     #[test]
