@@ -30,9 +30,10 @@ mod tui;
 use clap::{Parser, Subcommand};
 use igris_core::config::Config;
 use igris_core::decide::igris_home;
+use igris_core::events;
 use igris_core::git;
 use igris_core::herdr::Herdr;
-use igris_core::orchestrate::{Orchestrator, Report, Status, list_reports, load_report};
+use igris_core::orchestrate::{Orchestrator, Report, Status, list_reports_with_ids, load_report};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::io::{BufRead, IsTerminal};
@@ -97,7 +98,10 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// List tasks, or show one in full.
+    /// List task history with agents, duration and reason, or show one full report.
+    ///
+    /// The history shows seconds as null when timing is unavailable, including when the report ID
+    /// disagrees with its filename or the event file exceeds 1 MiB.
     Status { id: Option<String> },
     /// Print the events of a run, one JSON object per line.
     Log {
@@ -264,9 +268,21 @@ fn status(id: Option<&str>) -> Out {
     let v = match id {
         Some(id) => serde_json::to_value(load_report(&home, id)?)?,
         None => Value::Array(
-            list_reports(&home)?
+            list_reports_with_ids(&home)?
                 .iter()
-                .map(|r| json!({"id": r.id, "status": r.status, "stage": r.stage, "task": r.task, "next": r.next}))
+                .map(|(storage_id, r)| {
+                    let seconds = if storage_id == &r.id {
+                        events::seconds(&home, storage_id)
+                    } else {
+                        None
+                    };
+                    json!({
+                        "id": r.id, "status": r.status, "stage": r.stage, "task": r.task, "next": r.next,
+                        "builder": r.builder, "reviewer": r.reviewed_by,
+                        "seconds": seconds,
+                        "reason": events::without_screen(&r.reason),
+                    })
+                })
                 .collect(),
         ),
     };

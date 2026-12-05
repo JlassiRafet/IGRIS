@@ -7,6 +7,7 @@ All notable changes are listed here. Format: [Keep a Changelog](https://keepacha
 ### Added
 - Guided setup and Tools offer masked API-key entry for Codex. IGris passes the key on stdin to `codex login --with-api-key`. Storage runs in the background with a 30-second deadline. Esc cancels and Ctrl+C can quit while it runs. If storage started and its exit status is unavailable, IGris rechecks with `codex login status` (#105).
 - IGris overwrites the masked input, bytes left by editing, and the paste event buffer it receives. Copies in the clipboard, terminal, input library, OS pipe, or Codex are outside that cleanup.
+- `igris status` lists each task with its builder and reviewer agents, how long it ran (from its events) and why it stopped, without any agent screen text. The list shows `seconds` as `null` when timing is unavailable, including when the report ID disagrees with its filename or the event file exceeds 1 MiB. `igris status <id>` shows the full report (#120).
 - A run writes its steps to `~/.igris/runs/<id>/events.jsonl` as it goes (decided, build started, files changed, review verdict, checks result, needs approval, blocked, done, failed, merged), and `igris log <id>` prints them; `--follow` keeps printing until the run ends or waits for you. The events never hold an agent's screen text. A task from an older build has no events (#184).
 
 ### Fixed

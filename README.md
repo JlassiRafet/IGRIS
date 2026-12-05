@@ -169,9 +169,12 @@ Results are JSON on stdout, and the exit code says what happened.
 | `igris` | The guided setup. |
 | `igris doctor` | Checks the config, Herdr, the agents and the repository. |
 | `igris run --task "…"` | Runs one task: build, review, check. |
-| `igris status [id]` | Lists tasks, or shows one. |
+| `igris status [id]` | Lists task history with agents, duration and reason, or shows one full report. |
+| `igris log <id> [--follow]` | Prints the events of one run. |
 | `igris continue <id>` | Continues a task that was waiting for you. |
 | `igris merge <id>` | Merges a finished task into its base branch (fast-forward only). |
+
+The history measures `seconds` between the first and last valid events. It shows `null` if timing is unavailable, including when the report ID disagrees with its filename or the event file exceeds 1 MiB. `igris log <id>` can still print the full event log.
 
 `igris --no-mouse` keeps your terminal's own text selection. Press `?` in the app to see every key.
 

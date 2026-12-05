@@ -1129,3 +1129,85 @@ fn log_follow_ends_when_the_reader_of_its_output_goes_away() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
+
+#[test]
+fn the_status_list_is_a_history_with_agents_duration_and_a_reason_free_of_screen_text() {
+    let e = env();
+    let id =
+        json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]))["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let row = json_of(&e.igris(&["status"]))[0].clone();
+    assert_eq!(row["builder"], "claude");
+    assert!(row["seconds"].is_u64(), "{row}");
+    assert!(
+        row["reason"].as_str().unwrap().contains("risky"),
+        "a task that waits for a yes says why: {row}"
+    );
+    edit_report(&e, &id, |r| {
+        r["status"] = json!("failed");
+        r["reviewed_by"] = json!("codex");
+        r["reason"] = json!("the reviewer gave no verdict; on screen: sk-secret-pane-text");
+    });
+    let row = json_of(&e.igris(&["status"]))[0].clone();
+    assert_eq!(row["reviewer"], "codex");
+    assert_eq!(row["reason"], "the reviewer gave no verdict");
+    assert!(
+        !row.to_string().contains("sk-secret-pane-text"),
+        "the list holds no screen text"
+    );
+    // The one-task view is the full report and keeps what the pane showed.
+    assert!(
+        json_of(&e.igris(&["status", &id]))["reason"]
+            .as_str()
+            .unwrap()
+            .contains("sk-secret-pane-text")
+    );
+}
+
+#[test]
+fn status_list_leaves_timing_unavailable_when_the_report_id_disagrees_with_its_filename() {
+    let e = env();
+    let report = json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]));
+    let id = report["id"].as_str().unwrap();
+    let mut durations = Vec::new();
+    for wrong_id in ["t0-other", "../x"] {
+        let file = e.home.join("runs").join(wrong_id).join("events.jsonl");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"{\"ts\":100}\n{\"ts\":160}\n").unwrap();
+        edit_report(&e, id, |r| r["id"] = json!(wrong_id));
+
+        let output = e.igris(&["status"]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let rows = json_of(&output);
+        assert_eq!(rows[0]["task"], report["task"]);
+        durations.push(rows[0]["seconds"].clone());
+    }
+    assert_eq!(durations, [Value::Null, Value::Null]);
+}
+
+#[test]
+fn status_list_caps_event_reads_but_explicit_log_prints_the_whole_file() {
+    let e = env();
+    let report = json_of(&e.igris(&["run", "--repo", e.repo(), "--task", "run the db migration"]));
+    let id = report["id"].as_str().unwrap();
+    let file = e.home.join("runs").join(id).join("events.jsonl");
+    let first = "{\"ts\":100,\"event\":\"decided\"}";
+    let last = "{\"ts\":160,\"event\":\"done\"}";
+    let padding = " ".repeat(2 * 1024 * 1024);
+    fs::write(file, format!("{first}\n{padding}\n{last}\n")).unwrap();
+
+    let output = e.igris(&["status"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let rows = json_of(&output);
+    assert_eq!(rows[0]["id"], id);
+    assert_eq!(rows[0]["seconds"], Value::Null);
+
+    let log = e.igris(&["log", id]);
+    assert!(log.status.success(), "{}", stderr(&log));
+    assert_eq!(
+        String::from_utf8(log.stdout).unwrap(),
+        format!("{first}\n{last}\n")
+    );
+}

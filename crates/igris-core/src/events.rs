@@ -30,7 +30,7 @@ pub fn path(home: &Path, id: &str) -> PathBuf {
 
 /// What the report holds besides agent screen text: the reasons quote a pane after `; on screen: `,
 /// and a reviewer that cannot review quotes it after a colon.
-fn without_screen(reason: &str) -> &str {
+pub fn without_screen(reason: &str) -> &str {
     let cut = reason
         .split_once("; on screen: ")
         .map_or(reason, |(head, _)| head);
@@ -134,6 +134,36 @@ pub fn record(home: &Path, before: Option<&Report>, after: &Report) {
     let _ = write();
 }
 
+/// How long a run took, from its first valid event to its last. Skip torn lines and leave timing
+/// unavailable for event files over 1 MiB.
+pub fn seconds(home: &Path, id: &str) -> Option<u64> {
+    use std::io::Read;
+
+    const MAX_TIMING_BYTES: u64 = 1024 * 1024;
+    let file = path(home, id);
+    let metadata = std::fs::metadata(&file).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_TIMING_BYTES {
+        return None;
+    }
+    // The file can grow after the metadata check. Read at most one extra byte to detect that.
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .ok()?
+        .take(MAX_TIMING_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_TIMING_BYTES {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut times = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok()?["ts"].as_u64());
+    let first = times.next()?;
+    let last = times.next_back().unwrap_or(first);
+    Some(last.saturating_sub(first))
+}
+
 /// The event lines of a run, or `None` when it has none (a run from a build before events).
 pub fn read(home: &Path, id: &str) -> Option<String> {
     // Bytes, not `read_to_string`: a write torn inside a multibyte character must not hide the
@@ -145,6 +175,24 @@ pub fn read(home: &Path, id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_duration_comes_from_the_first_and_last_valid_event_not_the_last_line() {
+        let home = crate::testdir::make("seconds");
+        let file = path(&home, "t1-a");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // A torn first line, two events 60 s apart, then a torn tail.
+        std::fs::write(
+            &file,
+            "{\"ev\n{\"ts\":100,\"event\":\"decided\"}\n{\"ts\":160,\"event\":\"done\"}\n{\"ts\":1",
+        )
+        .unwrap();
+        assert_eq!(seconds(&home, "t1-a"), Some(60));
+        std::fs::write(&file, "{\"ts\":100,\"event\":\"decided\"}\n").unwrap();
+        assert_eq!(seconds(&home, "t1-a"), Some(0), "one valid event: zero");
+        std::fs::write(&file, "{\"ev\n").unwrap();
+        assert_eq!(seconds(&home, "t1-a"), None, "no valid event: none");
+    }
 
     #[test]
     fn a_pane_quoted_after_the_marker_is_cut_from_a_reason() {
